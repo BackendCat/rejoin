@@ -132,6 +132,13 @@ mod _ {A B : Type 0} {First : A → Type 0} {Second : B → Type 0} {first : A �
         (is ∙ append_assoc (first other.0) (second other.1) rest) in
       blocked other.1 rest fits.1 found.1
 
+  pub only-key : {at after : List ℕ} {one : A} → Only First first at one after
+      → (other : A × B) (rest : List ℕ) → pair_fits First Second other → at ≡ pair_bytes first second other ++ rest
+      → one ≡ other.0
+  only-key one_way other rest fits is =
+      (one_way other.0 (second other.1 ++ rest) fits.0
+        (is ∙ append_assoc (first other.0) (second other.1) rest)).0
+
   pub only-both : {at mid after : List ℕ} {one : A} {two : B}
       → Only First first at one mid
       → Only Second second mid two after
@@ -243,20 +250,20 @@ mod _ {K V : Type 0} (cmp : K → K → Ordering) (Fits : K × V → Type 0) (by
       none_starts next.0 (all_bytes bytes next.1 ++ rest) next.3 next.4
 
   -- A key that isn't after the last one belongs to no map.
-  pub no-order : {from_all start at after : List ℕ} {count : ℕ} {taken : List (K × V)} (order : IsTotalOrder cmp)
-      (entry : K × V) (last : K)
+  pub no-order : {from_all start at : List ℕ} {count : ℕ} {taken : List (K × V)} (order : IsTotalOrder cmp)
+      (key last : K)
       → IsReading start count taken at
       → length taken < count
       → Opens from_all start count
-      → Only Fits bytes at entry after
+      → ((other : K × V) (rest : List ℕ) → Fits other → at ≡ bytes other ++ rest → key ≡ other.0)
       → last-of (keys taken) ≡ some last
-      → cmp last entry.0 ≢ Less
+      → cmp last key ≢ Less
       → NoMap from_all
-  no-order {taken = taken} order entry last reading left opens one_way is_last not_after map rest (rises, fits, small) is =
+  no-order {taken = taken} order key last reading left opens one_key is_last not_after map rest (rises, fits, small) is =
       let front = opens (length map) (all_bytes bytes map ++ rest) small is in
       let next = next-entry reading left map rest rises fits (sym front.0) front.1 in
-      let same = one_way next.0 (all_bytes bytes next.1 ++ rest) next.3 next.4 in
-      not_after (ap (λ it. cmp last it.0) same.0
+      let same = one_key next.0 (all_bytes bytes next.1 ++ rest) next.3 next.4 in
+      not_after (ap (cmp last) same
         ∙ last-below order taken next.0 next.1 last (subst (Ascends cmp) next.2 rises) is_last)
 
   pub whole-map : {from_all start at : List ℕ} {count : ℕ} {taken : List (K × V)}

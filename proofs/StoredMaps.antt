@@ -20,8 +20,7 @@ from Rattle.rejoin.crate.needs use
 from Rattle.rejoin.crate.proofs.Stored use Gives, Takes
 from Rattle.rejoin.specs.Lemmas.Stored use
     Blocked, IsReading, Only, Opens, all-below, blocked-first, blocked-second, each-of-keys, inserted-last,
-    key-of, keys-bytes, last-key, last-of,
-        no-map, no-order, only-both, reads-one, whole-map
+    key-of, keys-bytes, last-key, last-of, no-map, no-order, only-both, only-key, reads-one, whole-map
 from Rattle.rejoin.specs.Stored use all_bytes, pair_bytes, pair_fits
 from Rattle.std.specs.Collections.BTree use Each, keys, seen
 from Rattle.std.contracts use
@@ -121,12 +120,9 @@ stored-impl-Pack-for-BTreeMap-K-V-unpack-returns-then-not-eq g known =
       λ less. grind (auto, less, known.eq.ensures.value, known.cmp.ensures.value, known.if-not-eq.is) in
     record {
       accepts = tt;
-      back = λ map rest fits is. absurd (no-order _ _ _ g.K-Ord.total
-        (known.in_ok-key.field-0.0, known.in_ok-value.field-0.0)
-        known.in-Some.field-0.0.now known.loop-left.invariant.0 more opens (only-both
-          (only-one known.unpack-key.ensures.back known.in_ok-key.is) (only-one known.unpack-value.ensures.back
-            known.in_ok-value.is))
-        is_last not_less map rest fits is);
+      back = λ map rest fits is. absurd (no-order _ _ _ g.K-Ord.total known.in_ok-key.field-0.0
+        known.in-Some.field-0.0.now known.loop-left.invariant.0 more opens
+        (only-key (only-one known.unpack-key.ensures.back known.in_ok-key.is)) is_last not_less map rest fits is);
     }
 
 pub stored-impl-Pack-for-BTreeMap-K-V-unpack-loop-left-preserved {𝓁} :
@@ -253,19 +249,17 @@ stored-impl-Pack-for-BTreeSet-T-unpack-returns-then-not-eq g known =
       only-one {bytes = little_endian 8} known.unpack-count.ensures.back known.in_ok-count.is in
     let more : length known.loop-left.set < known.in_ok-count.field-0.0 =
       omega (known.loop-left.invariant.1, known.loop-left-test.is) in
-    let one_way : Only (λ it. g.T-Pack.fits it.0) (λ it. g.T-Pack.bytes it.0) known.loop-left.left.now
-        (known.in_ok-value.field-0.0, tt) known.in_ok-value.field-0.1.now =
-      λ other rest fits is.
-        let found = only-one known.unpack-value.ensures.back known.in_ok-value.is other.0 rest fits is in
-        (ap (λ it. (it, tt)) found.0, found.1) in
     let is_last : last-of (keys known.loop-left.set) ≡ some known.in-Some.field-0.now =
       sym known.last.ensures.value ∙ ap seen known.in-Some.is in
     let not_less : g.T-Ord.cmp known.in-Some.field-0.now known.in_ok-value.field-0.0 ≢ Less =
       λ less. grind (auto, less, known.eq.ensures.value, known.cmp.ensures.value, known.if-not-eq.is) in
     record {
       accepts = tt;
-      back = λ set rest fits is. absurd (no-order _ _ _ g.T-Ord.total (known.in_ok-value.field-0.0, tt)
-        known.in-Some.field-0.now known.loop-left.invariant.0 more opens one_way is_last not_less set rest fits is);
+      back = λ set rest fits is. absurd (no-order _ _ _ g.T-Ord.total known.in_ok-value.field-0.0
+        known.in-Some.field-0.now known.loop-left.invariant.0 more opens
+        (λ other rest fits is.
+          (only-one known.unpack-value.ensures.back known.in_ok-value.is other.0 rest fits is).0)
+        is_last not_less set rest fits is);
     }
 
 pub stored-impl-Pack-for-BTreeSet-T-unpack-loop-left-preserved {𝓁} :

@@ -3,9 +3,9 @@ Refused: the goal fails, where it asks for `g.K-Ord.cmp way.in-Some.field-0.0.no
 
 --- a/src/stored.rt
 +++ b/src/stored.rt
-@@ -202,7 +202,7 @@
+@@ -201,7 +201,7 @@
+         for _ in 0..count {
              let (key, after) = K::unpack(left)?;
-             let (value, after) = V::unpack(after)?;
              if let Some((last, _)) = map.last_key_value()
 -                && last.cmp(&key) != Ordering::Less
 +                && last.cmp(last) != Ordering::Equal
