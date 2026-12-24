@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0
+
+- New type `LwwMap<K, V>`, a map that keeps the last write of each key, for settings, titles and flags. `set` and `remove` on its replica return the
+  change, a small state to send in place of the whole map. `newest_time()` gives the largest time in it.
+- `LwwMap::changed_by(&other)` lists the keys that will read differently after a merge.
+- `to_bytes()` and `from_bytes()` for all five types, through the new trait `Stored`. `docs/format.md` describes the bytes. What a state holds is
+  `Pack`: numbers, `bool`, `char`, `String`, `Dot`, `Option`, pairs, and a type of your own if you implement it.
+- `Replica<GCounter>` and `Replica<PnCounter>` have `change()`: this site's own counts, as a state to send.
+- `Element` for `bool`, `char`, `i64`, `Dot` and pairs.
+- The rule set `with_states` also covers maps, and `Pack` for a type of your own.
+- New example `examples/settings`: two devices, one offline, with a file and messages. `examples/element` also saves its type, and
+  `examples/restore` promises that what was written reads back.
+
+Nothing was removed or renamed, and no clause of 0.1 changed.
+
 ## 0.1.1
 
 - `OrSet::entries()` and `OrSet::context()` now promise `IsValid` of the set, so a set that you were given can be rebuilt with

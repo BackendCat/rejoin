@@ -1,11 +1,15 @@
-//! A type of your own that a register or a set can hold. A derived order and a copy are all it takes.
+//! A type of your own that a state can hold, and that can be saved with it. A derived order, a copy and the bytes of its
+//! fields are all it takes.
 
 #![total]
 #![targets("x86_64-linux")]
 
-use std::clone::ExactClone;
+ghost { from Rattle.core.specs.Numbers.Bits use little_endian };
 
-use rejoin::{Element, OrSet, Overflow, Replica};
+use std::clone::ExactClone;
+use std::vec::Vec;
+
+use rejoin::{Element, OrSet, Overflow, Pack, Replica, Stored};
 
 #[derive(Clone, Copy, Drop, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Cell {
@@ -17,7 +21,28 @@ impl ExactClone for Cell {}
 
 impl Element for Cell {}
 
+impl Pack for Cell {
+    ghost fits = { λ it. (it.row < 2 ^ 16) × (it.column < 2 ^ 16) };
+    ghost bytes = { λ it. little_endian 2 it.row ++ little_endian 2 it.column };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        self.row.pack(to);
+        self.column.pack(to);
+    }
+
+    fn unpack(from: &[u8]) -> Option<(Cell, &[u8])> {
+        let (row, rest) = u16::unpack(from)?;
+        let (column, rest) = u16::unpack(rest)?;
+        Some((Cell { row, column }, rest))
+    }
+}
+
 pub fn mark(site: &mut Replica<OrSet<Cell>>, cell: Cell) -> Result<bool, Overflow> {
     site.add(cell)?;
     Ok(site.state().contains(&cell))
+}
+
+pub fn mark_and_save(site: &mut Replica<OrSet<Cell>>, cell: Cell) -> Result<Vec<u8>, Overflow> {
+    site.add(cell)?;
+    Ok(site.state().to_bytes())
 }

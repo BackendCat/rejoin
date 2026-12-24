@@ -1,0 +1,123 @@
+#![targets("x86_64-linux")]
+
+//! A phone and a laptop share settings. The laptop is offline for a while, and restarts from its file.
+
+use std::fs;
+use std::io;
+use std::string::String;
+use std::vec::Vec;
+
+use rejoin::{LwwMap, Overflow, Replica, Stored};
+
+type Settings = LwwMap<String, String>;
+
+#[derive(Drop)]
+enum Trouble {
+    File(io::Error),
+    /// The file isn't one that `save` wrote.
+    Damaged,
+    NoLaterTime,
+}
+
+impl From<io::Error> for Trouble {
+    fn from(error: io::Error) -> Trouble {
+        Trouble::File(error)
+    }
+}
+
+impl From<Overflow> for Trouble {
+    fn from(_: Overflow) -> Trouble {
+        Trouble::NoLaterTime
+    }
+}
+
+const FILE: &str = "laptop.settings";
+const NEW_FILE: &str = "laptop.settings.new";
+
+/// Under another name first, so a crash leaves the old file or the new one, and never a part of one.
+#[unconfined] // allows files and printing
+fn save(settings: &Settings) -> io::Result<()> {
+    fs::write(NEW_FILE, settings.to_bytes())?;
+    fs::rename(NEW_FILE, FILE)
+}
+
+#[unconfined]
+fn load() -> Result<Settings, Trouble> {
+    Settings::from_bytes(&fs::read(FILE)?).ok_or(Trouble::Damaged)
+}
+
+/// Gives the bytes to send. They hold this one write and not the other settings.
+fn set(site: &mut Replica<Settings>, key: &str, value: &str, now: u64) -> Result<Vec<u8>, Overflow> {
+    let change = site.set(String::from(key), String::from(value), now)?;
+    Ok(change.to_bytes())
+}
+
+#[unconfined]
+fn receive(site: &mut Replica<Settings>, bytes: &[u8]) {
+    let Some(change) = Settings::from_bytes(bytes) else {
+        println!("  refused {} bytes", bytes.len());
+        return;
+    };
+    // A clock that is far ahead would win over every later write of the others, so a real program checks
+    // `change.newest_time()` against its own clock here.
+    for key in site.state().changed_by(&change) {
+        match change.get(key) {
+            Some(value) => println!("  {key} is now {value}"),
+            None => println!("  {key} is gone"),
+        }
+    }
+    site.merge(&change);
+}
+
+#[unconfined]
+fn print_all(name: &str, settings: &Settings) {
+    println!("{name}:");
+    for key in settings.entries().keys() {
+        if let Some(value) = settings.get(key) {
+            println!("  {key} = {value}");
+        }
+    }
+}
+
+/// Times are given here as numbers. A program takes them from its clock.
+#[unconfined]
+fn share_settings() -> Result<(), Trouble> {
+    let mut phone = Replica::claim(1, Settings::new());
+    set(&mut phone, "beta", "on", 100)?;
+    set(&mut phone, "font", "small", 100)?;
+    set(&mut phone, "theme", "light", 100)?;
+
+    let mut laptop = Replica::claim(2, phone.state().clone());
+    set(&mut laptop, "font", "large", 150)?;
+    save(laptop.state())?;
+
+    let dark = set(&mut phone, "theme", "dark", 160)?;
+    let no_beta = phone.remove(String::from("beta"), 170)?.to_bytes();
+
+    let mut laptop = Replica::claim(2, load()?);
+    println!("the laptop is back, and hears late, twice and in the wrong order:");
+    receive(&mut laptop, &no_beta);
+    receive(&mut laptop, &dark);
+    receive(&mut laptop, &dark);
+    println!("a message that lost its last byte:");
+    if let Some((_, cut)) = dark.split_last() {
+        receive(&mut laptop, cut);
+    }
+
+    println!("the phone hears the laptop's whole state:");
+    receive(&mut phone, &laptop.state().to_bytes());
+    print_all("phone", phone.state());
+    print_all("laptop", laptop.state());
+    save(laptop.state())?;
+    Ok(())
+}
+
+#[unconfined]
+fn main() {
+    match share_settings() {
+        Ok(()) => {}
+        Err(Trouble::File(error)) => println!("{FILE}: {error}"),
+        Err(Trouble::Damaged) => println!("{FILE} is damaged"),
+        Err(Trouble::NoLaterTime) => println!("no later time is left"),
+    }
+}

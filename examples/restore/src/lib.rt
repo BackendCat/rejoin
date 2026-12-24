@@ -7,7 +7,7 @@ ghost { from Rattle.rejoin.specs.OrSet use IsValid };
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rejoin::{Element, Entry, GCounter, LwwRegister, OrSet, PnCounter};
+use rejoin::{Element, Entry, GCounter, LwwRegister, OrSet, PnCounter, Stored};
 
 /// A set that was rebuilt from its saved parts is one that the laws speak of, before any merge.
 pub fn restore<T: Element + Drop>(entries: BTreeSet<Entry<T>>, context: BTreeMap<u64, u64>) -> Option<OrSet<T>>
@@ -43,4 +43,20 @@ pub fn same_pn_counters(one: &PnCounter, other: &PnCounter) -> bool
     ensures { (result ≡ true) ↔ (one.now ≡ other.now) }
 {
     one == other
+}
+
+/// What was written reads back as the same state, for every type.
+pub fn written_and_read<S: Stored>(state: &S) -> Option<S>
+    ensures { result ≡ Some state.now }
+{
+    S::from_bytes(&state.to_bytes())
+}
+
+/// A message that was accepted can be merged: it is a state that the laws speak of, and the bytes are its own.
+pub fn received<S: Stored>(message: &[u8]) -> Option<S>
+    ensures {
+        elim result [ Some state ↦ S-Merge.valid state × (message.now ≡ S-Stored.bytes state) | None ↦ ⊤ ]
+    }
+{
+    S::from_bytes(message)
 }

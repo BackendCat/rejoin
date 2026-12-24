@@ -1,4 +1,5 @@
--- A rule set for proofs of code that merges states: `auto` plus what `exchanged` says for each type of this crate.
+-- A rule set for code that merges states or packs a type of its own: `auto`, what `exchanged` says for each type of this
+-- crate, and that bytes appended one after the other are bytes appended at once.
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total, text_total
 from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
@@ -19,7 +20,7 @@ use Rattle.rejoin.specs.PnCounter as pn_counter
 use Rattle.rejoin.specs.Register as register
 from Prim.Native.Nat use ℕ
 from std.Bool use ◌||◌
-from std.List use List
+from std.List use List, append_assoc
 from std.Option use Option
 from std.Path use ◌≡◌
 
@@ -79,4 +80,4 @@ pub text_map_exchange : (one other : lww_map.State (List ℕ) (List ℕ))
 text_map_exchange = exchanged (map_lemmas.laws text_total text_exact text_total text_exact)
 
 pub ruleset with_states = (auto, counts_exchange, pn_exchange, register_exchange, set_exchange, value_added,
-  map_exchange, text_register_exchange, text_set_exchange, text_value_added, text_map_exchange)
+  map_exchange, text_register_exchange, text_set_exchange, text_value_added, text_map_exchange, append_assoc)

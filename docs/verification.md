@@ -6,7 +6,7 @@ What is proved about rejoin, what the proofs rest on, and how to run every check
 
 The build proves that the code computes the definitions in `specs/`, and that every function returns and none panics. An
 update whose number no longer fits returns `Overflow` and changes nothing (`ensures outcome` of `increment`, `decrement`,
-`write` and `add`). A program can still run out of heap or stack. The statements below are lemmas in `specs/Lemmas/`,
+`write`, `add`, `set` and `remove` of a map). A program can still run out of heap or stack. The statements below are lemmas in `specs/Lemmas/`,
 about those definitions. Most are stated for valid states; `merge` hands its caller `valid` of both inputs (`are_valid`),
 and the constructors `from_counts` and `from_parts` promise it of what they build. So does `entries()` and `context()` of an `OrSet` that a caller was given, so a caller does not prove it.
 
@@ -22,6 +22,11 @@ and the constructors `from_counts` and `from_parts` promise it of what they buil
 | An add that one side holds and the other never saw is in the merge, and so is its value. | `unseen-add-wins`, `unseen-value-wins` |
 | An add that a merge lacks because of a removal was held by the remover. | `removal-takes-seen` |
 | A state that the remover had already merged cannot bring the value back. | `removal-stays-merged` |
+| A map after `set` or `remove` is the map before, merged with the change. The key reads as written, every other key as before, and an error means that no later time fits. | `writes`, the clause `outcome` of `set` and `remove` |
+| `changed_by` lists exactly the keys that read differently after the merge, ascending, each once. | `are-changed`, the clause of `changed_by` |
+| The `change()` of a counter, merged into any valid state, gives this site's count there and leaves the other sites' counts. | `share-brings`, the clause `brings` of `change` |
+| Sites that hear of updates only by their changes hold what sites that hear whole states hold. | `change-reaches` |
+| `from_bytes` of what `to_bytes` gave is that state. What it accepts is valid, and the input is exactly the bytes of what it returns, so each state has one byte string. | the clauses `back` and `accepts` of `Stored`; `written_and_read` and `received` in `examples/restore` |
 | `==` on two states is true exactly if they are equal, for every type. | the clauses of `same_sets`, `same_registers`, `same_counters`, `same_pn_counters` in `examples/restore` |
 | Two writes that tie in time, site and value are equal, so both sides keep the same one. | `written-exact` |
 
@@ -36,7 +41,11 @@ The program in the README is `examples/hello`: it prints, so it is `#[unconfined
 same two cases, a counter that hears of the same state twice and a set where one site removes a value while another adds it again, with a
 proof of what they hold. It prints one line and exits with 0 (`bazel run //examples/sites:sites`), and its proof says that the sites agree
 and that it writes nothing but that line. `examples/agree` proves that two sites of each type agree after merging both ways, with only the
-rule set `with_states` of `specs/Lemmas/Auto.antt`; `examples/element` is a type of your own that is an `Element`.
+rule set `with_states` of `specs/Lemmas/Auto.antt`; `examples/element` is a type of your own that is an `Element` and `Pack`.
+`examples/settings` writes a file and prints, so like `hello` it is not proved beyond safety.
+
+`fits` in the clauses of `Pack` and `Stored` says what the model of a type leaves open: a count is a natural number there, and `fits` puts it
+below 2^64. `to_bytes` promises it of every state that a program can hold, so a caller never has to prove it.
 
 Anything that is `Merge` can be exchanged, and the proof comes with the trait:
 
@@ -58,35 +67,40 @@ Two facts about arbitrary whole histories are tested and not proved: that a coun
 has seen, and that a set holds exactly the values with a seen add that no seen removal observed. They are tested on every
 history of up to five steps with two sites and a few values (`check/src/history.antt`, in AnTT against a log of all updates),
 and on random histories of three to five sites against a log, in `src/tests/` (`counters_agree_with_the_log`,
-`registers_agree_with_the_log`, `sets_agree_with_the_log`, and `sites_that_share_an_id_still_converge`). The tests themselves
-are not proved.
+`registers_agree_with_the_log`, `sets_agree_with_the_log`, `maps_agree_with_the_log`, and `sites_that_share_an_id_still_converge`). The tests themselves
+are not proved. `src/tests/bytes.rt` cuts and alters the bytes of such states and reads random bytes: what is accepted has to give the same bytes again.
 
 ## Outside the proofs
 
 - The network: loss, corruption, authenticity. A hostile peer can send a valid state that covers every add and so
   empties everyone's set for good.
 - Delivery. Sites that never exchange states never agree.
-- Clocks. The register's laws hold for any times. A site with its clock an hour ahead wins over the
+- Clocks. The laws of the register and the map hold for any times. A site with its clock an hour ahead wins over the
   writes of sites that have not seen its write, until their clocks pass it; a site that has seen it writes a later time at
   once. A state that carries the largest time makes every later write return `Overflow`.
 - Unique ids. Convergence does not need them; meaning does (lost increments, lost adds). `Replica::claim` says in its
   comment that no other site may use the id.
 - Restarts. A site restored from an old backup that keeps its id reuses counts and dots. Its new updates can be
   lost, and so can older adds that other sites already hold. Save a state before you send it, or come back under a new id.
-- Growth. Each id stays in a counter and in a set's context for ever. Entries go when they are removed.
-- Serialization. The bytes are yours. `from_counts`, `from_parts` and `from_written` rebuild a state from its parts, and
-  `OrSet::from_parts` returns `None` if some entry's dot is not covered by the context.
+- Growth. Each id stays in a counter and in a set's context for ever, and each key in a map. Entries of a set go when they are removed.
+- What the bytes mean. They carry no checksum, no signature and no name of the element type. That `docs/format.md` says in words what
+  `specs/Stored.antt` says in AnTT is checked on one map, by a test. The proofs hold for any format in which each state has bytes of its own,
+  so they would not notice a change of the format: the test and the closed cases in `specs/Examples.antt` do.
+- `Pack` for a type of your own: its proof is part of your build, not of this one.
 - Time and memory of any call. The costs under "Scope and costs" are read off the code, not proved.
 
 ## Scope and costs
 
-- State-based only. A merge takes a whole state; there are no delta states and no operations to replay.
+- State-based. A merge takes a state, whole or the small one that `set` and `remove` of a map and `change()` of a counter give. Registers and
+  sets have only their whole state, and there are no operations to replay.
+- Costs in a map of n keys: `get`, `set` and `remove` take O(log n). `merge` and `changed_by` look up each key of the other map, and `newest_time` reads
+  the whole map. `to_bytes` and `from_bytes` take each entry once, and `from_bytes` inserts it into a tree.
 - Costs in a set of n entries: `contains` takes O(log n), `add` and `remove` O(log n) for each entry of that value, and a
   merge reads both sets whole. The first three clone the value to look it up.
 - A `Replica` of your own `Merge` type can only merge and be read. Edits need a method of this crate.
 - An element type needs `Element`: `Ord + Clone + ExactClone`, plus a proved fact that values tied in its order are equal
   and that a clone equals its original. Without the first, two sites could each keep their own of two values that tie.
-  It is implemented for `u8`, `u16`, `u32`, `u64` and `String`; for your own type, implement it and give `exact`.
+  It is implemented for `u8`, `u16`, `u32`, `u64`, `i64`, `bool`, `char`, `String`, `Dot` and pairs; for your own type, implement it and give `exact`.
   Functions also ask for `Drop`, since Rattle proves a drop total only if the element's is. `OrSet<T>` itself asks for
   `Ord + ExactClone`, because the proved build refuses the derived `Clone` without it.
 - Counts and ids are `u64`; a counter's `value` is a `u128` (`PnCounter`: `i128`).
@@ -107,7 +121,7 @@ whose imports or whole declarations differ from upstream's. The proved build doe
 
 ## Planted bugs
 
-Ten planted bugs in the code and nine in the definitions are refused, each where its patch says (`tests/refused/`). The
+Seventeen planted bugs in the code and fifteen in the definitions are refused, each where its patch says (`tests/refused/`). The
 examples are proved: `sites` has a verdict about what a set and a counter hold after late and repeated deliveries, and
 `restore` shows that a caller gets the validity of a rebuilt set and the meaning of `==` (its proofs take upstream's rule set
 `with_lists`).
