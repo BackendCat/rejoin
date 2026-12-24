@@ -1,0 +1,2 @@
+steps: 12 and 12
+7 is in the set: true

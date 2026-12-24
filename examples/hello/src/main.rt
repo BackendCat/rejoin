@@ -1,0 +1,38 @@
+#![targets("x86_64-linux")]
+
+use rejoin::{GCounter, OrSet, Overflow, Replica};
+
+fn sync(phone: &mut Replica<GCounter>, laptop: &mut Replica<GCounter>) {
+    phone.merge(laptop.state());
+    laptop.merge(phone.state());
+}
+
+fn steps() -> Result<(u128, u128), Overflow> {
+    let mut phone = Replica::claim(1, GCounter::new());
+    let mut laptop = Replica::claim(2, GCounter::new());
+    phone.increment(5)?;
+    laptop.increment(7)?;
+    sync(&mut phone, &mut laptop);
+    sync(&mut phone, &mut laptop);
+    Ok((phone.state().value(), laptop.state().value()))
+}
+
+fn seven_is_kept() -> Result<bool, Overflow> {
+    let mut phone = Replica::claim(1, OrSet::new());
+    phone.add(7u64)?;
+    let mut laptop = Replica::claim(2, phone.state().clone());
+    phone.remove(&7);
+    laptop.add(7)?;
+    phone.merge(laptop.state());
+    Ok(phone.state().contains(&7))
+}
+
+#[unconfined] // allows printing
+fn main() {
+    if let Ok((phone, laptop)) = steps() {
+        println!("steps: {phone} and {laptop}");
+    }
+    if let Ok(kept) = seven_is_kept() {
+        println!("7 is in the set: {kept}");
+    }
+}

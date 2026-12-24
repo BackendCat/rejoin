@@ -8,7 +8,7 @@ The build proves that the code computes the definitions in `specs/`, and that ev
 update whose number no longer fits returns `Overflow` and changes nothing (`ensures outcome` of `increment`, `decrement`,
 `write` and `add`). A program can still run out of heap or stack. The statements below are lemmas in `specs/Lemmas/`,
 about those definitions. Most are stated for valid states; `merge` hands its caller `valid` of both inputs (`are_valid`),
-and the constructors `from_counts` and `from_parts` promise it of what they build, so a caller does not prove it.
+and the constructors `from_counts` and `from_parts` promise it of what they build. So does `entries()` and `context()` of an `OrSet` that a caller was given, so a caller does not prove it.
 
 | Statement | Lemma or clause |
 |---|---|
@@ -32,9 +32,11 @@ unproved build checks neither `laws` nor an element's `exact`. Convergence needs
 
 ## Examples
 
-The counter in the README is a function of `examples/sites`. Another function of that file does the same with a set, where
-one site removes a value while another adds it again. The program prints one line and exits with 0
-(`bazel run //examples/sites:sites`). Its proof says that the sites agree, and that it writes nothing but that line.
+The program in the README is `examples/hello`: it prints, so it is `#[unconfined]` and not proved beyond safety. `examples/sites` has the
+same two cases, a counter that hears of the same state twice and a set where one site removes a value while another adds it again, with a
+proof of what they hold. It prints one line and exits with 0 (`bazel run //examples/sites:sites`), and its proof says that the sites agree
+and that it writes nothing but that line. `examples/agree` proves that two sites of each type agree after merging both ways, with only the
+rule set `with_states` of `specs/Lemmas/Auto.antt`; `examples/element` is a type of your own that is an `Element`.
 
 Anything that is `Merge` can be exchanged, and the proof comes with the trait:
 
