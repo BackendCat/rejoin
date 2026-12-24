@@ -1,0 +1,86 @@
+-- A map that keeps the last write of each key, so it is a register for each. A removal is a write of nothing: the key
+-- stays, with the time of its removal, and an older write that arrives later loses to it.
+from Prim.Native.Nat use max, ℕ
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, greatest, is_eq, is_lt
+from Rattle.rejoin.specs.OrSet use kept
+from Rattle.rejoin.specs.Register use Written, next, written_cmp
+from Rattle.rejoin.specs.Semilattice use Among
+from Rattle.std.specs.Collections.BTree use Ascends, BTreeMap, Each, altered, is_some, keys, lookup
+from std.Bool use Bool, not, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- Nothing comes before any value.
+abbrev pub option_cmp : {V : Type 0} → (V → V → Ordering) → Option V → Option V → Ordering
+option_cmp _ none none = Equal
+option_cmp _ none (some _) = Less
+option_cmp _ (some _) none = Greater
+option_cmp cmp (some x) (some y) = cmp x y
+
+abbrev pub State : (K V : Type 0) → Type 0
+State K V = BTreeMap K (Written (Option V))
+
+-- What a reader sees of a key's last write.
+abbrev pub read : {V : Type 0} → Option (Written (Option V)) → Option V
+read none = none
+read (some written) = written.value
+
+abbrev pub later : Option ℕ → Option ℕ → Option ℕ
+later none other = other
+later (some time) none = some time
+later (some time) (some other) = some (max time other)
+
+abbrev pub newest_time : {K V : Type 0} → State K V → Option ℕ
+newest_time [] = none
+newest_time (first ∷ rest) = later (some first.1.time) (newest_time rest)
+
+abbrev pub Rises : {K : Type 0} → (K → K → Ordering) → List K → Type 0
+Rises _ [] = Unit {0}
+Rises cmp (first ∷ rest) = Each (λ it. cmp first it ≡ Less) rest × Rises cmp rest
+
+mod _ {K V : Type 0} (key_cmp : K → K → Ordering) where
+  abbrev pub valid : State K V → Type 0
+  valid = Ascends key_cmp
+
+  abbrev pub get : K → State K V → Option V
+  get key state = read (lookup (key_cmp key) state)
+
+  abbrev pub stored : K → Written (Option V) → State K V → State K V
+  stored key written = altered (key_cmp key) (some (key, written)) (some written)
+
+mod _ {K V : Type 0} (key_cmp : K → K → Ordering) (value_cmp : V → V → Ordering) where
+  -- The later of a key's write here, if it has one, and one from elsewhere.
+  abbrev pub newer : Option (Written (Option V)) → Written (Option V) → Written (Option V)
+  newer none theirs = theirs
+  newer (some ours) theirs = greatest (written_cmp (option_cmp value_cmp)) ours theirs
+
+  -- The other's entries go in one at a time, as in the loop of `merge`.
+  abbrev pub joined : State K V → State K V → State K V
+  joined state [] = state
+  joined state (entry ∷ rest) =
+      joined (stored key_cmp entry.0 (newer (lookup (key_cmp entry.0) state) entry.1) state) rest
+
+  -- What `set` and `remove` do to a site's map, and the change that they return. `value` is none for a removal.
+  pub record Writes (key : K) (value : Option V) (site now : ℕ) (old change new : State K V) : Type 0 where
+    pub is : change ≡ [ (key, next site value now (lookup (key_cmp key) old)) ]
+    pub merges : joined old change ≡ new
+    pub reads : get key_cmp key new ≡ value
+    pub spares : (other : K) → other ≢ key → get key_cmp other new ≡ get key_cmp other old
+
+  -- Whether a reader sees another value of a key, once a write from elsewhere has come in.
+  abbrev pub alters : Option (Written (Option V)) → Written (Option V) → Bool
+  alters none theirs = is_some theirs.value
+  alters (some ours) theirs =
+      is_lt (some (written_cmp (option_cmp value_cmp) ours theirs))
+      && not (is_eq (option_cmp value_cmp ours.value theirs.value))
+
+  abbrev pub changed : (state other : State K V) → List K
+  changed state other = keys (kept (λ it. alters (lookup (key_cmp it.0) state) it.1) other)
+
+  -- The keys that read differently after a merge: all of them, no other, and each once.
+  pub record AreChanged (state other : State K V) (found : List K) : Type 0 where
+    pub exactly : (key : K)
+        → Among key found ↔ (get key_cmp key (joined state other) ≢ get key_cmp key state)
+    pub rises : Rises key_cmp found

@@ -1,0 +1,329 @@
+-- Merging maps is a semilattice, what a write does to one, and which keys a merge changes.
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped
+from Rattle.core.specs.Traits.Cmp use
+    Equal, Greater, IsTotalOrder, Less, Ordering, is_eq, is_lt, reversed
+from Rattle.rejoin.specs.Lemmas.Entries use
+    ascends-ext, each-kept, inserted-ascends, kept-ascends, none-above
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact
+use Rattle.rejoin.specs.Lemmas.Register as register_lemmas
+from Rattle.rejoin.specs.LwwMap use
+    AreChanged, Rises, State, Writes, alters, changed, get, joined, newer, option_cmp, read, stored, valid
+from Rattle.rejoin.specs.OrSet use kept
+use Rattle.rejoin.specs.Register as register
+from Rattle.rejoin.specs.Register use Written, next, written_cmp
+from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice
+from Rattle.std.specs.Collections.BTree use Ascends, Each, is_some, keys, lookup, pick
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub option-total : {V : Type 0} {cmp : V → V → Ordering} → IsTotalOrder cmp → IsTotalOrder (option_cmp cmp)
+option-total {V = V} {cmp = cmp} order = record { antisymm = flips; trans = follows; congr = agrees }
+  where
+    flips : (x y : Option V) → option_cmp cmp x y ≡ reversed (option_cmp cmp y x)
+    flips none none = refl
+    flips none (some _) = refl
+    flips (some _) none = refl
+    flips (some x) (some y) = order.antisymm x y
+
+    follows : (x y z : Option V)
+        → option_cmp cmp x y ≡ Less → option_cmp cmp y z ≡ Less → option_cmp cmp x z ≡ Less
+    follows none none _ one _ = absurd (grind only one)
+    follows none (some _) none _ two = absurd (grind only two)
+    follows none (some _) (some _) _ _ = refl
+    follows (some _) none _ one _ = absurd (grind only one)
+    follows (some _) (some _) none _ two = absurd (grind only two)
+    follows (some x) (some y) (some z) one two = order.trans x y z one two
+
+    agrees : (x y z : Option V) → option_cmp cmp x y ≡ Equal → option_cmp cmp x z ≡ option_cmp cmp y z
+    agrees none none _ _ = refl
+    agrees none (some _) _ tie = absurd (grind only tie)
+    agrees (some _) none _ tie = absurd (grind only tie)
+    agrees (some _) (some _) none _ = refl
+    agrees (some x) (some y) (some z) tie = order.congr x y z tie
+
+pub option-exact : {V : Type 0} {cmp : V → V → Ordering} → IsExact cmp → IsExact (option_cmp cmp)
+option-exact _ none none _ = refl
+option-exact _ none (some _) tie = absurd (grind only tie)
+option-exact _ (some _) none tie = absurd (grind only tie)
+option-exact exact (some x) (some y) tie = ap some (exact x y tie)
+
+each-key : {K V : Type 0} (P : K → Type 0) (list : List (K × V))
+    → Each (λ (it : K × V). P it.0) list
+    → Each P (keys list)
+each-key _ [] _ = tt
+each-key P (_ ∷ rest) each = (each.0, each-key P rest each.1)
+
+keys-rise : {K V : Type 0} (cmp : K → K → Ordering) (list : List (K × V))
+    → Ascends cmp list
+    → Rises cmp (keys list)
+keys-rise _ [] _ = tt
+keys-rise cmp (first ∷ rest) rises =
+    (each-key (λ it. cmp first.0 it ≡ Less) rest rises.0, keys-rise cmp rest rises.1)
+
+of-each : {K : Type 0} {P : K → Type 0} (list : List K) (x : K) → Each P list → Among x list → P x
+of-each [] _ _ is = elim is [ ]
+of-each {P = P} (_ ∷ _) _ each (inl is) = subst P (sym is) each.0
+of-each {P = P} (_ ∷ rest) x each (inr is) = of-each {P = P} rest x each.1 is
+
+mod _ {K V : Type 0} {key_cmp : K → K → Ordering} {value_cmp : V → V → Ordering}
+    (order : IsTotalOrder key_cmp) (exact : IsExact key_cmp) (value_order : IsTotalOrder value_cmp)
+    (value_exact : IsExact value_cmp) where
+  abbrev Write : Type 0
+  Write = Written (Option V)
+
+  abbrev find : K → State K V → Option Write
+  find key state = lookup (key_cmp key) state
+
+  abbrev merge : State K V → State K V → State K V
+  merge = joined key_cmp value_cmp
+
+  -- Each key is a register.
+  abbrev settle : Option Write → Option Write → Option Write
+  settle = register.joined (option_cmp value_cmp)
+
+  known : IsSemilattice register.valid settle
+  known = register_lemmas.laws (option-total value_order) (option-exact value_exact)
+
+  settle-none : (x : Option Write) → settle x none ≡ x
+  settle-none none = refl
+  settle-none (some _) = refl
+
+  settles : (found : Option Write) (theirs : Write)
+      → some (newer key_cmp value_cmp found theirs) ≡ settle found (some theirs)
+  settles none _ = refl
+  settles (some _) _ = refl
+
+  pub stored-valid : (key : K) (written : Write) (state : State K V)
+      → valid key_cmp state
+      → valid key_cmp (stored key_cmp key written state)
+  stored-valid key written state rises = inserted-ascends order key written state rises
+
+  pub joined-valid : (one other : State K V) → valid key_cmp one → valid key_cmp (merge one other)
+  joined-valid one [] rises = rises
+  joined-valid one (entry ∷ rest) rises =
+      let best = newer key_cmp value_cmp (find entry.0 one) entry.1 in
+      joined-valid (stored key_cmp entry.0 best one) rest (stored-valid entry.0 best one rises)
+
+  -- A merge keeps the later of the two writes of each key.
+  pub lookup-joined : (key : K) (one other : State K V)
+      → valid key_cmp one
+      → valid key_cmp other
+      → find key (merge one other) ≡ settle (find key one) (find key other)
+  lookup-joined key one [] _ _ = sym (settle-none (find key one))
+  lookup-joined key one (entry ∷ rest) rises rises_too =
+      lookup-joined key (stored key_cmp entry.0 best one) rest (stored-valid entry.0 best one rises)
+        rises_too.1
+      ∙ ap (λ it. settle it (find key rest)) (lookup-inserted order entry.0 best key one rises)
+      ∙ by_place (key_cmp key entry.0) refl
+    where
+      best : Write
+      best = newer key_cmp value_cmp (find entry.0 one) entry.1
+
+      by_place : (place : Ordering)
+          → key_cmp key entry.0 ≡ place
+          → settle (cond (is_eq place) (some best) (find key one)) (find key rest)
+            ≡ settle (find key one) (pick place none (some entry.1) (find key rest))
+      by_place Less is = ap (settle (find key one)) (none-above order key entry.0 rest (inl is) rises_too.0)
+      by_place Equal is =
+          ap (settle (some best)) (none-above order key entry.0 rest (inr is) rises_too.0)
+          ∙ settles (find entry.0 one) entry.1
+          ∙ ap (λ it. settle (find it one) (some entry.1)) (sym (exact key entry.0 is))
+      by_place Greater _ = refl
+
+  pub laws : IsSemilattice (valid key_cmp) merge
+  laws = record {
+    closed = λ x y vx _. joined-valid x y vx;
+    commutes = λ x y vx vy.
+        ascends-ext order exact _ _ (joined-valid x y vx) (joined-valid y x vy) λ key.
+          lookup-joined key x y vx vy
+          ∙ known.commutes (find key x) (find key y) tt tt
+          ∙ sym (lookup-joined key y x vy vx);
+    associates = λ x y z vx vy vz.
+        let xy = joined-valid x y vx in
+        let yz = joined-valid y z vy in
+        ascends-ext order exact _ _ (joined-valid (merge x y) z xy) (joined-valid x (merge y z) vx) λ key.
+          lookup-joined key (merge x y) z xy vz
+          ∙ ap (λ it. settle it (find key z)) (lookup-joined key x y vx vy)
+          ∙ known.associates (find key x) (find key y) (find key z) tt tt tt
+          ∙ ap (settle (find key x)) (sym (lookup-joined key y z vy vz))
+          ∙ sym (lookup-joined key x (merge y z) vx yz);
+    repeats = λ x vx.
+        ascends-ext order exact _ _ (joined-valid x x vx) vx λ key.
+          lookup-joined key x x vx vx ∙ known.repeats (find key x) tt;
+  }
+
+  pub writes : (key : K) (value : Option V) (site now : ℕ) (state : State K V)
+      → valid key_cmp state
+      → let written = next site value now (find key state) in
+        Writes key_cmp value_cmp key value site now state [ (key, written) ]
+          (stored key_cmp key written state)
+  writes key value site now state rises = record {
+    is = refl;
+    merges = ap (λ it. stored key_cmp key it state) wins;
+    reads =
+        ap read (lookup-inserted order key written key state rises)
+        ∙ ap (λ it. read (cond (is_eq it) (some written) (find key state))) (equals_itself order key)
+        ∙ holds_value (find key state);
+    spares = λ other differs.
+        ap read (lookup-inserted order key written other state rises)
+        ∙ ap (λ it. read (cond it (some written) (find other state)))
+            (apart (key_cmp other key) λ tie. differs (exact other key tie));
+  }
+    where
+      written : Write
+      written = next site value now (find key state)
+
+      wins : newer key_cmp value_cmp (find key state) written ≡ written
+      wins =
+          let same =
+            settles (find key state) written
+            ∙ register_lemmas.write-at-most (option_cmp value_cmp) site value now (find key state) in
+          cc only same
+
+      holds_value : (found : Option Write) → (next site value now found).value ≡ value
+      holds_value none = refl
+      holds_value (some _) = refl
+
+      apart : (place : Ordering) → place ≢ Equal → is_eq place ≡ false
+      apart Less _ = refl
+      apart Equal not_equal = absurd (not_equal refl)
+      apart Greater _ = refl
+
+  -- ---- What a merge changes
+
+  abbrev Differs : Option Write → Option Write → Type 0
+  Differs ours theirs = read (settle ours theirs) ≢ read ours
+
+  alters-tells : (ours : Option Write) (theirs : Write)
+      → alters key_cmp value_cmp ours theirs ≡ true ↔ Differs ours (some theirs)
+  alters-tells none theirs = by_value theirs.value
+    where
+      by_value : (value : Option V) → is_some value ≡ true ↔ value ≢ none
+      by_value none = (λ is. absurd (grind only is), λ differs. absurd (differs refl))
+      by_value (some _) = (λ _ same. absurd (cc only same), λ _. refl)
+  alters-tells (some ours) theirs =
+      by_place (order_of ours theirs) refl (option_cmp value_cmp ours.value theirs.value) refl
+    where
+      order_of : Write → Write → Ordering
+      order_of = written_cmp (option_cmp value_cmp)
+
+      writes_total : IsTotalOrder order_of
+      writes_total = register_lemmas.written-total (option-total value_order)
+
+      kept_is : (place : Ordering) → order_of ours theirs ≡ place
+          → newer key_cmp value_cmp (some ours) theirs ≡ cond (is_lt (some (reversed place))) ours theirs
+      kept_is place is = ap (λ it. cond (is_lt (some it)) ours theirs) (flipped writes_total {x = ours} {y = theirs} is)
+
+      same_value : theirs.value ≡ ours.value → option_cmp value_cmp ours.value theirs.value ≡ Equal
+      same_value same =
+          ap (option_cmp value_cmp ours.value) same
+          ∙ equals_itself (option-total value_order) ours.value
+
+      Tells : Ordering → Ordering → Type 0
+      Tells place values =
+          (is_lt (some place) && not (is_eq values)) ≡ true ↔ Differs (some ours) (some theirs)
+
+      never : {place values : Ordering}
+          → (is_lt (some place) && not (is_eq values)) ≡ false
+          → (newer key_cmp value_cmp (some ours) theirs).value ≡ ours.value
+          → Tells place values
+      never fails same = (λ holds. absurd (cc only (fails, holds)), λ differs. absurd (differs same))
+
+      by_place : (place : Ordering) → order_of ours theirs ≡ place
+          → (values : Ordering) → option_cmp value_cmp ours.value theirs.value ≡ values
+          → Tells place values
+      by_place Less is Less at =
+          (λ _ same. absurd (cc only (at, same_value (sym (ap (λ it. it.value) (kept_is Less is)) ∙ same))), λ _. refl)
+      by_place Less is Greater at =
+          (λ _ same. absurd (cc only (at, same_value (sym (ap (λ it. it.value) (kept_is Less is)) ∙ same))), λ _. refl)
+      by_place Less is Equal at =
+          never {place = Less} {values = Equal} refl
+            (ap (λ it. it.value) (kept_is Less is)
+              ∙ sym (option-exact value_exact ours.value theirs.value at))
+      by_place Equal is values _ =
+          never {place = Equal} {values = values} refl
+            (ap (λ it. it.value) (kept_is Equal is)
+              ∙ ap (λ it. it.value) (sym (register_lemmas.written-exact (option-exact value_exact) ours theirs is)))
+      by_place Greater is values _ = never {place = Greater} {values = values} refl (ap (λ it. it.value) (kept_is Greater is))
+
+  abbrev test : State K V → K × Write → Bool
+  test state it = alters key_cmp value_cmp (find it.0 state) it.1
+
+  abbrev Passes : (state : State K V) → K → Option Write → Type 0
+  Passes _ _ none = ⊥
+  Passes state key (some theirs) = test state (key, theirs) ≡ true
+
+  all-above : (state other : State K V) (first : K)
+      → Each (λ (it : K × Write). key_cmp first it.0 ≡ Less) other
+      → Each (λ it. key_cmp first it ≡ Less) (changed key_cmp value_cmp state other)
+  all-above state other first above =
+      each-key (λ it. key_cmp first it ≡ Less) (kept (test state) other) (each-kept (test state) other above)
+
+  among-changed : (key : K) (state other : State K V)
+      → valid key_cmp other
+      → Among key (changed key_cmp value_cmp state other) ↔ Passes state key (find key other)
+  among-changed _ _ [] _ = (λ is. is, λ is. is)
+  among-changed key state (first ∷ rest) rises =
+      by_place (key_cmp key first.0) refl (test state first) refl (among-changed key state rest rises.1)
+    where
+      left : List K
+      left = changed key_cmp value_cmp state rest
+
+      beyond : Among key left → key_cmp key first.0 ≡ Greater
+      beyond is =
+          flipped order (of-each {P = λ it. key_cmp first.0 it ≡ Less} left key (all-above state rest first.0 rises.0) is)
+
+      by_place : (place : Ordering) → key_cmp key first.0 ≡ place
+          → (passes : Bool) → test state first ≡ passes
+          → Among key left ↔ Passes state key (find key rest)
+          → Among key (keys (cond passes (first ∷ kept (test state) rest) (kept (test state) rest)))
+            ↔ Passes state key (pick place none (some first.1) (find key rest))
+      by_place Less at true _ _ =
+          (λ is. elim is [
+            | inl same ↦ absurd (grind only (at, same, equals_itself order key))
+            | inr later ↦ absurd (cc only (at, beyond later))
+          ], λ never. absurd never)
+      by_place Less at false _ _ = (λ later. absurd (cc only (at, beyond later)), λ never. absurd never)
+      by_place Equal at true passes _ =
+          (λ _. ap (λ it. test state (it, first.1)) (exact key first.0 at) ∙ passes, λ _. inl (exact key first.0 at))
+      by_place Equal at false fails _ =
+          (λ later. absurd (cc only (at, beyond later)),
+            λ holds. absurd (cc only (holds, ap (λ it. test state (it, first.1)) (exact key first.0 at), fails)))
+      by_place Greater at true _ found =
+          (λ is. elim is [
+            | inl same ↦ absurd (grind only (at, same, equals_itself order key))
+            | inr later ↦ found.0 later
+          ], λ holds. inr (found.1 holds))
+      by_place Greater _ false _ found = found
+
+  pub are-changed : (state other : State K V)
+      → valid key_cmp state
+      → valid key_cmp other
+      → AreChanged key_cmp value_cmp state other (changed key_cmp value_cmp state other)
+  are-changed state other rises rises_too = record {
+    exactly = λ key. tells key (find key other) refl;
+    rises = keys-rise key_cmp _ (kept-ascends _ other rises_too);
+  }
+    where
+      after : (key : K) → get key_cmp key (merge state other) ≡ read (settle (find key state) (find key other))
+      after key = ap read (lookup-joined key state other rises rises_too)
+
+      tells : (key : K) (found : Option Write)
+          → find key other ≡ found
+          → Among key (changed key_cmp value_cmp state other)
+            ↔ get key_cmp key (merge state other) ≢ get key_cmp key state
+      tells key none is =
+          let same = after key ∙ ap (λ it. read (settle (find key state) it)) is ∙ ap read (settle-none (find key state)) in
+          (λ among. absurd (subst (Passes state key) is ((among-changed key state other rises_too).0 among)),
+            λ differs. absurd (differs same))
+      tells key (some theirs) is =
+          let among = among-changed key state other rises_too in
+          let told = alters-tells (find key state) theirs in
+          let reads = after key ∙ ap (λ it. read (settle (find key state) it)) is in
+          (λ found same. told.0 (subst (Passes state key) is (among.0 found)) (sym reads ∙ same),
+            λ differs. among.1 (subst (Passes state key) (sym is) (told.1 λ same. differs (reads ∙ same))))

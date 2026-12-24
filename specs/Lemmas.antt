@@ -8,4 +8,5 @@ pub mod PnCounter
 pub mod Register
 pub mod OrSet
 pub mod Values
+pub mod LwwMap
 pub mod Auto
