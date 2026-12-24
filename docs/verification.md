@@ -25,7 +25,7 @@ and the constructors `from_counts` and `from_parts` promise it of what they buil
 | A map after `set` or `remove` is the map before, merged with the change. The key reads as written, every other key as before, and an error means that no later time fits. | `writes`, the clause `outcome` of `set` and `remove` |
 | `changed_by` lists exactly the keys that read differently after the merge, ascending, each once. | `are-changed`, the clause of `changed_by` |
 | The `change()` of a counter, merged into any valid state, gives this site's count there and leaves the other sites' counts. | `share-brings`, the clause `brings` of `change` |
-| Sites that hear of updates only by their changes hold what sites that hear whole states hold. | `change-reaches` |
+| A change counts as seen like a whole state does, so sites that have heard the same changes and states hold equal states. | `change-reaches` |
 | `from_bytes` of what `to_bytes` gave is that state. What it accepts is valid, and the input is exactly the bytes of what it returns, so each state has one byte string. | the clauses `back` and `accepts` of `Stored`; `written_and_read` and `received` in `examples/restore` |
 | `==` on two states is true exactly if they are equal, for every type. | the clauses of `same_sets`, `same_registers`, `same_counters`, `same_pn_counters` in `examples/restore` |
 | Two writes that tie in time, site and value are equal, so both sides keep the same one. | `written-exact` |

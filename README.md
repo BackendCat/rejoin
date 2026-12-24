@@ -179,7 +179,7 @@ The compiler proves the following in every proved build:
 - A map after `set` or `remove` is the map before, merged with the change. The `change()` of a counter brings another site all that this one has counted.
 - Every call returns, and none panics.
 
-Tests compare counters and sets with a log of the updates. Details: [`docs/verification.md`](docs/verification.md).
+Tests compare counters, registers, sets and maps with a log of the updates. Details: [`docs/verification.md`](docs/verification.md).
 
 ## Limits
 
@@ -187,7 +187,7 @@ Tests compare counters and sets with a log of the updates. Details: [`docs/verif
 - A site whose clock is far ahead wins over writes that have not seen its own, until their clocks pass it. Check `newest_time()` of a received map against your clock before you merge.
 - A map keeps one entry for each key ever used, also after `remove`.
 - Both ends have to be Rattle programs, or read `docs/format.md`.
-- A merge takes a whole state, and counters and sets keep every site's id for ever.
+- Registers and sets have no small change to send, only their whole state. Counters and sets keep every site's id for ever.
 - A hostile peer can send a state that empties your set. Networking is yours.
 - There are no lists or text. A type of your own needs a proof about its order.
 - Running out of memory aborts the program.
