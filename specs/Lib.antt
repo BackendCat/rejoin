@@ -6,6 +6,9 @@ pub mod PnCounter
 pub mod Register
 pub mod OrSet
 pub mod LwwMap
+pub mod Greatest
+pub mod Place
+pub mod List
 pub mod Stored
 pub mod Examples
 pub mod Lemmas

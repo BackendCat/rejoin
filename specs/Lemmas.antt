@@ -9,5 +9,7 @@ pub mod Register
 pub mod OrSet
 pub mod Values
 pub mod LwwMap
+pub mod Greatest
+pub mod Place
 pub mod Stored
 pub mod Auto

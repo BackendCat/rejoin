@@ -1,0 +1,328 @@
+-- The order of places is total, two places that tie are one, and a new place stands between its neighbours.
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped, nat_total, same_on_the_right, then_total, total_on
+from Rattle.core.specs.Traits.Cmp use 
+    Equal, Greater, IsTotalOrder, Less, Ordering, and_then, is_eq, is_lt, nat_cmp, reversed
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact, both-tie, nat_exact
+from Rattle.rejoin.specs.Place use
+    Left, Place, Right, Side, Step, between, child, down, from_child, goes_on, gone_on, is_after, is_before, is_empty,
+    is_right_of, left_child, place_cmp, right_child, side_cmp, step_cmp, to_child, up
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The end of a derived order.
+always-tied : {A : Type 0} → IsTotalOrder (λ (_ _ : A). Equal)
+always-tied = record { antisymm = λ _ _. refl; trans = λ _ _ _ one _. one; congr = λ _ _ _ _. refl }
+
+side-total : IsTotalOrder side_cmp
+side-total = record { antisymm = flips; trans = follows; congr = agrees }
+  where
+    flips : (x y : Side) → side_cmp x y ≡ reversed (side_cmp y x)
+    flips Left Left = refl
+    flips Left Right = refl
+    flips Right Left = refl
+    flips Right Right = refl
+
+    follows : (x y z : Side) → side_cmp x y ≡ Less → side_cmp y z ≡ Less → side_cmp x z ≡ Less
+    follows Left Left _ one _ = absurd (grind only one)
+    follows Left Right Left _ two = absurd (grind only two)
+    follows Left Right Right _ two = absurd (grind only two)
+    follows Right Left _ one _ = absurd (grind only one)
+    follows Right Right _ one _ = absurd (grind only one)
+
+    agrees : (x y z : Side) → side_cmp x y ≡ Equal → side_cmp x z ≡ side_cmp y z
+    agrees Left Left _ _ = refl
+    agrees Left Right _ tie = absurd (grind only tie)
+    agrees Right Left _ tie = absurd (grind only tie)
+    agrees Right Right _ _ = refl
+
+side-exact : IsExact side_cmp
+side-exact Left Left _ = refl
+side-exact Left Right tie = absurd (grind only tie)
+side-exact Right Left tie = absurd (grind only tie)
+side-exact Right Right _ = refl
+
+pub step-total : IsTotalOrder step_cmp
+step-total =
+    then_total (total_on (λ it. it.side) side-total)
+      (then_total (total_on (λ it. it.run) nat_total)
+        (then_total (total_on (λ it. it.site) nat_total)
+          (then_total (total_on (λ it. it.offset) nat_total) always-tied)))
+
+pub step-exact : IsExact step_cmp
+step-exact x y tie =
+    let (side, after_side) = both-tie (side_cmp x.side y.side) _ tie in
+    let (run, after_run) = both-tie (nat_cmp x.run y.run) _ after_side in
+    let (site, after_site) = both-tie (nat_cmp x.site y.site) _ after_run in
+    let (offset, _) = both-tie (nat_cmp x.offset y.offset) Equal after_site in
+    λ i. record {
+      side = side-exact x.side y.side side i;
+      run = nat_exact x.run y.run run i;
+      site = nat_exact x.site y.site site i;
+      offset = nat_exact x.offset y.offset offset i;
+    }
+
+pub place-exact : IsExact place_cmp
+place-exact [] [] _ = refl
+place-exact [] (record { side = Left; .. } ∷ _) tie = absurd (grind only tie)
+place-exact [] (record { side = Right; .. } ∷ _) tie = absurd (grind only tie)
+place-exact (record { side = Left; .. } ∷ _) [] tie = absurd (grind only tie)
+place-exact (record { side = Right; .. } ∷ _) [] tie = absurd (grind only tie)
+place-exact (x ∷ xs) (y ∷ ys) tie =
+    let (first, rest) = both-tie (step_cmp x y) (place_cmp xs ys) tie in
+    λ i. step-exact x y first i ∷ place-exact xs ys rest i
+
+-- How the sides of two steps go with their order.
+sides : (x y : Step)
+    → (step_cmp x y ≡ Less → y.side ≡ Left → x.side ≡ Left)
+      × (step_cmp x y ≡ Less → x.side ≡ Right → y.side ≡ Right)
+      × (step_cmp x y ≡ Equal → x.side ≡ y.side)
+sides (record { side = Left; .. }) (record { side = Left; .. }) = (λ _ _. refl, λ _ is. is, λ _. refl)
+sides (record { side = Left; .. }) (record { side = Right; .. }) = (λ _ _. refl, λ _ _. refl, λ tie. absurd (grind only tie))
+sides (record { side = Right; .. }) (record { side = Left; .. }) =
+    (λ less _. absurd (grind only less), λ less _. absurd (grind only less), λ tie. absurd (grind only tie))
+sides (record { side = Right; .. }) (record { side = Right; .. }) = (λ _ is. is, λ _ _. refl, λ _. refl)
+
+place-flips : (xs ys : Place) → place_cmp xs ys ≡ reversed (place_cmp ys xs)
+place-flips [] [] = refl
+place-flips [] (record { side = Left; .. } ∷ _) = refl
+place-flips [] (record { side = Right; .. } ∷ _) = refl
+place-flips (record { side = Left; .. } ∷ _) [] = refl
+place-flips (record { side = Right; .. } ∷ _) [] = refl
+place-flips (x ∷ xs) (y ∷ ys) = grind (step-total.antisymm x y, place-flips xs ys)
+
+own-less : (side : Side) → from_child side ≡ Less → side ≡ Left
+own-less Left _ = refl
+own-less Right is = absurd (grind only is)
+
+own-more : (side : Side) → to_child side ≡ Less → side ≡ Right
+own-more Left is = absurd (grind only is)
+own-more Right _ = refl
+
+left-of-right : (x z : Step) → x.side ≡ Left → z.side ≡ Right → step_cmp x z ≡ Less
+left-of-right (record { side = Left; .. }) (record { side = Right; .. }) _ _ = refl
+left-of-right (record { side = Left; .. }) (record { side = Left; .. }) _ is = absurd (grind only is)
+left-of-right (record { side = Right; .. }) _ is _ = absurd (grind only is)
+
+place-follows : (xs ys zs : Place)
+    → place_cmp xs ys ≡ Less
+    → place_cmp ys zs ≡ Less
+    → place_cmp xs zs ≡ Less
+place-follows [] [] _ one _ = absurd (grind only one)
+place-follows [] (_ ∷ _) [] one two = absurd (grind (one, two, own-less, own-more))
+place-follows [] (y ∷ ys) (z ∷ zs) one two =
+    let right : z.side ≡ Right = grind (one, two, own-more y.side, sides y z) in ap to_child right
+place-follows (_ ∷ _) [] [] _ two = absurd (grind only two)
+place-follows (x ∷ xs) [] (z ∷ zs) one two =
+    ap (λ it. and_then it (place_cmp xs zs))
+      (left-of-right x z (own-less x.side one) (own-more z.side two))
+place-follows (x ∷ xs) (y ∷ ys) [] one two =
+    let left : x.side ≡ Left = grind (one, two, own-less y.side, sides x y) in ap from_child left
+place-follows (x ∷ xs) (y ∷ ys) (z ∷ zs) one two =
+    grind only (one, two, step-total.trans x y z, step-total.congr x y z, same_on_the_right step-total x y z, place-follows xs ys zs)
+
+place-agrees : (xs ys zs : Place) → place_cmp xs ys ≡ Equal → place_cmp xs zs ≡ place_cmp ys zs
+place-agrees xs ys zs tie = ap (λ it. place_cmp it zs) (place-exact xs ys tie)
+
+pub place-total : IsTotalOrder place_cmp
+place-total = record { antisymm = place-flips; trans = place-follows; congr = place-agrees }
+
+
+-- ---- A new place
+
+same-first : (x : Step) (xs ys : Place) → place_cmp (x ∷ xs) (x ∷ ys) ≡ place_cmp xs ys
+same-first x xs ys = ap (λ it. and_then it (place_cmp xs ys)) (equals_itself step-total x)
+
+below-right-child : (run site : ℕ) (low : Place) → place_cmp low (child Right run site low) ≡ Less
+below-right-child _ _ [] = refl
+below-right-child run site (x ∷ xs) = same-first x xs (child Right run site xs) ∙ below-right-child run site xs
+
+above-left-child : (run site : ℕ) (high : Place) → place_cmp (child Left run site high) high ≡ Less
+above-left-child _ _ [] = refl
+above-left-child run site (x ∷ xs) = same-first x (child Left run site xs) xs ∙ above-left-child run site xs
+
+-- What hangs right of a place is before everything after it that doesn't, and the other way round.
+right-child-below : (run site : ℕ) (low high : Place)
+    → place_cmp low high ≡ Less
+    → is_right_of low high ≡ false
+    → place_cmp (child Right run site low) high ≡ Less
+right-child-below _ _ [] [] apart _ = absurd (grind only apart)
+right-child-below _ _ [] (record { side = Left; .. } ∷ _) apart _ = absurd (grind only apart)
+right-child-below _ _ [] (record { side = Right; .. } ∷ _) _ is = absurd (grind only is)
+right-child-below _ _ (_ ∷ _) [] apart _ = apart
+right-child-below run site (x ∷ xs) (y ∷ ys) apart is =
+    by_place (step_cmp x y) apart is (right-child-below run site xs ys)
+  where
+    by_place : (place : Ordering)
+        → and_then place (place_cmp xs ys) ≡ Less
+        → cond (is_eq place) (is_right_of xs ys) (is_empty xs && goes_on x y) ≡ false
+        → (place_cmp xs ys ≡ Less → is_right_of xs ys ≡ false → place_cmp (child Right run site xs) ys ≡ Less)
+        → and_then place (place_cmp (child Right run site xs) ys) ≡ Less
+    by_place Less _ _ _ = refl
+    by_place Equal below not_right later = later below not_right
+    by_place Greater below _ _ = absurd (grind only below)
+
+left-child-above : (run site : ℕ) (low high : Place)
+    → place_cmp low high ≡ Less
+    → is_right_of low high ≡ true
+    → place_cmp low (child Left run site high) ≡ Less
+left-child-above _ _ [] [] _ is = absurd (grind only is)
+left-child-above _ _ [] (record { side = Left; .. } ∷ _) _ is = absurd (grind only is)
+left-child-above _ _ [] (record { side = Right; .. } ∷ _) _ _ = refl
+left-child-above _ _ (_ ∷ _) [] _ is = absurd (grind only is)
+left-child-above run site (x ∷ xs) (y ∷ ys) apart is =
+    by_place (step_cmp x y) apart is (left-child-above run site xs ys)
+  where
+    by_place : (place : Ordering)
+        → and_then place (place_cmp xs ys) ≡ Less
+        → cond (is_eq place) (is_right_of xs ys) (is_empty xs && goes_on x y) ≡ true
+        → (place_cmp xs ys ≡ Less → is_right_of xs ys ≡ true → place_cmp xs (child Left run site ys) ≡ Less)
+        → and_then place (place_cmp xs (child Left run site ys)) ≡ Less
+    by_place Less _ _ _ = refl
+    by_place Equal below right later = later below right
+    by_place Greater below _ _ = absurd (grind only below)
+
+-- What a site puts in after its own item is after it, and what it puts in before its own is before it.
+moved-step : (x : Step) (offset : ℕ)
+    → step_cmp x (record { side = x.side; run = x.run; site = x.site; offset = offset })
+      ≡ and_then (nat_cmp x.offset offset) Equal
+moved-step x offset =
+    grind (equals_itself side-total x.side, equals_itself nat_total x.run, equals_itself nat_total x.site)
+
+moved-place : {move : ℕ → Option ℕ} {way : Ordering} (site : ℕ) (place other : Place)
+    → ((offset next : ℕ) → move offset ≡ some next → nat_cmp offset next ≡ way)
+    → way ≢ Equal
+    → gone_on move site place ≡ some other
+    → place_cmp place other ≡ way
+moved-place _ [] _ _ _ is = absurd (grind only is)
+moved-place {move = move} {way = way} site (x ∷ []) other moves differs is =
+    by_test (eqb x.site site) (move x.offset) refl is
+  where
+    by_test : (own : Bool) (moved : Option ℕ)
+        → move x.offset ≡ moved
+        → cond own
+            (elim moved [
+              | none ↦ none
+              | some offset ↦ some [ record { side = x.side; run = x.run; site = x.site; offset = offset } ]
+            ]) none ≡ some other
+        → place_cmp [ x ] other ≡ way
+    by_test false _ _ at = absurd (grind only at)
+    by_test true none _ at = absurd (grind only at)
+    by_test true (some offset) goes at =
+        let there : [ record { side = x.side; run = x.run; site = x.site; offset = offset } ] ≡ other = grind only at in
+        ap (place_cmp [ x ]) (sym there)
+        ∙ ap (λ it. and_then it Equal) (moved-step x offset ∙ ap (λ it. and_then it Equal) (moves x.offset offset goes))
+        ∙ ends way
+      where
+        ends : (way : Ordering) → and_then (and_then way Equal) Equal ≡ way
+        ends Less = refl
+        ends Equal = refl
+        ends Greater = refl
+moved-place {move = move} {way = way} site (x ∷ y ∷ rest) other moves differs is =
+    by_rest (gone_on move site (y ∷ rest)) (λ place. moved-place site (y ∷ rest) place moves differs) is
+  where
+    by_rest : (gone : Option Place)
+        → ((place : Place) → gone ≡ some place → place_cmp (y ∷ rest) place ≡ way)
+        → elim gone [ none ↦ none | some place ↦ some (x ∷ place) ] ≡ some other
+        → place_cmp (x ∷ y ∷ rest) other ≡ way
+    by_rest none _ at = absurd (grind only at)
+    by_rest (some place) later at =
+        let there : x ∷ place ≡ other = grind only at in
+        ap (place_cmp (x ∷ y ∷ rest)) (sym there)
+        ∙ same-first x (y ∷ rest) place
+        ∙ later place refl
+
+goes-up : (offset next : ℕ) → up offset ≡ some next → nat_cmp offset next ≡ Less
+goes-up offset next is = grind
+
+goes-down : (offset next : ℕ) → down offset ≡ some next → nat_cmp offset next ≡ Greater
+goes-down offset next is = grind
+
+abbrev pub AreApart : (low high : Option Place) → Type 0
+AreApart none _ = Unit {0}
+AreApart (some low) high = is_before low high ≡ true
+
+abbrev pub IsBetween : (low : Option Place) → Place → (high : Option Place) → Type 0
+IsBetween low place high = (is_after low place ≡ true) × (is_before place high ≡ true)
+
+is-lt : {order : Ordering} → order ≡ Less → is_lt (some order) ≡ true
+is-lt is = ap (λ it. is_lt (some it)) is
+
+less : (order : Ordering) → is_lt (some order) ≡ true → order ≡ Less
+less Less _ = refl
+less Equal is = absurd (grind only is)
+less Greater is = absurd (grind only is)
+
+right-child-between : (run site : ℕ) (low : Place) (high : Option Place)
+    → is_before (child Right run site low) high ≡ true
+    → IsBetween (some low) (right_child run site low high) high
+right-child-between run site low high fits = by_place (gone_on up site low) refl
+  where
+    fallback : IsBetween (some low) (child Right run site low) high
+    fallback = (is-lt (below-right-child run site low), fits)
+
+    by_test : (place : Place) (passes : Bool)
+        → gone_on up site low ≡ some place
+        → is_before place high ≡ passes
+        → IsBetween (some low) (cond passes place (child Right run site low)) high
+    by_test place true goes before =
+        (is-lt (moved-place site low place goes-up (λ is. absurd (grind only is)) goes), before)
+    by_test _ false _ _ = fallback
+
+    by_place : (gone : Option Place)
+        → gone_on up site low ≡ gone
+        → IsBetween (some low)
+            (elim gone [
+              | none ↦ child Right run site low
+              | some place ↦ cond (is_before place high) place (child Right run site low)
+            ]) high
+    by_place none _ = fallback
+    by_place (some place) goes = by_test place (is_before place high) goes refl
+
+left-child-between : (run site : ℕ) (low : Option Place) (high : Place)
+    → is_after low (child Left run site high) ≡ true
+    → IsBetween low (left_child run site low high) (some high)
+left-child-between run site low high fits = by_place (gone_on down site high) refl
+  where
+    fallback : IsBetween low (child Left run site high) (some high)
+    fallback = (fits, is-lt (above-left-child run site high))
+
+    by_test : (place : Place) (passes : Bool)
+        → gone_on down site high ≡ some place
+        → is_after low place ≡ passes
+        → IsBetween low (cond passes place (child Left run site high)) (some high)
+    by_test place true goes after =
+        (after, is-lt (flipped place-total {x = high} {y = place} (moved-place site high place goes-down (λ is. absurd (grind only is)) goes)))
+    by_test _ false _ _ = fallback
+
+    by_place : (gone : Option Place)
+        → gone_on down site high ≡ gone
+        → IsBetween low
+            (elim gone [
+              | none ↦ child Left run site high
+              | some place ↦ cond (is_after low place) place (child Left run site high)
+            ]) (some high)
+    by_place none _ = fallback
+    by_place (some place) goes = by_test place (is_after low place) goes refl
+
+-- The place of a new item is after the lower neighbour and before the higher one, whatever the two are.
+pub between-them : (run site : ℕ) (low high : Option Place) → AreApart low high → IsBetween low (between run site low high) high
+between-them _ _ none none _ = (refl, refl)
+between-them run site none (some high) _ = left-child-between run site none high refl
+between-them run site (some low) none _ = right-child-between run site low none refl
+between-them run site (some low) (some high) apart = by_side (is_right_of low high) refl
+  where
+    is_less : place_cmp low high ≡ Less
+    is_less = less (place_cmp low high) apart
+
+    by_side : (hangs : Bool)
+        → is_right_of low high ≡ hangs
+        → IsBetween (some low)
+            (cond hangs (left_child run site (some low) high) (right_child run site low (some high))) (some high)
+    by_side true is = left-child-between run site (some low) high (is-lt (left-child-above run site low high is_less is))
+    by_side false is =
+        right-child-between run site low (some high) (is-lt (right-child-below run site low high is_less is))

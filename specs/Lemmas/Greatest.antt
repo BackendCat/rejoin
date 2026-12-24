@@ -1,0 +1,117 @@
+-- Merging maps that keep the greatest value of each key is a semilattice, and a merge keeps the greater of two values.
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering, greatest, is_eq
+from Rattle.rejoin.specs.Greatest use better, joined, raised
+from Rattle.rejoin.specs.Lemmas.Entries use ascends-ext, inserted-ascends, none-above
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact
+from Rattle.rejoin.specs.Lemmas.Register use greatest-laws
+from Rattle.rejoin.specs.Semilattice use IsSemilattice
+from Rattle.std.specs.Collections.BTree use Ascends, lookup, pick
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {K V : Type 0} {key_cmp : K → K → Ordering} {value_cmp : V → V → Ordering}
+    (order : IsTotalOrder key_cmp) (exact : IsExact key_cmp) (value_order : IsTotalOrder value_cmp)
+    (value_exact : IsExact value_cmp) where
+  abbrev merge : List (K × V) → List (K × V) → List (K × V)
+  merge = joined key_cmp value_cmp
+
+  abbrev find : K → List (K × V) → Option V
+  find key list = lookup (key_cmp key) list
+
+  abbrev pub greater : Option V → Option V → Option V
+  greater none other = other
+  greater (some value) none = some value
+  greater (some value) (some other) = some (greatest value_cmp value other)
+
+  greater-none : (x : Option V) → greater x none ≡ x
+  greater-none none = refl
+  greater-none (some _) = refl
+
+  known : IsSemilattice (λ (_ : V). Unit {0}) (greatest value_cmp)
+  known = greatest-laws value_order value_exact
+
+  greater-commutes : (x y : Option V) → greater x y ≡ greater y x
+  greater-commutes none none = refl
+  greater-commutes none (some _) = refl
+  greater-commutes (some _) none = refl
+  greater-commutes (some x) (some y) = ap some (known.commutes x y tt tt)
+
+  greater-associates : (x y z : Option V) → greater (greater x y) z ≡ greater x (greater y z)
+  greater-associates none _ _ = refl
+  greater-associates (some _) none _ = refl
+  greater-associates (some _) (some _) none = refl
+  greater-associates (some x) (some y) (some z) = ap some (known.associates x y z tt tt tt)
+
+  greater-repeats : (x : Option V) → greater x x ≡ x
+  greater-repeats none = refl
+  greater-repeats (some x) = ap some (known.repeats x tt)
+
+  raised-valid : (key : K) (value : V) (list : List (K × V))
+      → Ascends key_cmp list
+      → Ascends key_cmp (raised key_cmp value_cmp key value list)
+  raised-valid key value list rises =
+      inserted-ascends order key (better key_cmp value_cmp (find key list) value) list rises
+
+  pub joined-valid : (one other : List (K × V)) → Ascends key_cmp one → Ascends key_cmp (merge one other)
+  joined-valid one [] rises = rises
+  joined-valid one (entry ∷ rest) rises =
+      joined-valid (raised key_cmp value_cmp entry.0 entry.1 one) rest
+        (raised-valid entry.0 entry.1 one rises)
+
+  -- A merge keeps the greater of the two values of each key.
+  pub lookup-joined : (key : K) (one other : List (K × V))
+      → Ascends key_cmp one
+      → Ascends key_cmp other
+      → find key (merge one other) ≡ greater (find key one) (find key other)
+  lookup-joined key one [] _ _ = sym (greater-none (find key one))
+  lookup-joined key one (entry ∷ rest) rises rises_too =
+      lookup-joined key (raised key_cmp value_cmp entry.0 entry.1 one) rest
+        (raised-valid entry.0 entry.1 one rises) rises_too.1
+      ∙ ap (λ it. greater it (find key rest)) (lookup-inserted order entry.0 best key one rises)
+      ∙ by_place (key_cmp key entry.0) refl
+    where
+      best : V
+      best = better key_cmp value_cmp (find entry.0 one) entry.1
+
+      larger : (found : Option V)
+          → some (better key_cmp value_cmp found entry.1) ≡ greater found (some entry.1)
+      larger none = refl
+      larger (some _) = refl
+
+      by_place : (place : Ordering)
+          → key_cmp key entry.0 ≡ place
+          → greater (cond (is_eq place) (some best) (find key one)) (find key rest)
+            ≡ greater (find key one) (pick place none (some entry.1) (find key rest))
+      by_place Less is =
+          ap (greater (find key one)) (none-above order key entry.0 rest (inl is) rises_too.0)
+      by_place Equal is =
+          ap (greater (some best)) (none-above order key entry.0 rest (inr is) rises_too.0)
+          ∙ larger (find entry.0 one)
+          ∙ ap (λ it. greater (find it one) (some entry.1)) (sym (exact key entry.0 is))
+      by_place Greater _ = refl
+
+  pub laws : IsSemilattice (Ascends key_cmp) merge
+  laws = record {
+    closed = λ x y vx _. joined-valid x y vx;
+    commutes = λ x y vx vy.
+        ascends-ext order exact _ _ (joined-valid x y vx) (joined-valid y x vy) λ key.
+          lookup-joined key x y vx vy
+          ∙ greater-commutes (find key x) (find key y)
+          ∙ sym (lookup-joined key y x vy vx);
+    associates = λ x y z vx vy vz.
+        let xy = joined-valid x y vx in
+        let yz = joined-valid y z vy in
+        ascends-ext order exact _ _ (joined-valid (merge x y) z xy) (joined-valid x (merge y z) vx) λ key.
+          lookup-joined key (merge x y) z xy vz
+          ∙ ap (λ it. greater it (find key z)) (lookup-joined key x y vx vy)
+          ∙ greater-associates (find key x) (find key y) (find key z)
+          ∙ ap (greater (find key x)) (sym (lookup-joined key y z vy vz))
+          ∙ sym (lookup-joined key x (merge y z) vx yz);
+    repeats = λ x vx.
+        ascends-ext order exact _ _ (joined-valid x x vx) vx λ key.
+          lookup-joined key x x vx vx ∙ greater-repeats (find key x);
+  }

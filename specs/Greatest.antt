@@ -1,0 +1,20 @@
+-- Maps that keep the greatest value that they have seen of each key.
+from Rattle.core.specs.Traits.Cmp use Ordering, greatest
+from Rattle.std.specs.Collections.BTree use altered, lookup
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+mod _ {K V : Type 0} (key_cmp : K → K → Ordering) (value_cmp : V → V → Ordering) where
+  abbrev pub better : Option V → V → V
+  better none value = value
+  better (some old) value = greatest value_cmp old value
+
+  abbrev pub raised : K → V → List (K × V) → List (K × V)
+  raised key value list =
+      let best = better (lookup (key_cmp key) list) value in
+      altered (key_cmp key) (some (key, best)) (some best) list
+
+  -- The other's entries go in one at a time, as in the loop of the code.
+  abbrev pub joined : List (K × V) → List (K × V) → List (K × V)
+  joined list [] = list
+  joined list (entry ∷ rest) = joined (raised entry.0 entry.1 list) rest

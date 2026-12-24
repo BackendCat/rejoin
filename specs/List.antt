@@ -1,0 +1,157 @@
+-- A list that several sites edit. `items` has the value of each item, and `seats` every place that was ever given out, with
+-- the item that was put there and when. An item is shown at its latest seat and nowhere else, so two sites that move one
+-- item don't make two of it. An old seat stays, or a site could give out its place again.
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, nat_cmp
+use Rattle.rejoin.specs.Greatest as greatest
+from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp
+from Rattle.rejoin.specs.OrSet use Dot
+from Rattle.rejoin.specs.Place use Place, between, is_after, place_cmp
+from Rattle.rejoin.specs.Register use Written, written_cmp
+from Rattle.std.specs.Collections.BTree use Ascends, keyed, lookup, put
+from native.Bool use ltb
+from native.List use drop, get_elem?, take
+from std.Bool use Bool, cond, false
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+pub record Seat : Type 0 where
+  pub time : ℕ
+  pub item : Dot
+
+-- What is known of an item. A removal is final: it wins over every value.
+pub data Slot (T : Type 0) : Type 0 where
+  Kept : Written T → Slot T
+  Removed : Slot T
+
+abbrev pub Seats : Type 0
+Seats = List (Place × Seat)
+
+pub record State (T : Type 0) : Type 0 where
+  pub items : List (Dot × Slot T)
+  pub seats : Seats
+
+abbrev pub seat_cmp : Seat → Seat → Ordering
+seat_cmp x y = and_then (nat_cmp x.time y.time) (and_then (dot_cmp x.item y.item) Equal)
+
+-- ---- What a reader sees
+
+abbrev pub last_of : Place × ℕ → Option (Place × ℕ) → Place × ℕ
+last_of seat none = seat
+last_of seat (some other) = cond (ltb other.1 seat.1) seat other
+
+-- Where an item was put last, and when. Of two seats with one time, the later place counts.
+abbrev pub latest : Dot → Seats → Option (Place × ℕ)
+latest _ [] = none
+latest item (first ∷ rest) =
+    let later = latest item rest in
+    cond (is_eq (dot_cmp item first.1.item)) (some (last_of (first.0, first.1.time) later)) later
+
+abbrev pub is_at : Place → Option (Place × ℕ) → Bool
+is_at _ none = false
+is_at place (some seat) = is_eq (place_cmp seat.0 place)
+
+-- What the seats hold, with their places, for those that hold something.
+abbrev pub gathered : {A : Type 0} → (Place × Seat → Option A) → Seats → List (Place × A)
+gathered _ [] = []
+gathered look (first ∷ rest) = put (keyed first.0 (look first)) (gathered look rest)
+
+mod _ {T : Type 0} where
+  abbrev pub value_of : Option (Slot T) → Option T
+  value_of none = none
+  value_of (some (Kept written)) = some written.value
+  value_of (some Removed) = none
+
+  -- The item in a seat and its value, if this is the item's latest seat and the item was not removed.
+  abbrev pub held : State T → Place × Seat → Option (Dot × T)
+  held state seat =
+      cond (is_at seat.0 (latest seat.1.item state.seats))
+        (keyed seat.1.item (value_of (lookup (dot_cmp seat.1.item) state.items)))
+        none
+
+  abbrev pub shown : State T → List (Place × (Dot × T))
+  shown state = gathered (held state) state.seats
+
+  -- The list: each item with its name.
+  abbrev pub entries : State T → List (Dot × T)
+  entries state = map (λ it. it.1) (shown state)
+
+-- ---- Merging
+
+mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
+  abbrev pub slot_cmp : Slot T → Slot T → Ordering
+  slot_cmp (Kept x) (Kept y) = written_cmp value_cmp x y
+  slot_cmp (Kept _) Removed = Less
+  slot_cmp Removed (Kept _) = Greater
+  slot_cmp Removed Removed = Equal
+
+  abbrev pub joined : State T → State T → State T
+  joined one other = record {
+    items = greatest.joined dot_cmp slot_cmp one.items other.items;
+    seats = greatest.joined place_cmp seat_cmp one.seats other.seats;
+  }
+
+mod _ {T : Type 0} where
+  abbrev pub valid : State T → Type 0
+  valid state = Ascends dot_cmp state.items × Ascends place_cmp state.seats
+
+  -- ---- Edits
+
+  abbrev pub slot_time : Slot T → ℕ
+  slot_time (Kept written) = written.time
+  slot_time Removed = 0
+
+  abbrev pub items_clock : List (Dot × Slot T) → ℕ
+  items_clock [] = 0
+  items_clock (first ∷ rest) = max (max first.0.count (slot_time first.1)) (items_clock rest)
+
+  abbrev pub seats_clock : Seats → ℕ
+  seats_clock [] = 0
+  seats_clock (first ∷ rest) = max (max first.1.item.count first.1.time) (seats_clock rest)
+
+  -- The greatest number that any edit in the state was given. The next edit gets the one after it.
+  abbrev pub clock : State T → ℕ
+  clock state = max (items_clock state.items) (seats_clock state.seats)
+
+  abbrev pub place_before : {A : Type 0} → ℕ → List (Place × A) → Option Place
+  place_before zero _ = none
+  place_before (suc index) list = elim (get_elem? list index) [ none ↦ none | some it ↦ some it.0 ]
+
+  abbrev pub first_after : Option Place → Seats → Option Place
+  first_after _ [] = none
+  first_after low (first ∷ rest) = cond (is_after low first.0) (some first.0) (first_after low rest)
+
+  -- The place of an item that is put at `index` of what is shown. Old seats count as neighbours too.
+  abbrev pub new_place : {A : Type 0} → (run site index : ℕ) → List (Place × A) → Seats → Place
+  new_place run site index list seats =
+      let low = place_before index list in between run site low (first_after low seats)
+
+  abbrev pub without : {A : Type 0} → ℕ → List A → List A
+  without index list = take index list ++ drop (index + 1) list
+
+  abbrev pub insertion : (site index : ℕ) → T → State T → State T
+  insertion site index value state =
+      let next = clock state + 1 in
+      let item : Dot = record { site = site; count = next } in
+      record {
+        items = [ (item, Kept (record { time = next; site = site; value = value })) ];
+        seats = [ (new_place next site index (shown state) state.seats, record { time = next; item = item }) ];
+      }
+
+  abbrev pub assignment : (site : ℕ) (item : Dot) → T → State T → State T
+  assignment site item value state = record {
+    items = [ (item, Kept (record { time = clock state + 1; site = site; value = value })) ];
+    seats = [];
+  }
+
+  abbrev pub movement : (site : ℕ) (item : Dot) (from to : ℕ) → State T → State T
+  movement site item from to state =
+      let next = clock state + 1 in
+      record {
+        items = [];
+        seats =
+            [ (new_place next site to (without from (shown state)) state.seats, record { time = next; item = item }) ];
+      }
+
+  abbrev pub removal : Dot → State T
+  removal item = record { items = [ (item, Removed) ]; seats = [] }
