@@ -8,13 +8,15 @@ from Rattle.rejoin.crate.given use
     or_set-entries_of-given, or_set-impl-OrSet-T-values-given, or_set-insert_unseen-given,
     or_set-remove_all-given, or_set-removed_there-given, stored-impl-Pack-for-BTreeMap-K-V-pack-given,
     stored-impl-Pack-for-BTreeMap-K-V-unpack-given, stored-impl-Pack-for-BTreeSet-T-pack-given,
-    stored-impl-Pack-for-BTreeSet-T-unpack-given
+    stored-impl-Pack-for-BTreeSet-T-unpack-given, place-impl-Ord-for-Place-cmp-given,
+    place-impl-Place-is_right_of-given
 from Rattle.rejoin.crate.proofs.Sets use run_of, unkeyed
 from Rattle.rejoin.specs.Counts use joined, total, valid
 from Rattle.rejoin.specs.Lemmas.Stored use IsReading
 use Rattle.rejoin.specs.LwwMap as lww_map
 from Rattle.rejoin.specs.OrSet use
     AreCovered, arrived, distinct, entries_of, entry_cmp, removed_there, taken_out
+from Rattle.rejoin.specs.Place use is_right_of, place_cmp
 from Rattle.rejoin.specs.Stored use all_bytes, map_bytes, pair_bytes, pair_fits
 from Rattle.std.contracts use
     collections-btree_map-BTreeMap-kept_invariants-Hidden,
@@ -201,4 +203,17 @@ stored-impl-Pack-for-BTreeSet-T-unpack g = record {
       IsReading g.T-Ord.cmp (λ it. g.T-Pack.fits it.0) (λ it. g.T-Pack.bytes it.0) now.left-initial.now now.for-end
         now.set now.left.now
       × (length now.set ≡ now.for-counter);
+}
+
+-- The steps that are left compare as the two places do.
+abbrev pub place-impl-Ord-for-Place-cmp {𝓁} : place-impl-Ord-for-Place-cmp-given {𝓁, _}
+place-impl-Ord-for-Place-cmp = record {
+  loop-ours = λ now. place_cmp now.ours now.theirs ≡ place_cmp now.self.now now.other.now;
+  loop-ours-measure = λ now. length now.ours;
+}
+
+abbrev pub place-impl-Place-is_right_of {𝓁} : place-impl-Place-is_right_of-given {𝓁, _}
+place-impl-Place-is_right_of = record {
+  loop-above = λ now. is_right_of now.above now.below ≡ is_right_of now.root.now now.self.now;
+  loop-above-measure = λ now. length now.above;
 }

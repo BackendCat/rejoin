@@ -1,18 +1,19 @@
 -- The order of places is total, two places that tie are one, and a new place stands between its neighbours.
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped, nat_total, same_on_the_right, then_total, total_on
-from Rattle.core.specs.Traits.Cmp use 
+from Rattle.core.specs.Traits.Cmp use
     Equal, Greater, IsTotalOrder, Less, Ordering, and_then, is_eq, is_lt, nat_cmp, reversed
 from Rattle.rejoin.specs.Lemmas.Exact use IsExact, both-tie, nat_exact
 from Rattle.rejoin.specs.Place use
     Left, Place, Right, Side, Step, between, child, down, from_child, goes_on, gone_on, is_after, is_before, is_empty,
     is_right_of, left_child, place_cmp, right_child, side_cmp, step_cmp, to_child, up
 from native.Bool use eqb
+from native.List use get_elem?, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌
-from std.List use [], ◌∷◌
+from std.List use [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌
 from std.Option use Option, none, some
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- The end of a derived order.
 pub always-tied : {A : Type 0} → IsTotalOrder (λ (_ _ : A). Equal)
@@ -326,3 +327,52 @@ between-them run site (some low) (some high) apart = by_side (is_right_of low hi
     by_side true is = left-child-between run site (some low) high (is-lt (left-child-above run site low high is_less is))
     by_side false is =
         right-child-between run site low (some high) (is-lt (right-child-below run site low high is_less is))
+
+-- What `gone_on` gives, by the last step and those before it.
+abbrev pub moved_on : (ℕ → Option ℕ) → ℕ → Place → Step → Option Place
+moved_on move site before last =
+    cond (eqb last.site site)
+      (elim (move last.offset) [
+        | none ↦ none
+        | some offset ↦
+            some (before ++ [ record { side = last.side; run = last.run; site = last.site; offset = offset } ])
+      ])
+      none
+
+goes-on-at : (move : ℕ → Option ℕ) (site : ℕ) (place : Place) (last : Step) (index : ℕ)
+    → length place ≡ suc index
+    → get_elem? place index ≡ some last
+    → gone_on move site place ≡ moved_on move site (take index place) last
+goes-on-at _ _ [] _ _ _ is = absurd (grind only is)
+goes-on-at move site (x ∷ []) last zero _ is =
+    ap (λ it. gone_on move site it) (ap (λ (it : Option Step). elim it [ none ↦ [] | some it ↦ [ it ] ]) is)
+goes-on-at _ _ (_ ∷ []) _ (suc _) _ is = absurd (grind only is)
+goes-on-at _ _ (_ ∷ _ ∷ _) _ zero fits _ = absurd (omega fits)
+goes-on-at move site (x ∷ y ∷ rest) last (suc index) fits is =
+    ap (λ it. elim it [ none ↦ none | some place ↦ some (x ∷ place) ])
+      (goes-on-at move site (y ∷ rest) last index (omega fits) is)
+    ∙ by_site (eqb last.site site) (move last.offset)
+  where
+    with_offset : ℕ → Step
+    with_offset offset = record { side = last.side; run = last.run; site = last.site; offset = offset }
+
+    by_site : (same : Bool) (offset : Option ℕ)
+        → elim (cond same
+              (elim offset [ none ↦ none | some it ↦ some (take index (y ∷ rest) ++ [ with_offset it ]) ]) none)
+            [ none ↦ none | some place ↦ some (x ∷ place) ]
+          ≡ cond same
+              (elim offset [ none ↦ none | some it ↦ some (x ∷ take index (y ∷ rest) ++ [ with_offset it ]) ]) none
+    by_site false _ = refl
+    by_site true none = refl
+    by_site true (some _) = refl
+
+-- Only the last step says whether a site can go on from a place, and only its offset changes then.
+pub gone-on-last : (move : ℕ → Option ℕ) (site : ℕ) (place : Place) (last : Step)
+    → get_elem? place (length place - 1) ≡ some last
+    → gone_on move site place ≡ moved_on move site (take (length place - 1) place) last
+gone-on-last _ _ [] _ is = absurd (grind only is)
+gone-on-last move site (x ∷ rest) last is =
+    let before : length (x ∷ rest) - 1 ≡ length rest = omega in
+    goes-on-at move site (x ∷ rest) last (length rest) refl
+      (subst (λ it. get_elem? (x ∷ rest) it ≡ some last) before is)
+    ∙ ap (λ it. moved_on move site (take it (x ∷ rest)) last) (sym before)

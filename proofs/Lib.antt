@@ -4,6 +4,7 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.rejoin.crate.proofs.Sets use unkeyed-keys
 from Rattle.rejoin.specs.Lemmas.Counts use
     greatest-is-max, increments, share-brings, share-valid, total-fits
+from Rattle.rejoin.specs.Lemmas.Place use gone-on-last
 from std.List use append-nil, append_assoc
 pub mod Sets
 pub mod LwwMap
@@ -13,4 +14,5 @@ pub mod StoredMaps
 pub mod StoredStates
 
 pub ruleset default_tactic =
-    (auto, increments, greatest-is-max, share-brings, share-valid, total-fits, unkeyed-keys, append_assoc, append-nil)
+    (auto, increments, greatest-is-max, share-brings, share-valid, total-fits, unkeyed-keys, gone-on-last, append_assoc,
+      append-nil)

@@ -13,8 +13,12 @@ pub mod Stored
 pub mod Examples
 pub mod Lemmas
 pub use Rattle.rejoin.specs.Counts as counts
+pub use Rattle.rejoin.specs.Greatest as greatest
+pub use Rattle.rejoin.specs.List as list
 pub use Rattle.rejoin.specs.LwwMap as lww_map
 pub use Rattle.rejoin.specs.OrSet as or_set
+pub use Rattle.rejoin.specs.Place as place
+pub from Rattle.rejoin.specs.Place use Side-fields as place-Side-fields
 pub use Rattle.rejoin.specs.PnCounter as pn_counter
 pub use Rattle.rejoin.specs.Register as register
 pub use Rattle.rejoin.specs.Replica as replica

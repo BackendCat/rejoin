@@ -1,0 +1,219 @@
+//! Where an item of a list stands, and a new place between two others. The order of two places depends on nothing else, so
+//! every site has the same one.
+
+use std::cmp::Ordering;
+use std::marker::Model;
+use std::vec::Vec;
+
+ghost { from Rattle.core.specs.Traits.Cmp use is_eq };
+ghost { from Rattle.std.specs.Collections.BTree use seen };
+
+/// The offset of a new child. The site that made it goes on from there in both directions.
+const MIDDLE: u64 = 1 << 63;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Side {
+    Left,
+    Right,
+}
+
+impl Model for Side {
+    ghost Value = { specs.place.Side };
+    ghost Left = { specs.place.Left };
+    ghost Right = { specs.place.Right };
+}
+
+/// One child of the place before it, and how far its site went on from there: an item that a site puts next to its own
+/// takes the next offset and not a longer way.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Step {
+    pub(crate) side: Side,
+    pub(crate) run: u64,
+    pub(crate) site: u64,
+    pub(crate) offset: u64,
+}
+
+impl Model for Step {
+    ghost Value = { specs.place.Step };
+    ghost Step = { λ side run site offset. record { side = side; run = run; site = site; offset = offset } };
+}
+
+/// The way to an item in a tree. What hangs left of an item comes before it, and what hangs right of it comes after.
+#[derive(Clone, Drop)]
+pub(crate) struct Place {
+    pub(crate) steps: Vec<Step>,
+}
+
+impl Model for Place {
+    ghost Value = { specs.place.Place };
+    ghost Place = { λ steps. steps };
+}
+
+impl PartialEq for Place {
+    ghost eq = { λ x y. is_eq (specs.place.place_cmp x y) };
+
+    fn eq(&self, other: &Place) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Place {}
+
+impl PartialOrd for Place {
+    ghost partial_cmp = { λ x y. Some (specs.place.place_cmp x y) };
+
+    fn partial_cmp(&self, other: &Place) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Place {
+    ghost cmp = { specs.place.place_cmp };
+
+    // A place from elsewhere can be long, so this is a loop.
+    fn cmp(&self, other: &Place) -> Ordering {
+        let mut ours = self.steps.iter();
+        let mut theirs = other.steps.iter();
+        loop {
+            match (ours.next(), theirs.next()) {
+                (None, None) => return Ordering::Equal,
+                (None, Some(step)) => {
+                    return match step.side {
+                        Side::Left => Ordering::Greater,
+                        Side::Right => Ordering::Less,
+                    };
+                }
+                (Some(step), None) => {
+                    return match step.side {
+                        Side::Left => Ordering::Less,
+                        Side::Right => Ordering::Greater,
+                    };
+                }
+                (Some(ours), Some(theirs)) => {
+                    let order = ours.cmp(theirs);
+                    if order != Ordering::Equal {
+                        return order;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Place {
+    /// A place between two that stand next to each other. `None` is an end of the list. If `high` hangs from `low`, the new
+    /// one hangs from `high`: two sites that write into one gap then don't mix what they wrote.
+    pub(crate) fn between(run: u64, site: u64, low: Option<&Place>, high: Option<&Place>) -> Place
+        ensures { result ≡ specs.place.between run site (seen low) (seen high) }
+    {
+        match (low, high) {
+            (None, None) => Place { steps: Vec::new() }.child(Side::Right, run, site),
+            (None, Some(high)) => high.left_child(run, site, None),
+            (Some(low), None) => low.right_child(run, site, None),
+            (Some(low), Some(high)) => {
+                if high.is_right_of(low) {
+                    high.left_child(run, site, Some(low))
+                } else {
+                    low.right_child(run, site, Some(high))
+                }
+            }
+        }
+    }
+
+    pub(crate) fn is_after(&self, low: Option<&Place>) -> bool
+        ensures { result ≡ specs.place.is_after (seen low) self.now }
+    {
+        match low {
+            Some(low) => low.cmp(self) == Ordering::Less,
+            None => true,
+        }
+    }
+
+    fn is_before(&self, high: Option<&Place>) -> bool
+        ensures { result ≡ specs.place.is_before self.now (seen high) }
+    {
+        match high {
+            Some(high) => self.cmp(high) == Ordering::Less,
+            None => true,
+        }
+    }
+
+    fn right_child(&self, run: u64, site: u64, high: Option<&Place>) -> Place
+        ensures { result ≡ specs.place.right_child run site self.now (seen high) }
+    {
+        if let Some(next) = self.gone_on(Side::Right, site)
+            && next.is_before(high)
+        {
+            return next;
+        }
+        self.child(Side::Right, run, site)
+    }
+
+    fn left_child(&self, run: u64, site: u64, low: Option<&Place>) -> Place
+        ensures { result ≡ specs.place.left_child run site (seen low) self.now }
+    {
+        if let Some(next) = self.gone_on(Side::Left, site)
+            && next.is_after(low)
+        {
+            return next;
+        }
+        self.child(Side::Left, run, site)
+    }
+
+    fn child(&self, side: Side, run: u64, site: u64) -> Place
+        ensures { result ≡ specs.place.child side run site self.now }
+    {
+        let mut steps = self.steps.clone();
+        steps.push(Step { side, run, site, offset: MIDDLE });
+        Place { steps }
+    }
+
+    /// The place next to this one, if `site` made it.
+    fn gone_on(&self, side: Side, site: u64) -> Option<Place>
+        ensures { result ≡ specs.place.gone_on (specs.place.toward side) site self.now }
+    {
+        let mut steps = self.steps.clone();
+        let last = steps.pop()?;
+        if last.site != site {
+            return None;
+        }
+        let offset = match side {
+            Side::Left => last.offset.checked_sub(1)?,
+            Side::Right => last.offset.checked_add(1)?,
+        };
+        steps.push(Step { offset, ..last });
+        Some(Place { steps })
+    }
+
+    /// Whether this place hangs right of `root`, or the site of `root` went on to it from there.
+    fn is_right_of(&self, root: &Place) -> bool
+        ensures { result ≡ specs.place.is_right_of root.now self.now }
+    {
+        let mut above = root.steps.iter();
+        let mut below = self.steps.iter();
+        loop {
+            match (above.next(), below.next()) {
+                (_, None) => return false,
+                (None, Some(step)) => return step.side == Side::Right,
+                (Some(ours), Some(theirs)) => {
+                    if ours != theirs {
+                        return above.next().is_none() && ours.goes_on(theirs);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Step {
+    /// Whether the site of this step went on to `next` after it.
+    fn goes_on(&self, next: &Step) -> bool
+        ensures { result ≡ specs.place.goes_on self.now next.now }
+    {
+        self.side == next.side
+            && self.run == next.run
+            && self.site == next.site
+            && MIDDLE <= self.offset
+            && self.offset < next.offset
+    }
+}

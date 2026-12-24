@@ -8,6 +8,7 @@ mod counts;
 mod lww_map;
 mod merge;
 mod or_set;
+mod place;
 mod register;
 mod replica;
 mod stored;

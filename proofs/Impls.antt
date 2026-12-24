@@ -2,7 +2,10 @@
 from Prim.Native.Nat use ℕ
 use Rattle.core.contracts as core
 from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
-from Rattle.core.specs.Traits.Cmp use Equal, bool_cmp, int_cmp, list_cmp, nat_cmp
+from Rattle.core.specs.Lemmas.Traits.Cmp use ties
+from Rattle.core.specs.Lemmas.Traits.PartialCmp use of_ties, of_total
+from Rattle.core.specs.Traits.Cmp use
+    Equal, IsEquivalence, IsPartialEquivalence, IsPartialOrder, IsTotalOrder, bool_cmp, int_cmp, is_eq, list_cmp, nat_cmp
 use Rattle.rejoin.crate.declarations as declared
 use Rattle.rejoin.specs.Counts as counts
 use Rattle.rejoin.specs.Lemmas.Counts as counts_lemmas
@@ -10,15 +13,19 @@ from Rattle.rejoin.specs.Lemmas.Exact use
     IsExact, bool_exact, dot-exact, dot_cmp, nat_exact, pair-exact, pair_cmp
 use Rattle.rejoin.specs.Lemmas.LwwMap as map_lemmas
 use Rattle.rejoin.specs.Lemmas.OrSet as set_lemmas
+from Rattle.rejoin.specs.Lemmas.Place use place-total
 use Rattle.rejoin.specs.Lemmas.PnCounter as pn_lemmas
 use Rattle.rejoin.specs.Lemmas.Register as register_lemmas
 use Rattle.rejoin.specs.LwwMap as lww_map
 use Rattle.rejoin.specs.OrSet as or_set
+from Rattle.rejoin.specs.Place use Place, place_cmp
 use Rattle.rejoin.specs.PnCounter as pn_counter
 use Rattle.rejoin.specs.Register as register
 from Rattle.rejoin.specs.Semilattice use IsSemilattice
 from RattleIntegers.Proofs.Integer use integers
 from std.List use List
+from std.Option use some
+from std.Path use refl, ◌≡◌
 
 pub merge-impl-Element-for-u8-exact : IsExact nat_cmp
 merge-impl-Element-for-u8-exact = nat_exact
@@ -43,6 +50,25 @@ merge-impl-Element-for-char-exact = nat_exact
 
 pub or_set-impl-Element-for-Dot-exact : IsExact dot_cmp
 or_set-impl-Element-for-Dot-exact = dot-exact
+
+pub place-impl-Ord-for-Place-total : IsTotalOrder place_cmp
+place-impl-Ord-for-Place-total = place-total
+
+pub place-impl-Ord-for-Place-matches_partial_cmp : (x y : Place) → some (place_cmp x y) ≡ some (place_cmp x y)
+place-impl-Ord-for-Place-matches_partial_cmp _ _ = refl
+
+pub place-impl-Ord-for-Place-matches_eq : (x y : Place) → is_eq (place_cmp x y) ≡ is_eq (place_cmp x y)
+place-impl-Ord-for-Place-matches_eq _ _ = refl
+
+pub place-impl-PartialEq-for-Place-laws : IsPartialEquivalence (λ x y. is_eq (place_cmp x y))
+place-impl-PartialEq-for-Place-laws = of_ties place-total
+
+pub place-impl-Eq-for-Place-laws : IsEquivalence (λ x y. is_eq (place_cmp x y))
+place-impl-Eq-for-Place-laws = ties place-total
+
+pub place-impl-PartialOrd-for-Place-laws :
+    IsPartialOrder (λ x y. is_eq (place_cmp x y)) (λ x y. some (place_cmp x y))
+place-impl-PartialOrd-for-Place-laws = of_total place-total
 
 pub merge-impl-Element-for-String-exact : IsExact (list_cmp nat_cmp)
 merge-impl-Element-for-String-exact xs ys tie = same_if_list_cmp nat_cmp xs ys tie nat_exact

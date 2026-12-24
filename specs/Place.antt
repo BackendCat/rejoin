@@ -5,10 +5,16 @@ from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, 
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 
 pub data Side : Type 0 where
   Left Right : Side
+
+-- What a derive reads back from the model: which variant it is, and its fields.
+abbrev pub Side-fields : Side → Unit {0} ⊎ (Unit {0} ⊎ ⊥)
+Side-fields Left = inl tt
+Side-fields Right = inr (inl tt)
 
 -- One child, and how far its site went on from it: `middle` is the child, `middle + 1` what the site put after it,
 -- `middle - 1` what it put before it. So what a site puts in one after the other costs one step for all.
@@ -75,6 +81,11 @@ up offset = cond (ltb (offset + 1) (2 ^ 64)) (some (offset + 1)) none
 
 abbrev pub down : ℕ → Option ℕ
 down offset = cond (ltb 0 offset) (some (offset - 1)) none
+
+-- A site goes on up behind an item, and down before it.
+abbrev pub toward : Side → ℕ → Option ℕ
+toward Left = down
+toward Right = up
 
 -- The place next to one that `site` made, with another offset in its last step. There is none if another site made it.
 abbrev pub gone_on : (move : ℕ → Option ℕ) (site : ℕ) → Place → Option Place
