@@ -6,7 +6,7 @@ Counters, last-writer-wins registers and maps, and an observed-remove set for [R
 [![platform: x86-64 Linux](https://img.shields.io/badge/platform-x86--64%20Linux-e9a93c)](#limits)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Rattle is a Rust-like language whose compiler checks proofs about the code. It is a research preview that you build from source, which takes hours: see [Install](#install).
+Rattle is a Rust-like language whose compiler checks proofs about the code. It is a research preview.
 
 ## Example
 
@@ -64,7 +64,7 @@ steps: 12 and 12
 
 ## Install
 
-First [build Rattle](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`. Its README gives four to six hours, 32 GiB of memory and 12 cores. You also need AVX2 and [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`.
+You need Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, a processor with AVX2, and [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`. [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) has that Rattle already built, unofficially. [Building it yourself](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) takes hours.
 
 Then make a folder with five files. `.bazelversion` and `.bazelrc` are copies of this repository's, and `src/main.rt` is the example above. `MODULE.bazel`:
 
