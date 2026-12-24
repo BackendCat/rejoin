@@ -71,7 +71,7 @@ pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 | `LwwRegister<T>` | the later write; the site and then the value break a tie |
 | `OrSet<T>` | every add that the other side has not seen, and drops what a removal saw |
 
-A `Replica` pairs a state with the id of the site that edits it:
+A `Replica` pairs a state with the id of its site. Edits go through it, while `merge` also works on a bare state:
 
 | Call | |
 |---|---|
