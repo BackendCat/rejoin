@@ -6,17 +6,23 @@ from Rattle.rejoin.crate.given use
     counts-merge_counts-given, counts-total-given, lww_map-impl-LwwMap-K-V-changed_by-given,
     lww_map-impl-LwwMap-K-V-newest_time-given, lww_map-impl-Merge-for-LwwMap-K-V-merge-given, or_set-are_covered-given,
     or_set-entries_of-given, or_set-insert_unseen-given,
-    or_set-remove_all-given, or_set-removed_there-given
+    or_set-remove_all-given, or_set-removed_there-given, stored-impl-Pack-for-BTreeMap-K-V-pack-given,
+    stored-impl-Pack-for-BTreeMap-K-V-unpack-given, stored-impl-Pack-for-BTreeSet-T-pack-given,
+    stored-impl-Pack-for-BTreeSet-T-unpack-given
 from Rattle.rejoin.crate.proofs.Sets use run_of, unkeyed
 from Rattle.rejoin.specs.Counts use joined, total, valid
+from Rattle.rejoin.specs.Lemmas.Stored use IsReading
 use Rattle.rejoin.specs.LwwMap as lww_map
 from Rattle.rejoin.specs.OrSet use
     AreCovered, arrived, entries_of, entry_cmp, removed_there, taken_out
+from Rattle.rejoin.specs.Stored use all_bytes, map_bytes, pair_bytes, pair_fits
 from Rattle.std.contracts use
     collections-btree_map-BTreeMap-kept_invariants-Hidden,
     collections-btree_map-BTreeMap-read-Hidden,
     collections-btree_set-BTreeSet-kept_invariants-Hidden,
     collections-btree_set-BTreeSet-read-Hidden
+from Rattle.std.specs.Collections.BTree use Each, keys
+from native.List use length
 from std.List use map, ◌++◌
 from std.Logic use ◌↔◌
 from std.Path use ◌≡◌
@@ -133,4 +139,52 @@ lww_map-impl-Merge-for-LwwMap-K-V-merge g = record {
         ≡ lww_map.joined g.K-Ord.cmp g.V-Ord.cmp now.args.self.old now.other.now)
       × lww_map.valid g.K-Ord.cmp now.self.old
       × IsExact now.key-iterator;
+}
+
+-- What is written so far, and then what is left to write, is the whole.
+abbrev pub stored-impl-Pack-for-BTreeMap-K-V-pack {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → stored-impl-Pack-for-BTreeMap-K-V-pack-given {𝓁, _} g
+stored-impl-Pack-for-BTreeMap-K-V-pack g = record {
+  loop-key = λ now.
+      let bytes = pair_bytes g.K-Pack.bytes g.V-Pack.bytes in
+      let Fits = pair_fits g.K-Pack.fits g.V-Pack.fits in
+      (now.to.old ++ all_bytes bytes now.key-iterator.left ≡ now.args.to.old ++ map_bytes bytes now.self.now)
+      × (Each Fits now.key-iterator.left → Each Fits now.self.now)
+      × IsExact now.key-iterator;
+}
+
+abbrev pub stored-impl-Pack-for-BTreeSet-T-pack {𝓁} :
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → stored-impl-Pack-for-BTreeSet-T-pack-given {𝓁, _} g
+stored-impl-Pack-for-BTreeSet-T-pack g = record {
+  loop-value = λ now.
+      (now.to.old ++ all_bytes g.T-Pack.bytes now.value-iterator.left
+        ≡ now.args.to.old ++ map_bytes (λ it. g.T-Pack.bytes it.0) now.self.now)
+      × (Each g.T-Pack.fits now.value-iterator.left → Each g.T-Pack.fits (keys now.self.now))
+      × IsExact now.value-iterator;
+}
+
+abbrev pub stored-impl-Pack-for-BTreeMap-K-V-unpack {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → stored-impl-Pack-for-BTreeMap-K-V-unpack-given {𝓁, _} g
+stored-impl-Pack-for-BTreeMap-K-V-unpack g = record {
+  loop-left = λ now.
+      IsReading g.K-Ord.cmp (pair_fits g.K-Pack.fits g.V-Pack.fits) (pair_bytes g.K-Pack.bytes g.V-Pack.bytes)
+        now.left-initial.now now.for-end now.map now.left.now
+      × (length now.map ≡ now.for-counter);
+}
+
+abbrev pub stored-impl-Pack-for-BTreeSet-T-unpack {𝓁} :
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → stored-impl-Pack-for-BTreeSet-T-unpack-given {𝓁, _} g
+stored-impl-Pack-for-BTreeSet-T-unpack g = record {
+  loop-left = λ now.
+      IsReading g.T-Ord.cmp (λ it. g.T-Pack.fits it.0) (λ it. g.T-Pack.bytes it.0) now.left-initial.now now.for-end
+        now.set now.left.now
+      × (length now.set ≡ now.for-counter);
 }

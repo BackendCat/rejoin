@@ -3,6 +3,9 @@ from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.rejoin.specs.OrSet use Dot, Entry
 from Rattle.rejoin.specs.Register use Written
+from native.List use length
+from Rattle.core.specs.Traits.Cmp use Ordering
+from Rattle.std.specs.Collections.BTree use Ascends, Each
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
@@ -32,3 +35,23 @@ mod _ {T : Type 0} where
 
   abbrev pub entry_bytes : (T → List ℕ) → Entry T → List ℕ
   entry_bytes bytes it = bytes it.value ++ dot_bytes it.dot
+
+-- A pair is its two parts, and so is an entry of a map.
+mod _ {A B : Type 0} where
+  abbrev pub pair_fits : (A → Type 0) → (B → Type 0) → A × B → Type 0
+  pair_fits first second it = first it.0 × second it.1
+
+  abbrev pub pair_bytes : (A → List ℕ) → (B → List ℕ) → A × B → List ℕ
+  pair_bytes first second it = first it.0 ++ second it.1
+
+abbrev pub all_bytes : {A : Type 0} → (A → List ℕ) → List A → List ℕ
+all_bytes _ [] = []
+all_bytes bytes (first ∷ rest) = bytes first ++ all_bytes bytes rest
+
+-- A map is how many entries it has and then those, in the order of their keys. A set is a map to nothing.
+mod _ {K V : Type 0} where
+  abbrev pub map_fits : (K → K → Ordering) → (K × V → Type 0) → List (K × V) → Type 0
+  map_fits cmp fits it = Ascends cmp it × Each fits it × (length it < 2 ^ 64)
+
+  abbrev pub map_bytes : (K × V → List ℕ) → List (K × V) → List ℕ
+  map_bytes bytes it = little_endian 8 (length it) ++ all_bytes bytes it

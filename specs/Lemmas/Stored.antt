@@ -1,0 +1,271 @@
+-- What a loop that reads the entries of a map one after the other knows, and why it misses no map.
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.core.specs.Lemmas.Traits.Cmp use flipped
+from Rattle.core.specs.Traits.Cmp use Greater, IsTotalOrder, Less, Ordering
+from Rattle.rejoin.specs.Stored use all_bytes, map_bytes, map_fits, pair_bytes, pair_fits
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, keys, pick
+from native.List use get_elem?, length, length-append
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub all_bytes-append : {A : Type 0} (bytes : A → List ℕ) (xs ys : List A)
+    → all_bytes bytes (xs ++ ys) ≡ all_bytes bytes xs ++ all_bytes bytes ys
+all_bytes-append _ [] _ = refl
+all_bytes-append bytes (x ∷ xs) ys =
+    ap (λ it. bytes x ++ it) (all_bytes-append bytes xs ys)
+    ∙ sym (append_assoc (bytes x) (all_bytes bytes xs) (all_bytes bytes ys))
+
+pub each-append : {A : Type 0} {P : A → Type 0} (xs ys : List A)
+    → Each P xs
+    → Each P ys
+    → Each P (xs ++ ys)
+each-append [] _ _ others = others
+each-append (_ ∷ xs) ys each others = (each.0, each-append xs ys each.1 others)
+
+each-front : {A : Type 0} {P : A → Type 0} (xs ys : List A) → Each P (xs ++ ys) → Each P xs × Each P ys
+each-front [] _ each = (tt, each)
+each-front (_ ∷ xs) ys each = let (front, back) = each-front xs ys each.1 in ((each.0, front), back)
+
+-- A set is walked by its keys, but it is a list of entries.
+pub keys-bytes : {A B : Type 0} (bytes : A → List ℕ) (list : List (A × B))
+    → all_bytes bytes (keys list) ≡ all_bytes (λ it. bytes it.0) list
+keys-bytes _ [] = refl
+keys-bytes bytes (first ∷ rest) = ap (λ it. bytes first.0 ++ it) (keys-bytes bytes rest)
+
+pub each-of-keys : {A B : Type 0} {P : A → Type 0} (list : List (A × B)) → Each P (keys list) → Each (λ it. P it.0) list
+each-of-keys [] _ = tt
+each-of-keys (_ ∷ rest) each = (each.0, each-of-keys rest each.1)
+
+-- The way in which `last_key_value` and `last` find what they return.
+abbrev pub last-of : {A : Type 0} → List A → Option A
+last-of list = get_elem? list (length list - 1)
+
+last-of-rest : {A : Type 0} (first next : A) (rest : List A) → last-of (first ∷ next ∷ rest) ≡ last-of (next ∷ rest)
+last-of-rest first next rest =
+    let longer : length (first ∷ next ∷ rest) - 1 ≡ suc (length rest) = omega in
+    let shorter : length (next ∷ rest) - 1 ≡ length rest = omega in
+    ap (get_elem? (first ∷ next ∷ rest)) longer ∙ sym (ap (get_elem? (next ∷ rest)) shorter)
+
+abbrev pub key-of : {K V : Type 0} → Option (K × V) → Option K
+key-of none = none
+key-of (some entry) = some entry.0
+
+pub last-key : {K V : Type 0} (list : List (K × V)) → last-of (keys list) ≡ key-of (last-of list)
+last-key [] = refl
+last-key (_ ∷ []) = refl
+last-key (first ∷ next ∷ rest) =
+    last-of-rest first.0 next.0 (keys rest) ∙ last-key (next ∷ rest) ∙ sym (ap key-of (last-of-rest first next rest))
+
+length-zero : {A : Type 0} (list : List A) → length list ≡ 0 → list ≡ []
+length-zero [] _ = refl
+length-zero (_ ∷ _) none_left = absurd (grind only none_left)
+
+mod _ {K V : Type 0} {cmp : K → K → Ordering} (order : IsTotalOrder cmp) where
+  abbrev pub Below : K → List (K × V) → Type 0
+  Below key list = Each (λ (it : K × V). cmp it.0 key ≡ Less) list
+
+  -- The key after the last is after all.
+  pub all-below : (key : K) (list : List (K × V))
+      → Ascends cmp list
+      → ((last : K) → last-of (keys list) ≡ some last → cmp last key ≡ Less)
+      → Below key list
+  all-below _ [] _ _ = tt
+  all-below key (first ∷ []) _ of_last = (of_last first.0 refl, tt)
+  all-below key (first ∷ next ∷ rest) rises of_last =
+      let others = all-below key (next ∷ rest) rises.1 (λ last is. of_last last (last-of-rest first.0 next.0 (keys rest) ∙ is)) in
+      (order.trans first.0 next.0 key rises.0.0 others.0, others)
+
+  pub ascends-append : (list : List (K × V)) (entry : K × V)
+      → Ascends cmp list
+      → Below entry.0 list
+      → Ascends cmp (list ++ [ entry ])
+  ascends-append [] _ _ _ = (tt, tt)
+  ascends-append (first ∷ rest) entry rises below =
+      (each-append rest [ entry ] rises.0 (below.0, tt), ascends-append rest entry rises.1 below.1)
+
+  pub inserted-last : (key : K) (value : V) (list : List (K × V))
+      → Below key list
+      → altered (cmp key) (some (key, value)) (some value) list ≡ list ++ [ (key, value) ]
+  inserted-last _ _ [] _ = refl
+  inserted-last key value (first ∷ rest) below =
+      let after : cmp key first.0 ≡ Greater = flipped order below.0 in
+      ap (λ it. pick it ((key, value) ∷ first ∷ rest) ((first.0, value) ∷ rest)
+          (first ∷ altered (cmp key) (some (key, value)) (some value) rest)) after
+      ∙ ap (λ it. first ∷ it) (inserted-last key value rest below.1)
+
+  -- In an ascending list, whatever comes later is after the last of what comes first.
+  pub last-below : (list : List (K × V)) (next : K × V) (rest : List (K × V)) (last : K)
+      → Ascends cmp (list ++ next ∷ rest)
+      → last-of (keys list) ≡ some last
+      → cmp last next.0 ≡ Less
+  last-below [] _ _ _ _ is = absurd (grind only is)
+  last-below (first ∷ []) next rest last rises is =
+      let same : first.0 ≡ last = grind only is in subst (λ it. cmp it next.0 ≡ Less) same rises.0.0
+  last-below (first ∷ other ∷ list) next rest last rises is =
+      last-below (other ∷ list) next rest last rises.1 (sym (last-of-rest first.0 other.0 (keys list)) ∙ is)
+
+-- No value is written at the front of `at`.
+abbrev pub Blocked : {A : Type 0} → (A → Type 0) → (A → List ℕ) → List ℕ → Type 0
+Blocked {A = A} Fits bytes at = (other : A) (rest : List ℕ) → Fits other → at ≡ bytes other ++ rest → ⊥
+
+-- `value` is, with `after` behind it, and nothing else can be read there.
+abbrev pub Only : {A : Type 0} → (A → Type 0) → (A → List ℕ) → List ℕ → A → List ℕ → Type 0
+Only {A = A} Fits bytes at value after =
+    (other : A) (rest : List ℕ) → Fits other → at ≡ bytes other ++ rest → (value ≡ other) × (after ≡ rest)
+
+abbrev pub Opens : (from_all start : List ℕ) (count : ℕ) → Type 0
+Opens from_all start count = Only (λ n. n < 2 ^ 64) (little_endian 8) from_all count start
+
+mod _ {A B : Type 0} {First : A → Type 0} {Second : B → Type 0} {first : A → List ℕ} {second : B → List ℕ} where
+  pub blocked-first : {at : List ℕ} → Blocked First first at
+      → Blocked (pair_fits First Second) (pair_bytes first second) at
+  blocked-first blocked other rest fits is =
+      blocked other.0 (second other.1 ++ rest) fits.0 (is ∙ append_assoc (first other.0) (second other.1) rest)
+
+  pub blocked-second : {at after : List ℕ} {value : A} → Only First first at value after → Blocked Second second after
+      → Blocked (pair_fits First Second) (pair_bytes first second) at
+  blocked-second one blocked other rest fits is =
+      let found = one other.0 (second other.1 ++ rest) fits.0
+        (is ∙ append_assoc (first other.0) (second other.1) rest) in
+      blocked other.1 rest fits.1 found.1
+
+  pub only-both : {at mid after : List ℕ} {one : A} {two : B}
+      → Only First first at one mid
+      → Only Second second mid two after
+      → Only (pair_fits First Second) (pair_bytes first second) at (one, two) after
+  only-both one_way two_way other rest fits is =
+      let front = one_way other.0 (second other.1 ++ rest) fits.0
+        (is ∙ append_assoc (first other.0) (second other.1) rest) in
+      let back = two_way other.1 rest fits.1 front.1 in
+      ((λ i. (front.0 i, back.0 i)), back.1)
+
+-- `start` holds `count` entries and then something else. Of those, `taken` were read, and `at` is left.
+mod _ {K V : Type 0} (cmp : K → K → Ordering) (Fits : K × V → Type 0) (bytes : K × V → List ℕ) where
+  pub record IsReading (start : List ℕ) (count : ℕ) (taken : List (K × V)) (at : List ℕ) : Type 0 where
+    pub before : start ≡ all_bytes bytes taken ++ at
+    pub fitting : Each Fits taken
+    pub rises : Ascends cmp taken
+    -- Any map that starts there goes on from what was taken.
+    pub goes_on : (map : List (K × V)) (rest : List ℕ)
+        → Ascends cmp map
+        → Each Fits map
+        → length map ≡ count
+        → start ≡ all_bytes bytes map ++ rest
+        → (tail : List (K × V)) × (map ≡ taken ++ tail) × (at ≡ all_bytes bytes tail ++ rest)
+
+  pub starts-reading : (start : List ℕ) (count : ℕ) → IsReading start count [] start
+  starts-reading start count = record {
+    before = refl;
+    fitting = tt;
+    rises = tt;
+    goes_on = λ map rest _ _ _ is. (map, refl, is);
+  }
+
+  -- While entries are left, each map that starts there has a next one.
+  pub next-entry : {start at : List ℕ} {count : ℕ} {taken : List (K × V)}
+      → IsReading start count taken at
+      → length taken < count
+      → (map : List (K × V)) (rest : List ℕ)
+      → Ascends cmp map → Each Fits map → length map ≡ count
+      → start ≡ all_bytes bytes map ++ rest
+      → (next : K × V) × (tail : List (K × V)) × (map ≡ taken ++ next ∷ tail) × Fits next
+        × (at ≡ bytes next ++ (all_bytes bytes tail ++ rest))
+  next-entry {at = at} {count = count} {taken = taken} reading left map rest rises fits long is =
+      let found = reading.goes_on map rest rises fits long is in by_tail found.0 found.1 found.2
+    where
+      by_tail : (tail : List (K × V)) → map ≡ taken ++ tail → at ≡ all_bytes bytes tail ++ rest
+          → (next : K × V) × (tail : List (K × V)) × (map ≡ taken ++ next ∷ tail) × Fits next
+            × (at ≡ bytes next ++ (all_bytes bytes tail ++ rest))
+      by_tail [] whole _ =
+          let same : length taken ≡ count = sym (ap length (whole ∙ append-nil taken)) ∙ long in absurd (omega (left, same))
+      by_tail (next ∷ tail) whole left_is =
+          let each = each-front taken (next ∷ tail) (subst (Each Fits) whole fits) in
+          (next, tail, whole, each.1.0,
+            left_is ∙ append_assoc (bytes next) (all_bytes bytes tail) rest)
+
+  pub reads-one : {start at after : List ℕ} {count : ℕ} {taken : List (K × V)} (order : IsTotalOrder cmp)
+      (entry : K × V)
+      → IsReading start count taken at
+      → length taken < count
+      → Fits entry
+      → at ≡ bytes entry ++ after
+      → Below order entry.0 taken
+      → Only Fits bytes at entry after
+      → IsReading start count (taken ++ [ entry ]) after
+  reads-one {start = start} {at = at} {after = after} {count = count} {taken = taken} order entry reading left fits is below one_way = record {
+    before =
+        reading.before
+        ∙ ap (λ it. all_bytes bytes taken ++ it) is
+        ∙ sym (append_assoc (all_bytes bytes taken) (bytes entry) after)
+        ∙ ap (λ it. (all_bytes bytes taken ++ it) ++ after) (sym (append-nil (bytes entry)))
+        ∙ ap (λ it. it ++ after) (sym (all_bytes-append bytes taken [ entry ]));
+    fitting = each-append taken [ entry ] reading.fitting (fits, tt);
+    rises = ascends-append order taken entry reading.rises below;
+    goes_on = λ map rest rises all_fit long starts.
+        let found = next-entry reading left map rest rises all_fit long starts in
+        let same = one_way found.0 (all_bytes bytes found.1 ++ rest) found.3 found.4 in
+        (found.1,
+          found.2 ∙ ap (λ it. taken ++ it ∷ found.1) (sym same.0) ∙ sym (append_assoc taken [ entry ] found.1),
+          same.1);
+  }
+
+  pub reads-all : {start at : List ℕ} {count : ℕ} {taken : List (K × V)}
+      → IsReading start count taken at
+      → length taken ≡ count
+      → (map : List (K × V)) (rest : List ℕ)
+      → Ascends cmp map → Each Fits map → length map ≡ count
+      → start ≡ all_bytes bytes map ++ rest
+      → (taken ≡ map) × (at ≡ rest)
+  reads-all {taken = taken} reading done map rest rises fits long is =
+      let found = reading.goes_on map rest rises fits long is in
+      let sum : length map ≡ length taken + length found.0 = ap length found.1 ∙ length-append taken found.0 in
+      let none_left : found.0 ≡ [] = length-zero found.0 (omega (sum, done, long)) in
+      (sym (found.1 ∙ ap (λ it. taken ++ it) none_left ∙ append-nil taken),
+        found.2 ∙ ap (λ it. all_bytes bytes it ++ rest) none_left)
+
+  abbrev pub NoMap : List ℕ → Type 0
+  NoMap from_all = (map : List (K × V)) (rest : List ℕ) → map_fits cmp Fits map
+      → from_all ≡ map_bytes bytes map ++ rest
+      → ⊥
+
+  pub no-map : {from_all start at : List ℕ} {count : ℕ} {taken : List (K × V)}
+      → IsReading start count taken at
+      → length taken < count
+      → Opens from_all start count
+      → Blocked Fits bytes at
+      → NoMap from_all
+  no-map reading left opens none_starts map rest (rises, fits, small) is =
+      let front = opens (length map) (all_bytes bytes map ++ rest) small is in
+      let next = next-entry reading left map rest rises fits (sym front.0) front.1 in
+      none_starts next.0 (all_bytes bytes next.1 ++ rest) next.3 next.4
+
+  -- A key that isn't after the last one belongs to no map.
+  pub no-order : {from_all start at after : List ℕ} {count : ℕ} {taken : List (K × V)} (order : IsTotalOrder cmp)
+      (entry : K × V) (last : K)
+      → IsReading start count taken at
+      → length taken < count
+      → Opens from_all start count
+      → Only Fits bytes at entry after
+      → last-of (keys taken) ≡ some last
+      → cmp last entry.0 ≢ Less
+      → NoMap from_all
+  no-order {taken = taken} order entry last reading left opens one_way is_last not_after map rest (rises, fits, small) is =
+      let front = opens (length map) (all_bytes bytes map ++ rest) small is in
+      let next = next-entry reading left map rest rises fits (sym front.0) front.1 in
+      let same = one_way next.0 (all_bytes bytes next.1 ++ rest) next.3 next.4 in
+      not_after (ap (λ it. cmp last it.0) same.0
+        ∙ last-below order taken next.0 next.1 last (subst (Ascends cmp) next.2 rises) is_last)
+
+  pub whole-map : {from_all start at : List ℕ} {count : ℕ} {taken : List (K × V)}
+      → IsReading start count taken at
+      → length taken ≡ count
+      → Opens from_all start count
+      → (map : List (K × V)) (rest : List ℕ) → map_fits cmp Fits map
+      → from_all ≡ map_bytes bytes map ++ rest
+      → (taken ≡ map) × (at ≡ rest)
+  whole-map reading done opens map rest (rises, fits, small) is =
+      let front = opens (length map) (all_bytes bytes map ++ rest) small is in
+      reads-all reading done map rest rises fits (sym front.0) front.1

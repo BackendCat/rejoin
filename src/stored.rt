@@ -1,5 +1,7 @@
 //! States as bytes, to save in a file or to send. `docs/format.md` has the format.
 
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
 use std::string::String;
 use std::vec::Vec;
 
@@ -165,8 +167,8 @@ impl<T: Pack + Drop> Pack for Option<T> {
 }
 
 impl<A: Pack + Drop, B: Pack + Drop> Pack for (A, B) {
-    ghost fits = { λ it. A-Pack.fits it.0 × B-Pack.fits it.1 };
-    ghost bytes = { λ it. A-Pack.bytes it.0 ++ B-Pack.bytes it.1 };
+    ghost fits = { specs.stored.pair_fits A-Pack.fits B-Pack.fits };
+    ghost bytes = { specs.stored.pair_bytes A-Pack.bytes B-Pack.bytes };
 
     fn pack(&self, to: &mut Vec<u8>) {
         self.0.pack(to);
@@ -177,6 +179,65 @@ impl<A: Pack + Drop, B: Pack + Drop> Pack for (A, B) {
         let (first, rest) = A::unpack(from)?;
         let (second, rest) = B::unpack(rest)?;
         Some(((first, second), rest))
+    }
+}
+
+/// The keys have to ascend, or two byte strings could give one map.
+impl<K: Pack + Ord + Drop, V: Pack + Drop> Pack for BTreeMap<K, V> {
+    ghost fits = { specs.stored.map_fits K-Ord.cmp (specs.stored.pair_fits K-Pack.fits V-Pack.fits) };
+    ghost bytes = { specs.stored.map_bytes (specs.stored.pair_bytes K-Pack.bytes V-Pack.bytes) };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        (self.len() as u64).pack(to);
+        for (key, value) in self.iter() {
+            key.pack(to);
+            value.pack(to);
+        }
+    }
+
+    fn unpack(from: &[u8]) -> Option<(BTreeMap<K, V>, &[u8])> {
+        let (count, mut left) = u64::unpack(from)?;
+        let mut map: BTreeMap<K, V> = BTreeMap::new();
+        for _ in 0..count {
+            let (key, after) = K::unpack(left)?;
+            let (value, after) = V::unpack(after)?;
+            if let Some((last, _)) = map.last_key_value()
+                && last.cmp(&key) != Ordering::Less
+            {
+                return None;
+            }
+            map.insert(key, value);
+            left = after;
+        }
+        Some((map, left))
+    }
+}
+
+impl<T: Pack + Ord + Drop> Pack for BTreeSet<T> {
+    ghost fits = { specs.stored.map_fits T-Ord.cmp λ it. T-Pack.fits it.0 };
+    ghost bytes = { specs.stored.map_bytes λ it. T-Pack.bytes it.0 };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        (self.len() as u64).pack(to);
+        for value in self.iter() {
+            value.pack(to);
+        }
+    }
+
+    fn unpack(from: &[u8]) -> Option<(BTreeSet<T>, &[u8])> {
+        let (count, mut left) = u64::unpack(from)?;
+        let mut set: BTreeSet<T> = BTreeSet::new();
+        for _ in 0..count {
+            let (value, after) = T::unpack(left)?;
+            if let Some(last) = set.last()
+                && last.cmp(&value) != Ordering::Less
+            {
+                return None;
+            }
+            set.insert(value);
+            left = after;
+        }
+        Some((set, left))
     }
 }
 
