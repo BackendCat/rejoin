@@ -1,0 +1,8 @@
+from Rattle.core.specs.Traits.Cmp use Equal, and_then, nat_cmp
+from Rattle.element.crate.declarations use Cell-Value as Cell
+from std.Path use ◌≡◌
+
+-- Two cells that tie in the derived order are equal: it compares the fields one after the other.
+pub impl-Element-for-Cell-exact : (x y : Cell)
+    → and_then (nat_cmp x.row y.row) (and_then (nat_cmp x.column y.column) Equal) ≡ Equal → x ≡ y
+impl-Element-for-Cell-exact x y tie = grind

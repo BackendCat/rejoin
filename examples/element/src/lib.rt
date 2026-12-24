@@ -1,0 +1,23 @@
+//! A type of your own that a register or a set can hold. A derived order and a copy are all it takes.
+
+#![total]
+#![targets("x86_64-linux")]
+
+use std::clone::ExactClone;
+
+use rejoin::{Element, OrSet, Overflow, Replica};
+
+#[derive(Clone, Copy, Drop, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Cell {
+    pub row: u16,
+    pub column: u16,
+}
+
+impl ExactClone for Cell {}
+
+impl Element for Cell {}
+
+pub fn mark(site: &mut Replica<OrSet<Cell>>, cell: Cell) -> Result<bool, Overflow> {
+    site.add(cell)?;
+    Ok(site.state().contains(&cell))
+}

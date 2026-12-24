@@ -88,7 +88,7 @@ step "AnTT check of the specs, and the stand-ins against upstream" "$antt_skip" 
 step "self-test: changed stand-ins are refused" "$(absent "$upstream")" tests/refused/stand_ins.sh
 step "self-test: broken specs are refused" "$antt_skip" tests/refused/specs.sh
 step "proved build of the crate and its examples" "$proved_skip" \
-  $RATTLE_BUILD "$MODULE//:rejoin" "$MODULE//examples/agree:agree" "$MODULE//examples/exchange:exchange" "$MODULE//examples/restore:restore" \
+  $RATTLE_BUILD "$MODULE//:rejoin" "$MODULE//examples/agree:agree" "$MODULE//examples/element:element" "$MODULE//examples/exchange:exchange" "$MODULE//examples/restore:restore" \
   "$MODULE//examples/sites:sites"
 step "tests" "$tests_skip" $test_command "$MODULE//:test"
 step "self-test: broken code is refused by the proved build" "$proved_skip" tests/refused/code.sh
