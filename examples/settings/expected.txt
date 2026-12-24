@@ -1,9 +1,13 @@
-the laptop is back, and hears late, twice and in the wrong order:
+the laptop is new, so it gets the phone's whole state:
+  beta is now on
+  font is now small
+  theme is now light
+the laptop is back from its file, and hears changes late, twice and in the wrong order:
   beta is gone
   theme is now dark
 a message that lost its last byte:
   refused 50 bytes
-the phone hears the laptop's whole state:
+the phone hears of the font in the laptop's whole state:
   font is now large
 phone:
   font = large

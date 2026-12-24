@@ -6,6 +6,7 @@
 #   ANTT_CHECK    command that runs `antt check` (default: .cache/upstream/antt/target/release/antt check)
 #   RATTLE_BUILD  command that proves and builds a Bazel label (default: bazel build)
 #   RATTLE_TEST   command that runs a Bazel test label (default: bazel test)
+#   RATTLE_RUN    command that builds and runs a Bazel label, with the program's arguments after `--` (default: bazel run)
 #   MODULE        goes before each label, for a workspace that holds this repository as a module, such as @rejoin
 #   ALLOW_SKIPS   if it is 1, skipped steps don't change the exit status
 #   LOG_DIR       where each step's full output goes (default: a new temporary folder, kept only if a step fails)
@@ -20,6 +21,7 @@ export ANTT_CHECK=${ANTT_CHECK:-$upstream/antt/target/release/antt check}
 export RATTLE_BUILD=${RATTLE_BUILD:-bazel build --noshow_progress}
 export MODULE=${MODULE:-}
 test_command=${RATTLE_TEST:-bazel test}
+run_command=${RATTLE_RUN:-bazel run --noshow_progress}
 log_dir=${LOG_DIR:-$(mktemp -d)}
 mkdir -p "$log_dir"
 
@@ -51,6 +53,25 @@ examples_match() { # examples_match DOCUMENT..
     done < <(sed -n 's/^<!-- example: \(.*\) -->$/\1/p' "$document")
   done
 }
+
+# Each example that prints gives its `expected.txt`. The one that writes files refuses a folder that is there already.
+examples_print() (
+  work=$(mktemp -d)
+  trap 'rm -rf "${work:?}"' EXIT
+  for name in hello sites settings; do
+    $run_command "$MODULE//examples/$name:$name" -- "$work/files" > "$work/$name.txt" \
+      || { echo "$name failed"; exit 1; }
+    diff "examples/$name/expected.txt" "$work/$name.txt" || { echo "$name printed something else"; exit 1; }
+  done
+  echo "a file of someone else" > "$work/files/laptop"
+  if $run_command "$MODULE//examples/settings:settings" -- "$work/files" > "$work/again.txt"; then
+    echo "settings ended with 0 in a folder that it did not make"
+    exit 1
+  fi
+  [ ! -s "$work/again.txt" ] && [ "$(cat "$work/files/laptop")" = "a file of someone else" ] \
+    || { echo "settings went on in a folder that it did not make"; exit 1; }
+  echo "hello, sites and settings print what they should, and settings leaves a folder of others alone"
+)
 
 # step NAME SKIP-REASON COMMAND...   (an empty reason runs the command)
 step() {
@@ -90,6 +111,7 @@ step "self-test: broken specs are refused" "$antt_skip" tests/refused/specs.sh
 step "proved build of the crate and its examples" "$proved_skip" \
   $RATTLE_BUILD "$MODULE//:rejoin" "$MODULE//examples/agree:agree" "$MODULE//examples/element:element" "$MODULE//examples/exchange:exchange" "$MODULE//examples/hello:hello" "$MODULE//examples/restore:restore" \
   "$MODULE//examples/settings:settings" "$MODULE//examples/sites:sites"
+step "the examples print what the documents say" "$(absent "$run_command" "$compiler")" examples_print
 step "tests" "$tests_skip" $test_command "$MODULE//:test"
 step "self-test: broken code is refused by the proved build" "$proved_skip" tests/refused/code.sh
 

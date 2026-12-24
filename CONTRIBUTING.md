@@ -17,8 +17,9 @@ through Bazelisk. Link your Rattle checkout as `.cache/upstream`, as that page s
 check/all.sh
 ```
 
-It runs the examples of the README and `docs/`, the AnTT check of the specs and lemmas, the proved build of the crate and its examples, the
-tests, and the planted bugs, which the build must refuse. A step whose tool is missing is skipped and named; a change is ready
+It compares the examples of the README and `docs/` with the files that they come from, checks the specs and lemmas with AnTT, proves and
+builds the crate and its examples, runs the three that print and compares what they print with their `expected.txt`, runs the tests, and
+plants the bugs, which the build must refuse. A step whose tool is missing is skipped and named; a change is ready
 when no step fails and you say which were skipped.
 
 ## Rules

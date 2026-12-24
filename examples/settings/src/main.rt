@@ -2,8 +2,10 @@
 
 //! A phone and a laptop share settings. The laptop is offline for a while, and restarts from its file.
 
-use std::fs;
-use std::io;
+use std::env;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::process::{self, ExitCode};
 use std::string::String;
 use std::vec::Vec;
 
@@ -31,93 +33,144 @@ impl From<Overflow> for Trouble {
     }
 }
 
-const FILE: &str = "laptop.settings";
-const NEW_FILE: &str = "laptop.settings.new";
-
-/// Under another name first, so a crash leaves the old file or the new one, and never a part of one.
-#[unconfined] // allows files and printing
-fn save(settings: &Settings) -> io::Result<()> {
-    fs::write(NEW_FILE, settings.to_bytes())?;
-    fs::rename(NEW_FILE, FILE)
+/// The id isn't in the file: a program has to keep it too.
+#[derive(Drop)]
+struct Device {
+    site: Replica<Settings>,
+    folder: String,
+    name: &'static str,
 }
 
-#[unconfined]
-fn load() -> Result<Settings, Trouble> {
-    Settings::from_bytes(&fs::read(FILE)?).ok_or(Trouble::Damaged)
-}
-
-/// Gives the bytes to send. They hold this one write and not the other settings.
-fn set(site: &mut Replica<Settings>, key: &str, value: &str, now: u64) -> Result<Vec<u8>, Overflow> {
-    let change = site.set(String::from(key), String::from(value), now)?;
-    Ok(change.to_bytes())
-}
-
-#[unconfined]
-fn receive(site: &mut Replica<Settings>, bytes: &[u8]) {
-    let Some(change) = Settings::from_bytes(bytes) else {
-        println!("  refused {} bytes", bytes.len());
-        return;
-    };
-    // A clock that is far ahead would win over every later write of the others, so a real program checks
-    // `change.newest_time()` against its own clock here.
-    for key in site.state().changed_by(&change) {
-        match change.get(key) {
-            Some(value) => println!("  {key} is now {value}"),
-            None => println!("  {key} is gone"),
-        }
+impl Device {
+    /// For the first start only. It fails if there is a file already: a device that began again from nothing would lose
+    /// what it wrote and never sent.
+    #[unconfined] // allows files and printing
+    fn create(id: u64, folder: &str, name: &'static str) -> Result<Device, Trouble> {
+        File::create_new(format!("{folder}/{name}"))?;
+        let device = Device { site: Replica::claim(id, Settings::new()), folder: String::from(folder), name };
+        device.save()?;
+        Ok(device)
     }
-    site.merge(&change);
-}
 
-#[unconfined]
-fn print_all(name: &str, settings: &Settings) {
-    println!("{name}:");
-    for key in settings.entries().keys() {
-        if let Some(value) = settings.get(key) {
-            println!("  {key} = {value}");
+    #[unconfined]
+    fn reopen(id: u64, folder: &str, name: &'static str) -> Result<Device, Trouble> {
+        let bytes = fs::read(format!("{folder}/{name}"))?;
+        let settings = Settings::from_bytes(&bytes).ok_or(Trouble::Damaged)?;
+        Ok(Device { site: Replica::claim(id, settings), folder: String::from(folder), name })
+    }
+
+    /// Under another name first, so a crash leaves the old file or the new one. The syncs put the file and then its
+    /// name on the disk before anything is sent. This was not tried with a real power cut, and two programs that save
+    /// to one file at once are not covered.
+    #[unconfined]
+    fn save(&self) -> io::Result<()> {
+        let (folder, name) = (&self.folder, self.name);
+        let mut file = File::create(format!("{folder}/{name}.new"))?;
+        file.write_all(&self.site.state().to_bytes())?;
+        file.sync_all()?;
+        fs::rename(format!("{folder}/{name}.new"), format!("{folder}/{name}"))?;
+        File::open(folder)?.sync_all()
+    }
+
+    /// Saves everything, and then gives the bytes to send, which hold this one write.
+    #[unconfined]
+    fn set(&mut self, key: &str, value: &str, now: u64) -> Result<Vec<u8>, Trouble> {
+        let change = self.site.set(String::from(key), String::from(value), now)?;
+        self.save()?;
+        Ok(change.to_bytes())
+    }
+
+    #[unconfined]
+    fn remove(&mut self, key: &str, now: u64) -> Result<Vec<u8>, Trouble> {
+        let change = self.site.remove(String::from(key), now)?;
+        self.save()?;
+        Ok(change.to_bytes())
+    }
+
+    /// Takes a change or a whole state: both are a `Settings`.
+    #[unconfined]
+    fn receive(&mut self, bytes: &[u8]) -> Result<(), Trouble> {
+        let Some(other) = Settings::from_bytes(bytes) else {
+            println!("  refused {} bytes", bytes.len());
+            return Ok(());
+        };
+        // A clock that is far ahead would win over every later write of the others, so a real program checks
+        // `other.newest_time()` against its own clock here.
+        for key in self.site.state().changed_by(&other) {
+            match other.get(key) {
+                Some(value) => println!("  {key} is now {value}"),
+                None => println!("  {key} is gone"),
+            }
+        }
+        // Also if no key reads differently: a later time of an equal value counts against the next write.
+        self.site.merge(&other);
+        self.save()?;
+        Ok(())
+    }
+
+    #[unconfined]
+    fn print_all(&self) {
+        println!("{}:", self.name);
+        for key in self.site.state().entries().keys() {
+            if let Some(value) = self.site.state().get(key) {
+                println!("  {key} = {value}");
+            }
         }
     }
 }
 
 /// Times are given here as numbers. A program takes them from its clock.
 #[unconfined]
-fn share_settings() -> Result<(), Trouble> {
-    let mut phone = Replica::claim(1, Settings::new());
-    set(&mut phone, "beta", "on", 100)?;
-    set(&mut phone, "font", "small", 100)?;
-    set(&mut phone, "theme", "light", 100)?;
+fn share_settings(folder: &str) -> Result<(), Trouble> {
+    let mut phone = Device::create(1, folder, "phone")?;
+    phone.set("beta", "on", 100)?;
+    phone.set("font", "small", 100)?;
+    phone.set("theme", "light", 100)?;
 
-    let mut laptop = Replica::claim(2, phone.state().clone());
-    set(&mut laptop, "font", "large", 150)?;
-    save(laptop.state())?;
+    println!("the laptop is new, so it gets the phone's whole state:");
+    let mut laptop = Device::create(2, folder, "laptop")?;
+    laptop.receive(&phone.site.state().to_bytes())?;
+    laptop.set("font", "large", 150)?;
 
-    let dark = set(&mut phone, "theme", "dark", 160)?;
-    let no_beta = phone.remove(String::from("beta"), 170)?.to_bytes();
+    let dark = phone.set("theme", "dark", 160)?;
+    let no_beta = phone.remove("beta", 170)?;
 
-    let mut laptop = Replica::claim(2, load()?);
-    println!("the laptop is back, and hears late, twice and in the wrong order:");
-    receive(&mut laptop, &no_beta);
-    receive(&mut laptop, &dark);
-    receive(&mut laptop, &dark);
+    println!("the laptop is back from its file, and hears changes late, twice and in the wrong order:");
+    let mut laptop = Device::reopen(2, folder, "laptop")?;
+    laptop.receive(&no_beta)?;
+    laptop.receive(&dark)?;
+    laptop.receive(&dark)?;
     println!("a message that lost its last byte:");
     if let Some((_, cut)) = dark.split_last() {
-        receive(&mut laptop, cut);
+        laptop.receive(cut)?;
     }
 
-    println!("the phone hears the laptop's whole state:");
-    receive(&mut phone, &laptop.state().to_bytes());
-    print_all("phone", phone.state());
-    print_all("laptop", laptop.state());
-    save(laptop.state())?;
+    println!("the phone hears of the font in the laptop's whole state:");
+    phone.receive(&laptop.site.state().to_bytes())?;
+    phone.print_all();
+    laptop.print_all();
     Ok(())
 }
 
+/// Works in a new folder, named by the first argument, so it can't write over a file that was there.
 #[unconfined]
-fn main() {
-    match share_settings() {
-        Ok(()) => {}
-        Err(Trouble::File(error)) => println!("{FILE}: {error}"),
-        Err(Trouble::Damaged) => println!("{FILE} is damaged"),
-        Err(Trouble::NoLaterTime) => println!("no later time is left"),
+fn main() -> ExitCode {
+    let folder = match env::args().nth(1) {
+        Some(folder) => folder,
+        None => format!("{}/rejoin-settings-{}", env::temp_dir().display(), process::id()),
+    };
+    let done = match fs::create_dir(&folder) {
+        Ok(()) => share_settings(&folder),
+        Err(error) => Err(Trouble::File(error)),
+    };
+    match done {
+        Ok(()) => {
+            eprintln!("the files of both are in {folder}");
+            return ExitCode::SUCCESS;
+        }
+        Err(Trouble::File(error)) => eprintln!("{folder}: {error}"),
+        Err(Trouble::Damaged) => eprintln!("a file in {folder} is damaged"),
+        Err(Trouble::NoLaterTime) => eprintln!("no later time is left"),
     }
+    ExitCode::FAILURE
 }
