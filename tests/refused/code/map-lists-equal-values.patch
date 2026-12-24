@@ -1,0 +1,14 @@
+A list of changed keys that has those whose newer write holds an equal value.
+Refused: the goal fails, where it asks for `not (is_eq passes.cmp-then-eq.result) ≡ true`
+
+--- a/src/lww_map.rt
++++ b/src/lww_map.rt
+@@ -71,7 +71,7 @@
+         let mut changed = Vec::new();
+         for (key, theirs) in other.entries.iter() {
+             let alters = match self.entries.get(key) {
+-                Some(ours) => ours.cmp(theirs) == Ordering::Less && ours.value.cmp(&theirs.value) != Ordering::Equal,
++                Some(ours) => ours.cmp(theirs) == Ordering::Less && ours.value.cmp(&theirs.value) != Ordering::Greater,
+                 None => theirs.value.is_some(),
+             };
+             if alters {

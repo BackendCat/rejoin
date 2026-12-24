@@ -1,0 +1,14 @@
+A merge that keeps the older write of a key, so a removal loses to the write that it removes.
+Refused: the goal fails, where it asks for `known.cmp.result ≡ Less`
+
+--- a/src/lww_map.rt
++++ b/src/lww_map.rt
+@@ -91,7 +91,7 @@
+         keys_ascend(&self.entries);
+         for (key, theirs) in other.entries.iter() {
+             if let Some(ours) = self.entries.get(key)
+-                && theirs.cmp(ours) == Ordering::Less
++                && theirs.cmp(ours) == Ordering::Greater
+             {
+                 continue;
+             }

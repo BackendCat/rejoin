@@ -1,0 +1,15 @@
+A merge that keeps what arrives last, so a removal loses to an older write.
+Refused: settles
+Refused: older_write_loses
+
+--- a/specs/LwwMap.antt
++++ b/specs/LwwMap.antt
+@@ -58,7 +58,7 @@
+   -- The later of a key's write here, if it has one, and one from elsewhere.
+   abbrev pub newer : Option (Written (Option V)) → Written (Option V) → Written (Option V)
+   newer none theirs = theirs
+-  newer (some ours) theirs = greatest (written_cmp (option_cmp value_cmp)) ours theirs
++  newer (some _) theirs = theirs
+ 
+   -- The other's entries go in one at a time, as in the loop of `merge`.
+   abbrev pub joined : State K V → State K V → State K V

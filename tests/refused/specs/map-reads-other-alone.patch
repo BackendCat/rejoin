@@ -1,0 +1,12 @@
+A claim about the changed keys that compares with the other map, and not with what a merge gives.
+Refused: are-changed
+
+--- a/specs/LwwMap.antt
++++ b/specs/LwwMap.antt
+@@ -86,5 +86,5 @@
+   -- The keys that read differently after a merge: all of them, no other, and each once.
+   pub record AreChanged (state other : State K V) (found : List K) : Type 0 where
+     pub exactly : (key : K)
+-        → Among key found ↔ (get key_cmp key (joined state other) ≢ get key_cmp key state)
++        → Among key found ↔ (get key_cmp key other ≢ get key_cmp key state)
+     pub rises : Rises key_cmp found

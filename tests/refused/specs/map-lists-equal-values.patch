@@ -1,0 +1,14 @@
+A list of changed keys that has those whose newer write holds an equal value.
+Refused: alters-tells
+Refused: only_what_reads_differently
+
+--- a/specs/LwwMap.antt
++++ b/specs/LwwMap.antt
+@@ -78,7 +78,6 @@
+   alters none theirs = is_some theirs.value
+   alters (some ours) theirs =
+       is_lt (some (written_cmp (option_cmp value_cmp) ours theirs))
+-      && not (is_eq (option_cmp value_cmp ours.value theirs.value))
+ 
+   abbrev pub changed : (state other : State K V) → List K
+   changed state other = keys (kept (λ it. alters (lookup (key_cmp it.0) state) it.1) other)

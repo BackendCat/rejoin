@@ -1,0 +1,15 @@
+A list of changed keys that has those removed elsewhere and never set here.
+Refused: alters-tells
+Refused: only_what_reads_differently
+
+--- a/specs/LwwMap.antt
++++ b/specs/LwwMap.antt
+@@ -75,7 +75,7 @@
+ 
+   -- Whether a reader sees another value of a key, once a write from elsewhere has come in.
+   abbrev pub alters : Option (Written (Option V)) → Written (Option V) → Bool
+-  alters none theirs = is_some theirs.value
++  alters none theirs = true
+   alters (some ours) theirs =
+       is_lt (some (written_cmp (option_cmp value_cmp) ours theirs))
+       && not (is_eq (option_cmp value_cmp ours.value theirs.value))

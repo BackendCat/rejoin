@@ -1,0 +1,14 @@
+A write only as late as the last one that its site has seen, so a removal loses to the value that it removes.
+Refused: where one has `(way.in-Some-checked_add.field-0 - 1)` (expected)
+
+--- a/src/lww_map.rt
++++ b/src/lww_map.rt
+@@ -147,7 +147,7 @@
+         let time = match self.state.entries.get(&key) {
+             Some(last) => {
+                 let Some(next) = last.time.checked_add(1) else { return Err(Overflow) };
+-                now.max(next)
++                now.max(next - 1)
+             }
+             None => now,
+         };
