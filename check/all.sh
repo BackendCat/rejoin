@@ -36,17 +36,20 @@ absent() {
   done
 }
 
-# The first lines of a README code block that follows `<!-- example: PATH FIRST-LAST -->` are those lines of PATH.
-readme_examples_match() {
-  local path range block
-  while read -r path range; do
-    block=$(awk -v marker="<!-- example: $path $range -->" '
-      $0 == marker { found = 1; next }
-      found && /^```/ { if (inside) exit; inside = 1; next }
-      found && inside { print }' README.md)
-    [ -n "$block" ] && [ "$block" = "$(sed -n "${range/-/,}p" "$path")" ] \
-      || { echo "README example is not lines $range of $path"; return 1; }
-  done < <(sed -n 's/^<!-- example: \(.*\) -->$/\1/p' README.md)
+# A code block of a document that follows `<!-- example: PATH FIRST-LAST -->` is those lines of PATH.
+examples_match() { # examples_match DOCUMENT..
+  local document path range block
+  for document; do
+    grep -q '^<!-- example: ' "$document" || { echo "$document has no example"; return 1; }
+    while read -r path range; do
+      block=$(awk -v marker="<!-- example: $path $range -->" '
+        $0 == marker { found = 1; next }
+        found && /^```/ { if (inside) exit; inside = 1; next }
+        found && inside { print }' "$document")
+      [ -n "$block" ] && [ "$block" = "$(sed -n "${range/-/,}p" "$path")" ] \
+        || { echo "an example in $document is not lines $range of $path"; return 1; }
+    done < <(sed -n 's/^<!-- example: \(.*\) -->$/\1/p' "$document")
+  done
 }
 
 # step NAME SKIP-REASON COMMAND...   (an empty reason runs the command)
@@ -80,7 +83,7 @@ antt_skip=$(absent "$upstream" "$ANTT_CHECK")
 proved_skip=$(absent "$RATTLE_BUILD" "$compiler")
 tests_skip=$(absent "$test_command" "$compiler")
 
-step "README examples are lines of built files" "" readme_examples_match
+step "examples in the README and docs/ are lines of built files" "" examples_match README.md docs/verification.md
 step "AnTT check of the specs, and the stand-ins against upstream" "$antt_skip" check/check.sh --no-cache
 step "self-test: changed stand-ins are refused" "$(absent "$upstream")" tests/refused/stand_ins.sh
 step "self-test: broken specs are refused" "$antt_skip" tests/refused/specs.sh
