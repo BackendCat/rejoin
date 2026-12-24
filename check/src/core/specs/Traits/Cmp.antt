@@ -4,7 +4,7 @@
 -- The part of upstream's file of this name that the specs use. The whole file needs the compiler's generated modules.
 from Prim.Native.Nat use ℕ
 from native.Bool use ltb
-from std.Bool use Bool, cond, false, true
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.Logic use ◌≢◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -37,6 +37,9 @@ is_lt (some Greater) = false
 
 abbrev pub by_tests : (is_less is_greater : Bool) → Ordering
 by_tests is_less is_greater = cond is_less Less (cond is_greater Greater Equal)
+
+abbrev pub bool_cmp : Bool → Bool → Ordering
+bool_cmp x y = by_tests (not x && y) (not y && x)
 
 abbrev pub nat_cmp : ℕ → ℕ → Ordering
 nat_cmp x y = by_tests (ltb x y) (ltb y x)
