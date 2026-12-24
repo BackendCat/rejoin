@@ -1,7 +1,7 @@
 -- A list that several sites edit. `items` has the value of each item, and `seats` every place that was ever given out, with
 -- the item that was put there and when. An item is shown at its latest seat and nowhere else, so two sites that move one
 -- item don't make two of it. An old seat stays, or a site could give out its place again.
-from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌
+from Prim.Native.Nat use max, suc, zero, ℕ
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, nat_cmp
 use Rattle.rejoin.specs.Greatest as greatest
 from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp
@@ -14,6 +14,7 @@ from native.List use drop, get_elem?, take
 from std.Bool use Bool, cond, false
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
+from std.Path use ◌≡◌
 
 pub record Seat : Type 0 where
   pub time : ℕ
@@ -115,7 +116,7 @@ mod _ {A : Type 0} where
       let low = place_before index list in between run site low (first_after low seats)
 
   abbrev pub without : ℕ → List A → List A
-  without index list = take index list ++ drop (index + 1) list
+  without index list = take index list ++ drop (suc index) list
 
 mod _ {T : Type 0} where
   abbrev pub slot_time : Slot T → ℕ
@@ -132,7 +133,7 @@ mod _ {T : Type 0} where
 
   abbrev pub insertion : (site index : ℕ) → T → State T → State T
   insertion site index value state =
-      let next = clock state + 1 in
+      let next = suc (clock state) in
       let item : Dot = record { site = site; count = next } in
       record {
         items = [ (item, Kept (record { time = next; site = site; value = value })) ];
@@ -141,13 +142,13 @@ mod _ {T : Type 0} where
 
   abbrev pub assignment : (site : ℕ) (item : Dot) → T → State T → State T
   assignment site item value state = record {
-    items = [ (item, Kept (record { time = clock state + 1; site = site; value = value })) ];
+    items = [ (item, Kept (record { time = suc (clock state); site = site; value = value })) ];
     seats = [];
   }
 
   abbrev pub movement : (site : ℕ) (item : Dot) (from to : ℕ) → State T → State T
   movement site item from to state =
-      let next = clock state + 1 in
+      let next = suc (clock state) in
       record {
         items = [];
         seats =
@@ -156,3 +157,29 @@ mod _ {T : Type 0} where
 
   abbrev pub removal : Dot → State T
   removal item = record { items = [ (item, Removed) ]; seats = [] }
+
+  -- ---- What an edit does to the list that a reader sees
+
+  -- Gives the item at an index another value.
+  abbrev pub reset : (index : ℕ) → T → List (Dot × T) → List (Dot × T)
+  reset _ _ [] = []
+  reset zero value (first ∷ rest) = (first.0, value) ∷ rest
+  reset (suc index) value (first ∷ rest) = first ∷ reset index value rest
+
+  -- Takes the item at `from` out, and then puts it at `to` of what is left.
+  abbrev pub moved : (from to : ℕ) → List (Dot × T) → List (Dot × T)
+  moved from to list = take to (without from list) ++ take 1 (drop from list) ++ drop to (without from list)
+
+mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
+  -- An edit gives a change, and `after` is what the site's list then reads as.
+  pub record Edits (old change new : State T) (after : List (Dot × T)) : Type 0 where
+    pub is_valid : valid change
+    pub merges : joined value_cmp old change ≡ new
+    pub reads : entries new ≡ after
+
+  -- The item has a name that the old state knows nothing of.
+  pub record Inserts (site index : ℕ) (value : T) (old change new : State T) : Type 0 where
+    pub item : Dot
+    pub is_own : item.site ≡ site
+    pub is_new : lookup (dot_cmp item) old.items ≡ none
+    pub edits : Edits old change new (take index (entries old) ++ (item, value) ∷ drop index (entries old))

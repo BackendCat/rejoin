@@ -25,7 +25,7 @@ pub each-append : {A : Type 0} {P : A → Type 0} (xs ys : List A)
 each-append [] _ _ others = others
 each-append (_ ∷ xs) ys each others = (each.0, each-append xs ys each.1 others)
 
-each-front : {A : Type 0} {P : A → Type 0} (xs ys : List A) → Each P (xs ++ ys) → Each P xs × Each P ys
+pub each-front : {A : Type 0} {P : A → Type 0} (xs ys : List A) → Each P (xs ++ ys) → Each P xs × Each P ys
 each-front [] _ each = (tt, each)
 each-front (_ ∷ xs) ys each = let (front, back) = each-front xs ys each.1 in ((each.0, front), back)
 

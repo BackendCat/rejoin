@@ -15,7 +15,7 @@ from std.Option use Option, none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- The end of a derived order.
-always-tied : {A : Type 0} → IsTotalOrder (λ (_ _ : A). Equal)
+pub always-tied : {A : Type 0} → IsTotalOrder (λ (_ _ : A). Equal)
 always-tied = record { antisymm = λ _ _. refl; trans = λ _ _ _ one _. one; congr = λ _ _ _ _. refl }
 
 side-total : IsTotalOrder side_cmp
