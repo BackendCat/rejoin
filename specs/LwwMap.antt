@@ -2,10 +2,10 @@
 -- stays, with the time of its removal, and an older write that arrives later loses to it.
 from Prim.Native.Nat use max, ℕ
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, greatest, is_eq, is_lt
-from Rattle.rejoin.specs.OrSet use kept
+from Rattle.rejoin.specs.OrSet use Rises, kept
 from Rattle.rejoin.specs.Register use Written, is_last, next, written_cmp
 from Rattle.rejoin.specs.Semilattice use Among
-from Rattle.std.specs.Collections.BTree use Ascends, BTreeMap, Each, altered, is_some, keys, lookup
+from Rattle.std.specs.Collections.BTree use Ascends, BTreeMap, altered, is_some, keys, lookup
 from std.Bool use Bool, not, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌↔◌, ◌≢◌
@@ -35,10 +35,6 @@ later (some time) (some other) = some (max time other)
 abbrev pub newest_time : {K V : Type 0} → State K V → Option ℕ
 newest_time [] = none
 newest_time (first ∷ rest) = later (some first.1.time) (newest_time rest)
-
-abbrev pub Rises : {K : Type 0} → (K → K → Ordering) → List K → Type 0
-Rises _ [] = Unit {0}
-Rises cmp (first ∷ rest) = Each (λ it. cmp first it ≡ Less) rest × Rises cmp rest
 
 mod _ {K V : Type 0} (key_cmp : K → K → Ordering) where
   abbrev pub valid : State K V → Type 0

@@ -3,6 +3,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod OrSet ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Clone use same
+from Rattle.core.specs.Traits.Cmp use is_eq
+from Rattle.core.specs.Traits.Iterator.Counted use IsExact
 from Rattle.rejoin.crate.needs use
     or_set-OrSet-impl-Clone-clone-invariant_of-result-goal,
     or_set-entries_of-loop-entry-init-goal,
@@ -19,21 +21,26 @@ from Rattle.rejoin.crate.needs use
     or_set-impl-OrSet-T-remove-invariant_of-self-goal,
     or_set-impl-OrSet-T-remove-returns-clause-removes-goal,
     or_set-impl-OrSet-T-remove-returns-clause-was-goal,
+    or_set-impl-OrSet-T-values-loop-entry-preserved-goal,
+    or_set-impl-OrSet-T-values-returns-goal,
     or_set-removed_there-loop-entry-preserved-goal
 from Rattle.rejoin.crate.proofs.Sets use
     are-valid, derived-is, derived_cmp, each-covered, finds-value, first-tells, merges, range-is, run-is-all,
-    taken-by-value
-from Rattle.rejoin.specs.Lemmas.Entries use each-kept
-from Rattle.rejoin.specs.Lemmas.OrSet use added-at-most, laws
-from Rattle.rejoin.specs.OrSet use AreCovered, IsValid, added, entry_cmp, holds, joined
+    taken-by-value, unkeyed
+from Rattle.rejoin.specs.Lemmas.Entries use each-kept, map-pushed
+from Rattle.rejoin.specs.Lemmas.OrSet use added-at-most, are-values, laws
+from Rattle.rejoin.specs.OrSet use
+    AreCovered, AreValues, IsValid, added, distinct, entry_cmp, holds, is_new, joined
 from Rattle.std.contracts use
     collections-btree_map-BTreeMap-kept_invariants-Hidden,
     collections-btree_map-BTreeMap-read-Hidden,
     collections-btree_set-BTreeSet-kept_invariants-Hidden,
     collections-btree_set-BTreeSet-read-Hidden
-from Rattle.std.specs.Collections.BTree use Ascends, has, keys
-from std.List use append_assoc
+from Rattle.std.specs.Collections.BTree use Ascends, has, keys, seen
+from std.Bool use Bool, cond, false, not, true
+from std.List use [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
+from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub or_set-OrSet-impl-Clone-clone-invariant_of-result {𝓁} :
@@ -273,3 +280,68 @@ or_set-impl-OrSet-T-from_parts-returns-clause-is_valid g known =
     are-valid g.T-Ord.total g.T-Element.exact _ known.args.entries known.args.context refl
       known.are_covered.ensures.rises known.keys_ascend.ensures.value
       (known.are_covered.ensures.value.0 known.if-not-are_covered.is)
+
+pub or_set-impl-OrSet-T-values-loop-entry-preserved {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-impl-OrSet-T-values-loop-entry-preserved-goal {𝓁}
+or_set-impl-OrSet-T-values-loop-entry-preserved g known =
+    let entry = known.in-Some.field-0.now in
+    let value_is : known.fields_of-entry.value ≡ entry.value = sym (ap (λ it. it.value) known.fields_of-entry.is) in
+    let left : known.loop-entry.entry-iterator.left ≡ entry ∷ known.borrow-next.new.left =
+      grind (auto, known.next.ensures.value, known.in-Some.is) in
+    let exact : IsExact known.borrow-next.new =
+      grind (auto, known.next.ensures.value, known.in-Some.is, known.loop-entry.invariant) in
+    let before = map (λ value. value.now) known.loop-entry.found in
+    let rest = unkeyed known.borrow-next.new.left in
+    let tells : known.match-last.is_new ≡ is_new g.T-Ord.cmp (seen known.loop-entry.last) entry.value =
+      elim known.match-last.branch [
+        | inl way ↦
+            let order : way.cmp.result ≡ g.T-Ord.cmp way.in-Some-last.field-0.now entry.value =
+              way.cmp.ensures.value ∙ ap (g.T-Ord.cmp way.in-Some-last.field-0.now) value_is in
+            let test : way.eq.result ≡ is_eq way.cmp.result = grind (auto, way.eq.ensures.value) in
+            way.is_new-is ∙ way.is_new.is ∙ ap not (test ∙ ap is_eq order)
+              ∙ ap (λ it. is_new g.T-Ord.cmp (seen it) entry.value) (sym way.in-Some-last.is)
+        | inr way ↦
+            way.is_new-is ∙ ap (λ it. is_new g.T-Ord.cmp (seen it) entry.value) (sym way.in-None.is)
+      ] in
+    let whole : before ++ distinct g.T-Ord.cmp (seen known.loop-entry.last) ((entry, tt) ∷ rest)
+          ≡ distinct g.T-Ord.cmp none known.args.self.now.entries =
+      ap (λ it. before ++ distinct g.T-Ord.cmp (seen known.loop-entry.last) (unkeyed it)) (sym left)
+        ∙ known.loop-entry.invariant.0 in
+    let first_is : (it : Bool) → it ≡ known.match-last.is_new
+          → distinct g.T-Ord.cmp (seen known.loop-entry.last) ((entry, tt) ∷ rest)
+            ≡ cond it (entry.value ∷ distinct g.T-Ord.cmp (some entry.value) rest)
+              (distinct g.T-Ord.cmp (seen known.loop-entry.last) rest) =
+      λ it is. ap (λ it. cond it (entry.value ∷ distinct g.T-Ord.cmp (some entry.value) rest)
+        (distinct g.T-Ord.cmp (seen known.loop-entry.last) rest)) (sym (is ∙ tells)) in
+    let goes_on : map (λ value. value.now) known.if-is_new.found
+            ++ distinct g.T-Ord.cmp (seen known.if-is_new.last) rest
+          ≡ before ++ distinct g.T-Ord.cmp (seen known.loop-entry.last) ((entry, tt) ∷ rest) =
+      elim known.if-is_new.branch [
+        | inl way ↦
+            (λ i. (ap (map λ it. it.now) (way.found-is ∙ way.push.ensures.value)
+                ∙ map-pushed (λ it. it.now) known.loop-entry.found (record { now = known.fields_of-entry.value })
+                ∙ ap (λ it. before ++ [ it ]) value_is) i
+              ++ distinct g.T-Ord.cmp ((ap seen way.last-is ∙ ap some value_is) i) rest)
+            ∙ append_assoc before [ entry.value ] (distinct g.T-Ord.cmp (some entry.value) rest)
+            ∙ ap (λ it. before ++ it) (sym (first_is true (sym way.if-is_new.is)))
+        | inr way ↦
+            (λ i. map (λ it. it.now) (way.found-is i) ++ distinct g.T-Ord.cmp (seen (way.last-is i)) rest)
+            ∙ ap (λ it. before ++ it) (sym (first_is false (sym way.if-is_new.is)))
+      ] in
+    (goes_on ∙ whole, exact)
+
+pub or_set-impl-OrSet-T-values-returns {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-impl-OrSet-T-values-returns-goal {𝓁}
+or_set-impl-OrSet-T-values-returns g known =
+    let all : map (λ value. value.now) known.loop-entry.found ≡ distinct g.T-Ord.cmp none known.args.self.now.entries =
+      grind (auto, append-nil, known.loop-entry.invariant, known.next.ensures.value, known.in-None-next.is) in
+    subst (AreValues g.T-Ord.cmp known.args.self.now.entries) (sym all)
+      (are-values g.T-Ord.total g.T-Element.exact known.args.self.now.entries
+        (subst (Ascends (entry_cmp g.T-Ord.cmp)) (sym (ap (λ it. it.entries) known.fields_of-self.is))
+          known.entries_ascend.ensures.rises))

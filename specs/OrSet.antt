@@ -1,13 +1,15 @@
 -- An observed-remove set: its entries, and for each site how many of its adds have been seen.
 from Prim.Native.Nat use ℕ, ◌+◌
-from Rattle.core.specs.Traits.Cmp use Ordering, and_then, is_eq, nat_cmp
+from Rattle.core.specs.Traits.Cmp use Less, Ordering, and_then, is_eq, nat_cmp
 use Rattle.rejoin.specs.Counts as counts
 from Rattle.rejoin.specs.Counts use Counts, count_of, stored
+from Rattle.rejoin.specs.Semilattice use Among
 from Rattle.std.specs.Collections.BTree use Ascends, BTreeMap, Each, altered, is_some, keys, lookup, pick
 from native.Bool use leb
 from std.Bool use Bool, cond, false, not, true, ◌||◌
 from std.List use List, [], ◌∷◌
-from std.Option use none, some
+from std.Logic use ◌↔◌
+from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 -- The name of one add: the site that made it, and how many adds that site had made by then.
@@ -37,6 +39,11 @@ covers context dot = leb dot.count (count_of dot.site context)
 abbrev pub AreCovered : {T : Type 0} → Counts → Entries T → Type 0
 AreCovered context = Each λ it. covers context it.0.dot ≡ true
 
+-- Ascending, so each is there once.
+abbrev pub Rises : {K : Type 0} → (K → K → Ordering) → List K → Type 0
+Rises _ [] = Unit {0}
+Rises cmp (first ∷ rest) = Each (λ it. cmp first it ≡ Less) rest × Rises cmp rest
+
 -- Those that pass a test, in their order.
 abbrev pub kept : {A : Type 0} → (A → Bool) → List A → List A
 kept _ [] = []
@@ -60,6 +67,21 @@ mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
   abbrev pub has_value : T → Entries T → Bool
   has_value _ [] = false
   has_value value (first ∷ rest) = is_eq (value_cmp value first.0.value) || has_value value rest
+
+  abbrev pub is_new : Option T → T → Bool
+  is_new none _ = true
+  is_new (some last) value = not (is_eq (value_cmp last value))
+
+  -- Each value that differs from the one before it.
+  abbrev pub distinct : Option T → Entries T → List T
+  distinct _ [] = []
+  distinct last (first ∷ rest) =
+      cond (is_new last first.0.value) (first.0.value ∷ distinct (some first.0.value) rest) (distinct last rest)
+
+  -- All the values of the entries and no other, ascending.
+  pub record AreValues (entries : Entries T) (found : List T) : Type 0 where
+    pub exactly : (value : T) → Among value found ↔ has_value value entries ≡ true
+    pub rises : Rises value_cmp found
 
   -- In a set's order, the value's entries come first here, if it has any.
   abbrev pub from_value : T → Entries T → Entries T

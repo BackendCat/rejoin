@@ -5,7 +5,7 @@ from Rattle.rejoin.specs.Lemmas.Exact use IsExact
 from Rattle.rejoin.specs.OrSet use kept, taken_out
 from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, keys, lookup, pick, put
 from std.Bool use Bool, cond, false, not, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -242,3 +242,7 @@ taken-out-kept {K = K} {V = V} {cmp = cmp} order keep (first ∷ rest) rises =
         taken-out-behind order first gone rest (each-kept (λ it. not (keep it)) rest rises.0)
         ∙ ap (λ it. first ∷ it) later
     by_test false later = rw (equals_itself order first.0) later
+
+pub map-pushed : {A B : Type 0} (part : A → B) (xs : List A) (x : A) → map part (xs ++ [ x ]) ≡ map part xs ++ [ part x ]
+map-pushed _ [] _ = refl
+map-pushed part (first ∷ rest) x = ap (λ it. part first ∷ it) (map-pushed part rest x)

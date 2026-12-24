@@ -8,8 +8,8 @@ from Rattle.rejoin.specs.Lemmas.Entries use
 from Rattle.rejoin.specs.Lemmas.Exact use IsExact
 use Rattle.rejoin.specs.Lemmas.Register as register_lemmas
 from Rattle.rejoin.specs.LwwMap use
-    AreChanged, Rises, State, Writes, alters, changed, get, joined, newer, option_cmp, read, stored, valid
-from Rattle.rejoin.specs.OrSet use kept
+    AreChanged, State, Writes, alters, changed, get, joined, newer, option_cmp, read, stored, valid
+from Rattle.rejoin.specs.OrSet use Rises, kept
 use Rattle.rejoin.specs.Register as register
 from Rattle.rejoin.specs.Register use Written, next, written_cmp
 from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice

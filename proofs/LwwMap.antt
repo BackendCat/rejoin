@@ -16,7 +16,7 @@ from Rattle.rejoin.crate.needs use
     lww_map-impl-Merge-for-LwwMap-K-V-merge-loop-key-preserved-goal,
     lww_map-impl-Replica-LwwMap-K-V-write-returns-clause-outcome-goal
 from Rattle.rejoin.specs.Lemmas.LwwMap use are-changed, stored-valid, writes
-from Rattle.rejoin.specs.Lemmas.Entries use stored-again
+from Rattle.rejoin.specs.Lemmas.Entries use map-pushed, stored-again
 from Rattle.rejoin.specs.LwwMap use
     AreChanged, State, Writes, alters, changed, joined, newer, option_cmp, stored, valid
 from Rattle.rejoin.specs.OrSet use kept
@@ -54,10 +54,6 @@ mod _ {𝓁} (V : Type 0) (V-PartialEq : core.cmp-PartialEq-Members {𝓁} V)
   written-is x y =
       ap (λ it. and_then (nat_cmp x.time y.time) (and_then (nat_cmp x.site y.site) it))
         (order_ends {0} _ ∙ option-is x.value y.value)
-
-map-pushed : {A B : Type 0} (part : A → B) (xs : List A) (x : A) → map part (xs ++ [ x ]) ≡ map part xs ++ [ part x ]
-map-pushed _ [] _ = refl
-map-pushed part (first ∷ rest) x = ap (λ it. part first ∷ it) (map-pushed part rest x)
 
 -- The loop of `changed_by` pushes the key of an entry that alters what its reader sees.
 goes-on : {K V : Type 0} (key_cmp : K → K → Ordering) (value_cmp : V → V → Ordering) (state rest : State K V)

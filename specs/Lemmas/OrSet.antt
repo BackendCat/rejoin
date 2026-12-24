@@ -2,20 +2,21 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, nat_total, then_total, total_on
 from Rattle.core.specs.Traits.Cmp use
-    Equal, Greater, IsTotalOrder, Less, Ordering, and_then, is_eq, nat_cmp
+    Equal, Greater, IsAtMost, IsTotalOrder, Less, Ordering, and_then, is_eq, nat_cmp
 use Rattle.rejoin.specs.Counts as counts
 from Rattle.rejoin.specs.Counts use Counts, count_of, or_zero
 from Rattle.rejoin.specs.Lemmas.Convergence use reached-valid
 use Rattle.rejoin.specs.Lemmas.Counts as counts_lemmas
 from Rattle.rejoin.specs.Lemmas.Entries use
-    ascends-ext, inserted-ascends, kept-ascends, lookup-kept, none-above
+    ascends-ext, each-weaker, inserted-ascends, kept-ascends, lookup-kept, none-above
 from Rattle.rejoin.specs.Lemmas.Exact use IsExact, both-tie, nat_exact
+use Rattle.rejoin.specs.OrSet as specs
 from Rattle.rejoin.specs.OrSet use
-    AreCovered, Dot, Entries, Entry, IsValid, Present, Removed, State, Status, Unseen, added,
-    arrived, covers, entry_cmp, has_value, holds, inserted, joined, kept, removed, status,
-    surviving, without
-from Rattle.rejoin.specs.Semilattice use IsSemilattice, Reached, updates
-from Rattle.std.specs.Collections.BTree use Ascends, is_some, lookup, pick
+    AreCovered, AreValues, Dot, Entries, Entry, IsValid, Present, Removed, State, Status, Unseen, added,
+    arrived, covers, distinct, entry_cmp, has_value, holds, inserted, is_new, joined, kept,
+    removed, status, surviving, without
+from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice, Reached, updates
+from Rattle.std.specs.Collections.BTree use Ascends, Each, is_some, lookup, pick
 from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
 from native.Bool use leb
 from std.Bool use Bool, cond, false, false≢true, not, true, true≢false, ◌&&◌, ◌||◌
@@ -723,3 +724,120 @@ mod _ {T : Type 0} {value_cmp : T → T → Ordering} (order : IsTotalOrder valu
   remove-reaches value state reached =
       let (is_valid, above) = removed-at-most value state (reached-valid laws reached) in
       updates (removed value_cmp value state) reached is_valid above
+
+  -- ---- The values, each once
+
+  abbrev AllFrom : T → Entries T → Type 0
+  AllFrom last = Each λ it. IsAtMost value_cmp last it.0.value
+
+  from-first : (first : Entry T × Unit {0}) (rest : Entries T)
+      → Each (λ it. entry_cmp value_cmp first.0 it.0 ≡ Less) rest
+      → AllFrom first.0.value rest
+  from-first first = each-weaker λ it less greater. grind only (less, greater)
+
+  abbrev RiseFrom : T → List T → Type 0
+  RiseFrom last found = Each (λ it. value_cmp last it ≡ Less) found × specs.Rises value_cmp found
+
+  distinct-rise : (last : T) (list : Entries T)
+      → AllFrom last list
+      → Rises list
+      → RiseFrom last (distinct value_cmp (some last) list)
+  distinct-rise _ [] _ _ = (tt, tt)
+  distinct-rise last (first ∷ rest) all_from rises =
+      by_place (value_cmp last first.0.value) refl
+        (distinct-rise first.0.value rest (from-first first rest rises.0) rises.1)
+        (distinct-rise last rest all_from.1 rises.1)
+    where
+      by_place : (place : Ordering) → value_cmp last first.0.value ≡ place
+          → RiseFrom first.0.value (distinct value_cmp (some first.0.value) rest)
+          → RiseFrom last (distinct value_cmp (some last) rest)
+          → RiseFrom last
+              (cond (not (is_eq place)) (first.0.value ∷ distinct value_cmp (some first.0.value) rest)
+                (distinct value_cmp (some last) rest))
+      by_place Less less after _ =
+          ((less, each-weaker (λ it. order.trans last first.0.value it less) _ after.0), after)
+      by_place Equal _ _ after = after
+      by_place Greater greater _ _ = absurd (all_from.0 greater)
+
+  distinct-held : (value : T) (last : Option T) (list : Entries T)
+      → Among value (distinct value_cmp last list)
+      → has_value value_cmp value list ≡ true
+  distinct-held _ _ [] is = absurd is
+  distinct-held value last (first ∷ rest) is =
+      by_test (is_new value_cmp last first.0.value) (λ last. distinct-held value last rest) is
+    where
+      or-true : (it : Bool) → (it || true) ≡ true
+      or-true true = refl
+      or-true false = refl
+
+      in_rest : has_value value_cmp value rest ≡ true → has_value value_cmp value (first ∷ rest) ≡ true
+      in_rest held = ap (λ it. is_eq (value_cmp value first.0.value) || it) held ∙ or-true _
+
+      by_test : (new : Bool)
+          → ((last : Option T) → Among value (distinct value_cmp last rest) → has_value value_cmp value rest ≡ true)
+          → Among value (cond new (first.0.value ∷ distinct value_cmp (some first.0.value) rest) (distinct value_cmp last rest))
+          → has_value value_cmp value (first ∷ rest) ≡ true
+      by_test true _ (inl same) =
+          ap (λ it. is_eq (value_cmp value it) || has_value value_cmp value rest) (sym same)
+          ∙ ap (λ it. is_eq it || has_value value_cmp value rest) (equals_itself order value)
+      by_test true held (inr after) = in_rest (held (some first.0.value) after)
+      by_test false held after = in_rest (held last after)
+
+  -- A value that isn't listed is the last one before the list.
+  distinct-all : (value : T) (last : Option T) (list : Entries T)
+      → has_value value_cmp value list ≡ true
+      → (last ≡ some value) ⊎ Among value (distinct value_cmp last list)
+  distinct-all _ _ [] held = absurd (false≢true held)
+  distinct-all value last (first ∷ rest) held =
+      by_place (value_cmp value first.0.value) refl (λ held last. distinct-all value last rest held) held
+    where
+      Later : Type 0
+      Later = has_value value_cmp value rest ≡ true → (last : Option T)
+          → (last ≡ some value) ⊎ Among value (distinct value_cmp last rest)
+
+      as_first : value ≡ first.0.value → (test : Bool) → is_new value_cmp last first.0.value ≡ test
+          → (last ≡ some value)
+            ⊎ Among value
+              (cond test (first.0.value ∷ distinct value_cmp (some first.0.value) rest) (distinct value_cmp last rest))
+      as_first same true _ = inr (inl same)
+      as_first same false old = inl (told last old)
+        where
+          told : (last : Option T) → is_new value_cmp last first.0.value ≡ false → last ≡ some value
+          told none never = absurd (true≢false never)
+          told (some last) ties = by_last (value_cmp last first.0.value) refl ties
+            where
+              by_last : (place : Ordering) → value_cmp last first.0.value ≡ place → not (is_eq place) ≡ false
+                  → some last ≡ some value
+              by_last Less _ never = absurd (true≢false never)
+              by_last Equal tie _ = ap some (exact last first.0.value tie ∙ sym same)
+              by_last Greater _ never = absurd (true≢false never)
+
+      in_rest : ((last : Option T) → (last ≡ some value) ⊎ Among value (distinct value_cmp last rest)) → (test : Bool)
+          → (last ≡ some value)
+            ⊎ Among value
+              (cond test (first.0.value ∷ distinct value_cmp (some first.0.value) rest) (distinct value_cmp last rest))
+      in_rest after true = elim (after (some first.0.value)) [
+          | inl same ↦ inr (inl (grind only same))
+          | inr is ↦ inr (inr is)
+        ]
+      in_rest after false = after last
+
+      by_place : (place : Ordering) → value_cmp value first.0.value ≡ place → Later
+          → (is_eq place || has_value value_cmp value rest) ≡ true
+          → (last ≡ some value) ⊎ Among value (distinct value_cmp last (first ∷ rest))
+      by_place Less _ after held = in_rest (after held) (is_new value_cmp last first.0.value)
+      by_place Equal tie _ _ = as_first (exact value first.0.value tie) (is_new value_cmp last first.0.value) refl
+      by_place Greater _ after held = in_rest (after held) (is_new value_cmp last first.0.value)
+
+  pub are-values : (list : Entries T) → Rises list → AreValues value_cmp list (distinct value_cmp none list)
+  are-values list rises = record { exactly = λ value. (distinct-held value none list, all value); rises = ascend list rises }
+    where
+      all : (value : T) → has_value value_cmp value list ≡ true → Among value (distinct value_cmp none list)
+      all value held = elim (distinct-all value none list held) [
+          | inl never ↦ absurd (grind only never)
+          | inr is ↦ is
+        ]
+
+      ascend : (list : Entries T) → Rises list → specs.Rises value_cmp (distinct value_cmp none list)
+      ascend [] _ = tt
+      ascend (first ∷ rest) rises = distinct-rise first.0.value rest (from-first first rest rises.0) rises.1

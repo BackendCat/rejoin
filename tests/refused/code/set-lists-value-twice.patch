@@ -1,0 +1,14 @@
+A list of a set's values that has a value once for each of its adds, and no second value.
+Refused: the goal fails, where it asks for `way.eq.result ≡ is_eq way.cmp.result`
+
+--- a/src/or_set.rt
++++ b/src/or_set.rt
+@@ -121,7 +121,7 @@
+         let mut last: Option<&T> = None;
+         for entry in self.entries.iter() {
+             let is_new = match last {
+-                Some(last) => last.cmp(&entry.value) != Ordering::Equal,
++                Some(last) => last.cmp(&entry.value) != Ordering::Less,
+                 None => true,
+             };
+             if is_new {

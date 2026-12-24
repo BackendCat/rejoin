@@ -13,6 +13,7 @@ use crate::replica::{Overflow, Replica};
 use crate::stored::{Pack, Stored, tagged, untagged};
 
 ghost { from Rattle.std.specs.Collections.BTree use Ascends, keys };
+ghost { from std.List use map };
 
 /// Names one add: the site that made it, and how many adds that site had made by then.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -112,15 +113,20 @@ impl<T: Element + Drop> OrSet<T> {
     }
 
     /// Each value once, in order, though several sites may have added it at once.
-    pub fn values(&self) -> Vec<&T> {
-        let mut found: Vec<&T> = Vec::new();
+    pub fn values(&self) -> Vec<&T>
+        ensures { specs.or_set.AreValues T-Ord.cmp self.now.entries (map (λ value. value.now) result) }
+    {
+        entries_ascend(&self.entries);
+        let mut found = Vec::new();
+        let mut last: Option<&T> = None;
         for entry in self.entries.iter() {
-            let is_new = match found.last() {
-                Some(last) => (*last).cmp(&entry.value) != Ordering::Equal,
+            let is_new = match last {
+                Some(last) => last.cmp(&entry.value) != Ordering::Equal,
                 None => true,
             };
             if is_new {
                 found.push(&entry.value);
+                last = Some(&entry.value);
             }
         }
         found
