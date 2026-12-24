@@ -27,6 +27,12 @@ macro_rules! numbers_are_elements {
     )*};
 }
 
-numbers_are_elements!(u8, u16, u32, u64);
+numbers_are_elements!(u8, u16, u32, u64, i64);
+
+impl Element for bool {}
+
+impl Element for char {}
 
 impl Element for String {}
+
+impl<A: Element, B: Element> Element for (A, B) {}

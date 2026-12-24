@@ -2,11 +2,12 @@
 from Prim.Native.Nat use ℕ
 use Rattle.core.contracts as core
 from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
-from Rattle.core.specs.Traits.Cmp use Equal, list_cmp, nat_cmp
+from Rattle.core.specs.Traits.Cmp use Equal, bool_cmp, int_cmp, list_cmp, nat_cmp
 use Rattle.rejoin.crate.declarations as declared
 use Rattle.rejoin.specs.Counts as counts
 use Rattle.rejoin.specs.Lemmas.Counts as counts_lemmas
-from Rattle.rejoin.specs.Lemmas.Exact use IsExact, nat_exact
+from Rattle.rejoin.specs.Lemmas.Exact use
+    IsExact, bool_exact, dot-exact, dot_cmp, nat_exact, pair-exact, pair_cmp
 use Rattle.rejoin.specs.Lemmas.OrSet as set_lemmas
 use Rattle.rejoin.specs.Lemmas.PnCounter as pn_lemmas
 use Rattle.rejoin.specs.Lemmas.Register as register_lemmas
@@ -14,6 +15,7 @@ use Rattle.rejoin.specs.OrSet as or_set
 use Rattle.rejoin.specs.PnCounter as pn_counter
 use Rattle.rejoin.specs.Register as register
 from Rattle.rejoin.specs.Semilattice use IsSemilattice
+from RattleIntegers.Proofs.Integer use integers
 from std.List use List
 
 pub merge-impl-Element-for-u8-exact : IsExact nat_cmp
@@ -28,8 +30,37 @@ merge-impl-Element-for-u32-exact = nat_exact
 pub merge-impl-Element-for-u64-exact : IsExact nat_cmp
 merge-impl-Element-for-u64-exact = nat_exact
 
+pub merge-impl-Element-for-i64-exact : IsExact int_cmp
+merge-impl-Element-for-i64-exact x y tie = grind (integers)
+
+pub merge-impl-Element-for-bool-exact : IsExact bool_cmp
+merge-impl-Element-for-bool-exact = bool_exact
+
+pub merge-impl-Element-for-char-exact : IsExact nat_cmp
+merge-impl-Element-for-char-exact = nat_exact
+
+pub or_set-impl-Element-for-Dot-exact : IsExact dot_cmp
+or_set-impl-Element-for-Dot-exact = dot-exact
+
 pub merge-impl-Element-for-String-exact : IsExact (list_cmp nat_cmp)
 merge-impl-Element-for-String-exact xs ys tie = same_if_list_cmp nat_cmp xs ys tie nat_exact
+
+mod _ {𝓁} (A B : Type 0) (A-PartialEq : core.cmp-PartialEq-Members {𝓁} A)
+    (A-Eq : core.cmp-Eq-Members {𝓁} A A-PartialEq)
+    (A-PartialOrd : core.cmp-PartialOrd-Members {𝓁} A A-PartialEq)
+    (A-Ord : core.cmp-Ord-Members {𝓁} A A-PartialEq A-Eq A-PartialOrd)
+    (A-Clone : core.clone-Clone-Members {𝓁} A) (A-ExactClone : core.clone-ExactClone-Members {𝓁} A)
+    (A-Element : declared.merge-Element-Members {𝓁} A A-PartialEq A-Eq A-PartialOrd A-Ord A-Clone
+      A-ExactClone)
+    (B-PartialEq : core.cmp-PartialEq-Members {𝓁} B)
+    (B-Eq : core.cmp-Eq-Members {𝓁} B B-PartialEq)
+    (B-PartialOrd : core.cmp-PartialOrd-Members {𝓁} B B-PartialEq)
+    (B-Ord : core.cmp-Ord-Members {𝓁} B B-PartialEq B-Eq B-PartialOrd)
+    (B-Clone : core.clone-Clone-Members {𝓁} B) (B-ExactClone : core.clone-ExactClone-Members {𝓁} B)
+    (B-Element : declared.merge-Element-Members {𝓁} B B-PartialEq B-Eq B-PartialOrd B-Ord B-Clone
+      B-ExactClone) where
+  pub merge-impl-Element-for-A-B-exact : IsExact (pair_cmp A-Ord.cmp B-Ord.cmp)
+  merge-impl-Element-for-A-B-exact = pair-exact A-Element.exact B-Element.exact
 
 pub counter-impl-Merge-for-GCounter-laws : IsSemilattice counts.valid counts.joined
 counter-impl-Merge-for-GCounter-laws = counts_lemmas.laws

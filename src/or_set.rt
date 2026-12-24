@@ -24,6 +24,8 @@ impl Model for Dot {
     ghost Dot = { λ site count. record { site = site; count = count } };
 }
 
+impl Element for Dot {}
+
 /// One add of a value that no seen removal took.
 #[derive(Clone, Drop, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Entry<T> {

@@ -1,6 +1,8 @@
 -- Orders whose ties are equal values. The laws of a merge need them: where keys tie and differ, each side would keep its own.
 from Prim.Native.Nat use ℕ
-from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, nat_cmp
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, bool_cmp, nat_cmp
+from Rattle.rejoin.specs.OrSet use Dot
+from std.Bool use false, true
 from std.Path use refl, ◌≡◌
 
 abbrev pub IsExact : {A : Type 0} → (A → A → Ordering) → Type 0
@@ -14,3 +16,29 @@ pub both-tie :
 both-tie Less _ tie = absurd (grind only tie)
 both-tie Equal _ tie = (refl, tie)
 both-tie Greater _ tie = absurd (grind only tie)
+
+pub bool_exact : IsExact bool_cmp
+bool_exact true true _ = refl
+bool_exact true false tie = absurd (grind only tie)
+bool_exact false true tie = absurd (grind only tie)
+bool_exact false false _ = refl
+
+-- A derived order compares one field after the other, and then says `Equal`.
+abbrev pub pair_cmp : {A B : Type 0} → (A → A → Ordering) → (B → B → Ordering) → A × B → A × B → Ordering
+pair_cmp first_cmp second_cmp x y = and_then (first_cmp x.0 y.0) (and_then (second_cmp x.1 y.1) Equal)
+
+pub pair-exact : {A B : Type 0} {first_cmp : A → A → Ordering} {second_cmp : B → B → Ordering}
+    → IsExact first_cmp → IsExact second_cmp → IsExact (pair_cmp first_cmp second_cmp)
+pair-exact {first_cmp = first_cmp} {second_cmp = second_cmp} exact exact_too x y tie =
+    let (first, rest) = both-tie (first_cmp x.0 y.0) (and_then (second_cmp x.1 y.1) Equal) tie in
+    let (second, _) = both-tie (second_cmp x.1 y.1) Equal rest in
+    λ i. (exact x.0 y.0 first i, exact_too x.1 y.1 second i)
+
+abbrev pub dot_cmp : Dot → Dot → Ordering
+dot_cmp x y = and_then (nat_cmp x.site y.site) (and_then (nat_cmp x.count y.count) Equal)
+
+pub dot-exact : IsExact dot_cmp
+dot-exact x y tie =
+    let (site, rest) = both-tie (nat_cmp x.site y.site) (and_then (nat_cmp x.count y.count) Equal) tie in
+    let (count, _) = both-tie (nat_cmp x.count y.count) Equal rest in
+    λ i. record { site = nat_exact x.site y.site site i; count = nat_exact x.count y.count count i }
