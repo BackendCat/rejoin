@@ -9,11 +9,20 @@
   `Pack`: numbers, `bool`, `char`, `String`, `Dot`, `Option`, pairs, and a type of your own if you implement it.
 - `Replica<GCounter>` and `Replica<PnCounter>` have `change()`: this site's own counts, as a state to send.
 - `Element` for `bool`, `char`, `i64`, `Dot` and pairs.
+- `OrSet::values()` now promises each value of the set, ascending, each once.
 - The rule set `with_states` also covers maps, and `Pack` for a type of your own.
-- New example `examples/settings`: two devices, one offline, with a file and messages. `examples/element` also saves its type, and
+- New example `examples/settings`: two devices, one offline, with files and messages. `examples/element` also saves its type, and
   `examples/restore` promises that what was written reads back.
 
-Nothing was removed or renamed, and no clause of 0.1 changed.
+Nothing was removed or renamed, and no clause of 0.1 changed. But new names can meet yours:
+
+- The replica of a counter has a method `change`. If a trait of yours has one for the same type, `site.change()` now calls the one of this crate, and the
+  compiler says nothing if the types fit. It returns this site's own counts only. Write `YourTrait::change(&site)`.
+  From 0.1.0, the same holds for `value` of a register, `values` of a set and `id` of a replica, which came with 0.1.1.
+- `Stored` and `Pack` are new traits. After `use rejoin::*` a method of yours that is called `to_bytes`, `from_bytes`, `pack` or `unpack` can become
+  ambiguous. Import by name: `use rejoin::{GCounter, Replica};`.
+- `bool`, `char`, `i64`, `Dot` and pairs are `Element` now. A trait that you implement for every `T: Element` then has them too, and a method that
+  they already had from another trait of yours becomes ambiguous.
 
 ## 0.1.1
 

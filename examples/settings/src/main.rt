@@ -102,7 +102,7 @@ impl Device {
                 None => println!("  {key} is gone"),
             }
         }
-        // Also if no key reads differently: a later time of an equal value counts against the next write.
+        // Also if no key reads differently: a later write of an equal value still wins over older writes.
         self.site.merge(&other);
         self.save()?;
         Ok(())

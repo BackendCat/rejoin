@@ -4,7 +4,8 @@ What is proved about rejoin, what the proofs rest on, and how to run every check
 
 ## Theorems
 
-The build proves that the code computes the definitions in `specs/`, and that every function returns and none panics. An
+The build proves that the code computes the definitions in `specs/`, and that every function returns and none panics. For a
+function that calls the code of a type of yours (`Ord`, `Clone`, `Pack`), that holds if your code returns too. An
 update whose number no longer fits returns `Overflow` and changes nothing (`ensures outcome` of `increment`, `decrement`,
 `write`, `add`, `set` and `remove` of a map). A program can still run out of heap or stack. The statements below are lemmas in `specs/Lemmas/`,
 about those definitions. Most are stated for valid states; `merge` hands its caller `valid` of both inputs (`are_valid`),
@@ -13,22 +14,32 @@ and the constructors `from_counts` and `from_parts` promise it of what they buil
 | Statement | Lemma or clause |
 |---|---|
 | Merging commutes, associates and is idempotent on valid states, for every type. | `laws` of `Merge` |
-| Sites that have seen the same updates hold equal states, whatever the order, the repeats and the route. | `converges` |
-| Each update of the library is such an update. A history takes merges as they are. | `increment-reaches`, `decrement-reaches`, `write-reaches`, `add-reaches`, `remove-reaches` |
+| Sites that have seen the same updates hold equal states, whatever the order, the repeats and the route. "The same" is said below. | `converges` |
+| Each update of the library is such an update. A history takes merges as they are. | `increment-reaches`, `decrement-reaches`, `write-reaches`, `add-reaches`, `remove-reaches`; for a map, `merges` of `Writes` with `change-reaches` |
 | Two sites that grow from one state, with no id on both sides, lose no increment: the merge holds the common total and both sides' increments. | `no-lost-increments`, `no-lost-updates` (`PnCounter`) |
 | With one id on both sides, a counter keeps only the larger sum. | `shared-site-keeps-larger` |
-| After `add v`, a value is in the set exactly if it is `v` or was there. | `values-added`, `addition-spares` |
+| After an `add v` that returned `Ok`, a value is in the set exactly if it is `v` or was there. | `values-added`, `addition-spares` |
 | After `remove v`, a value is in the set exactly if it was there and is not `v`. | `values-removed`, `removal-spares` |
-| An add that one side holds and the other never saw is in the merge, and so is its value. | `unseen-add-wins`, `unseen-value-wins` |
+| An add that one side holds and whose dot the other never saw is in the merge, and so is its value. If two sites share an id, or one was set back, a new add can have a dot that others have seen. | `unseen-add-wins`, `unseen-value-wins` |
 | An add that a merge lacks because of a removal was held by the remover. | `removal-takes-seen` |
+| `values()` of a set lists each value that it contains and no other, ascending, each once. | `are-values`, the clause of `values` |
 | A state that the remover had already merged cannot bring the value back. | `removal-stays-merged` |
-| A map after `set` or `remove` is the map before, merged with the change. The key reads as written, every other key as before, and an error means that no later time fits. | `writes`, the clause `outcome` of `set` and `remove` |
+| A map after a `set` or `remove` that returned `Ok` is the map before, merged with the change. The key reads as written, every other key as before, and an error means that no later time fits. | `writes`, the clause `outcome` of `set` and `remove` |
 | `changed_by` lists exactly the keys that read differently after the merge, ascending, each once. | `are-changed`, the clause of `changed_by` |
-| The `change()` of a counter, merged into any valid state, gives this site's count there and leaves the other sites' counts. | `share-brings`, the clause `brings` of `change` |
+| The `change()` of a counter, merged into any valid state, gives the larger of the two counts of this site and leaves the other sites' counts. | `share-brings`, the clause `brings` of `change` |
 | A change counts as seen like a whole state does, so sites that have heard the same changes and states hold equal states. | `change-reaches` |
 | `from_bytes` of what `to_bytes` gave is that state. What it accepts is valid, and the input is exactly the bytes of what it returns, so each state has one byte string. | the clauses `back` and `accepts` of `Stored`; `written_and_read` and `received` in `examples/restore` |
-| `==` on two states is true exactly if they are equal, for every type. | the clauses of `same_sets`, `same_registers`, `same_counters`, `same_pn_counters` in `examples/restore` |
+| `==` on two states is true exactly if they are equal, for every type. | the clauses of `same_sets`, `same_registers`, `same_maps`, `same_counters`, `same_pn_counters` in `examples/restore` |
 | Two writes that tie in time, site and value are equal, so both sides keep the same one. | `written-exact` |
+
+Two sites have seen the same updates if they started from the same states and the same set of concrete states reached them: whole states
+and changes that sites made, each with its own numbers. Two writes of one value at different times are two updates. A site that
+starts from a state that the other never saw has seen more.
+
+That `from_bytes` refuses input that is cut short or goes on is not in the clauses of `Stored` alone. They say that accepted input is the bytes of
+the state. It follows for the five types from how they are built: `back` of `Pack` holds whatever follows a value, so one value's bytes are never the
+beginning of another's, and `untagged` in `src/stored.rt` accepts only if nothing is left. This speaks of bytes that are missing
+or added at the end. A changed count, length or flag in the middle can give the bytes of another state, and then it is accepted as that.
 
 `Merge` carries `laws` as a ghost member, so an implementation without the proof does not pass the proved build. An
 unproved build checks neither `laws` nor an element's `exact`. Convergence needs no unique ids. An increment that returned
@@ -42,7 +53,8 @@ same two cases, a counter that hears of the same state twice and a set where one
 proof of what they hold. It prints one line and exits with 0 (`bazel run //examples/sites:sites`), and its proof says that the sites agree
 and that it writes nothing but that line. `examples/agree` proves that two sites of each type agree after merging both ways, with only the
 rule set `with_states` of `specs/Lemmas/Auto.antt`; `examples/element` is a type of your own that is an `Element` and `Pack`.
-`examples/settings` writes a file and prints, so like `hello` it is not proved beyond safety.
+`examples/settings` writes files and prints, so like `hello` it is not proved beyond safety. `check/all.sh` runs `hello`, `sites` and `settings`
+and compares what they print with `expected.txt`, and `settings` has to fail in a folder that it did not make.
 
 `fits` in the clauses of `Pack` and `Stored` says what the model of a type leaves open: a count is a natural number there, and `fits` puts it
 below 2^64. `to_bytes` promises it of every state that a program can hold, so a caller never has to prove it.
@@ -67,8 +79,11 @@ Two facts about arbitrary whole histories are tested and not proved: that a coun
 has seen, and that a set holds exactly the values with a seen add that no seen removal observed. They are tested on every
 history of up to five steps with two sites and a few values (`check/src/history.antt`, in AnTT against a log of all updates),
 and on random histories of three to five sites against a log, in `src/tests/` (`counters_agree_with_the_log`,
-`registers_agree_with_the_log`, `sets_agree_with_the_log`, `maps_agree_with_the_log`, and `sites_that_share_an_id_still_converge`). The tests themselves
-are not proved. `src/tests/bytes.rt` cuts and alters the bytes of such states and reads random bytes: what is accepted has to give the same bytes again.
+`registers_agree_with_the_log`, `sets_agree_with_the_log`, `maps_agree_with_the_log`). For a map the log also decides the time and the site of each key's
+last write. `changes_of_a_map_are_enough` sends changes only, also to a site that starts from the empty map, and compares with the log.
+`sites_that_share_an_id_still_converge` compares the sites with each other and not with the log, since shared ids lose updates. The tests themselves
+are not proved. `src/tests/bytes.rt` holds the bytes of a state of each type, of each kind of value and of the order of each key type, written
+without `Pack`. It cuts and mangles the bytes of random states: what is accepted has to give the same bytes again.
 
 ## Outside the proofs
 
@@ -77,22 +92,28 @@ are not proved. `src/tests/bytes.rt` cuts and alters the bytes of such states an
 - Delivery. Sites that never exchange states never agree.
 - Clocks. The laws of the register and the map hold for any times. A site with its clock an hour ahead wins over the
   writes of sites that have not seen its write, until their clocks pass it; a site that has seen it writes a later time at
-  once. A state that carries the largest time makes every later write return `Overflow`.
+  once: the later of its clock and one past the last write. At equal times the higher site id wins. A write with the largest time
+  makes every later one return `Overflow`. In a map all this holds for each key by itself, and the other keys go on.
 - Unique ids. Convergence does not need them; meaning does (lost increments, lost adds). `Replica::claim` says in its
   comment that no other site may use the id.
 - Restarts. A site restored from an old backup that keeps its id reuses counts and dots. Its new updates can be
-  lost, and so can older adds that other sites already hold. Save a state before you send it, or come back under a new id.
+  lost, and so can older adds that other sites already hold. Save the whole state before you send a change, and restore from that. If
+  it is lost, come back under a new id and merge a whole state of another site before you edit. A change alone is not a backup: it lacks
+  all else that the site knew, and an older write that arrives late then stays (`a_site_restored_from_its_last_change_forgets_a_removal`).
 - Growth. Each id stays in a counter and in a set's context for ever, and each key in a map. Entries of a set go when they are removed.
 - What the bytes mean. They carry no checksum, no signature and no name of the element type. That `docs/format.md` says in words what
-  `specs/Stored.antt` says in AnTT is checked on one map, by a test. The proofs hold for any format in which each state has bytes of its own,
-  so they would not notice a change of the format: the test and the closed cases in `specs/Examples.antt` do.
-- `Pack` for a type of your own: its proof is part of your build, not of this one.
-- Time and memory of any call. The costs under "Scope and costs" are read off the code, not proved.
+  `specs/Stored.antt` says in AnTT is checked by tests of fixed bytes, not proved. The proofs hold for any format in which each state has bytes of its own,
+  so they would not notice a change of the format: those tests and the closed cases in `specs/Examples.antt` do.
+- `Pack` for a type of your own: its proof is part of your build, not of this one. What an `unpack` of yours reserves or how long it takes is not
+  checked. If it trusts a length that it reads, `from_bytes` does too.
+- Time and memory of any call. The costs under "Scope and costs" are read off the code, not proved. `from_bytes` does not limit the
+  input: a caller bounds the length of a message before it reads it into memory, and how many keys and sites it lets in.
 
 ## Scope and costs
 
 - State-based. A merge takes a state, whole or the small one that `set` and `remove` of a map and `change()` of a counter give. Registers and
   sets have only their whole state, and there are no operations to replay.
+- The costs count comparisons and copies of keys and values. One of a `String` takes time in its length.
 - Costs in a map of n keys: `get`, `set` and `remove` take O(log n). `merge` and `changed_by` look up each key of the other map, and `newest_time` reads
   the whole map. `to_bytes` and `from_bytes` take each entry once, and `from_bytes` inserts it into a tree.
 - Costs in a set of n entries: `contains` takes O(log n), `add` and `remove` O(log n) for each entry of that value, and a
@@ -121,7 +142,7 @@ whose imports or whole declarations differ from upstream's. The proved build doe
 
 ## Planted bugs
 
-Seventeen planted bugs in the code and fifteen in the definitions are refused, each where its patch says (`tests/refused/`). The
+Eighteen planted bugs in the code and fifteen in the definitions are refused, each where its patch says (`tests/refused/`). The
 examples are proved: `sites` has a verdict about what a set and a counter hold after late and repeated deliveries, and
 `restore` shows that a caller gets the validity of a rebuilt set and the meaning of `==` (its proofs take upstream's rule set
 `with_lists`).
@@ -148,8 +169,8 @@ Everything at once; a step is skipped if its tool is missing, and then the exit 
 check/all.sh
 ```
 
-Its environment: `ANTT_CHECK` (the `antt check` command), `RATTLE_BUILD` and `RATTLE_TEST` (commands that build and test
-a label; the defaults are `bazel build` and `bazel test`), `MODULE` (a prefix such as `@rejoin` when another Bazel workspace
+Its environment: `ANTT_CHECK` (the `antt check` command), `RATTLE_BUILD`, `RATTLE_TEST` and `RATTLE_RUN` (commands that build, test and run
+a label; the defaults are `bazel build`, `bazel test` and `bazel run`), `MODULE` (a prefix such as `@rejoin` when another Bazel workspace
 holds this repository as a module), `ALLOW_SKIPS` (1 lets a run with skipped steps exit with 0), `LOG_DIR`.
 
 By step:
@@ -159,6 +180,7 @@ check/check.sh --no-cache      # the specs, their lemmas, every short history, t
 tests/refused/stand_ins.sh     # changed stand-ins, which the comparison has to refuse
 tests/refused/specs.sh         # broken definitions, which the check has to refuse
 bazel build //:rejoin //examples/...   # the proofs
+bazel run //examples/settings:settings -- /tmp/new-folder   # an example that prints; also hello and sites
 bazel test //:test             # the tests, which are not proved themselves
 tests/refused/code.sh          # broken code, which the proved build has to refuse
 ```

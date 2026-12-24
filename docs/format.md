@@ -1,6 +1,6 @@
 # Format
 
-What `to_bytes` writes and `from_bytes` reads. Every later version of rejoin reads these bytes.
+What `to_bytes` writes and `from_bytes` reads.
 
 A state is one byte that says what follows, and then its parts, with nothing between them and nothing after them.
 
@@ -12,7 +12,7 @@ A state is one byte that says what follows, and then its parts, with nothing bet
 | 4 | `OrSet<T>` | the set of entries, then the context, a map of counts |
 | 5 | `LwwMap<K, V>` | a map from `K` to writes of an option of `V` |
 
-A type whose format changes gets a new number, and the old number stays readable.
+The first byte is the number of the format, and a format never changes under its number. `from_bytes` reads exactly the format of its type. If a type ever needs another one, that gets another number, and the old bytes get a call of their own.
 
 | Part | Bytes |
 |---|---|
@@ -29,9 +29,30 @@ A type whose format changes gets a new number, and the old number stays readable
 | set | how many values it has, as a `u64`, and then those, strictly ascending |
 | map of counts | a map from sites to counts, both `u64` |
 
-Ascending means by the `Ord` of the key. Entries of a set go by value, then by site, then by count. A type of your own that is `Pack` has the bytes that its impl gives it.
+A type of your own that is `Pack` has the bytes that its impl gives it.
+
+## Order
+
+Ascending means by the `Ord` of the type, so that order is a part of the format, as the bytes are. It also decides ties: of two writes with one time and one site, the greater value stays.
+
+| Type | Order |
+|---|---|
+| `u8`, `u16`, `u32`, `u64`, `i64` | as numbers, so -1 comes before 1, though its bytes are greater |
+| `bool` | `false`, then `true` |
+| `char` | by its number |
+| `String` | byte by byte in UTF-8, and a text before each longer one that begins with it |
+| pair | by the first, then by the second |
+| dot | by site, then by count |
+| entry of a set | by value, then by site, then by count |
+| option, in a tie of a map's writes | a removal, then the values in their order |
+
+A type of your own has to keep its order as it keeps its bytes. If the order is derived, that is the order of its fields. To change it, use a new type: [`api.md`](api.md#a-type-of-your-own).
+
+## What is refused
 
 `from_bytes` refuses everything else: another first byte, input that ends early or goes on, a key out of order or twice, any other byte for a `bool` or an option, a number that is no `char`, text that isn't UTF-8, and a set with an entry that its context doesn't cover. So one state has one byte string.
+
+The context covers an entry if the entry's count is at most the count that the context has for its site, or 0 if it has none for that site. Two kinds of sets pass that no `add` makes. An entry with the count 0 is always covered, and a merge with a set that lacks it drops it. And two values may have the same dot. Both are valid states: merging them obeys the same laws.
 
 The bytes do not say what `T`, `K` and `V` are. A map of `u64` read as a map of `i64` may be accepted, with other values. They have no checksum either: a changed time or count can be the bytes of another state.
 
@@ -39,9 +60,9 @@ The bytes do not say what `T`, `K` and `V` are. A map of `u64` read as a map of 
 
 An `LwwMap<String, bool>` in which site 1 set `"dark"` to `true` at time 10, and site 2 removed `"wide"` at time 300. A test compares it with what `to_bytes` gives.
 
-<!-- example: src/tests/bytes.rt 11-20 -->
+<!-- example: src/tests/bytes.rt 12-21 -->
 ```rust
-    0x05, // an LwwMap, in the first version of its format
+    0x05, // an LwwMap
     0x02, 0, 0, 0, 0, 0, 0, 0, // two entries
     0x04, 0, 0, 0, 0, 0, 0, 0, 0x64, 0x61, 0x72, 0x6b, // a key of four bytes, "dark"
     0x0a, 0, 0, 0, 0, 0, 0, 0, // written at time 10

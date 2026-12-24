@@ -16,37 +16,66 @@ the id of its site, so `OrSet::new().add(5)` finds no method `add`. `merge` also
 | `OrSet<T>` | `new()`, `from_parts(BTreeSet<Entry<T>>, BTreeMap<u64, u64>) -> Option<OrSet<T>>` | `add(value: T) -> Result<(), Overflow>`, `remove(&T) -> bool` | `contains(&T) -> bool`, `values() -> Vec<&T>`, `entries() -> &BTreeSet<Entry<T>>`, `context() -> &BTreeMap<u64, u64>` |
 | `Replica<S>` | `claim(id: u64, state: S) -> Replica<S>` | `merge(&mut self, other: &S)` | `id() -> u64`, `state() -> &S` |
 
-`T`, `K` and `V` are `u8`, `u16`, `u32`, `u64`, `i64`, `bool`, `char`, `String`, `Dot`, a pair of such types, or a type of your own that is `Element` (see below). All types are `Clone` and `PartialEq`.
+`T`, `K` and `V` are `u8`, `u16`, `u32`, `u64`, `i64`, `bool`, `char`, `String`, `Dot`, a pair of such types, or a type of your own that is `Element` (see below). With `Element` alone you
+can edit, merge and read. To save or send bytes, your type also needs `Pack`. An `Option` is `Pack` but no `Element`, so it can be a part of what you save and not a `T`, `K` or `V`. All types are `Clone` and `PartialEq`.
 None has `Debug` or `Display`: print what you read. The proof of `==` is `same_sets` and its siblings in
 [`examples/restore`](../examples/restore/src/lib.rt).
 
-- The getters lend, and the `from_*` calls take ownership. To rebuild from what you read, `.clone()` it.
+- The getters lend, and `from_counts`, `from_parts` and `from_written` take ownership. To rebuild from what you read, `.clone()` it. `from_bytes` only
+  borrows its slice.
+- A function that prints or uses files is `#[unconfined]`, as `main` in [`examples/hello`](../examples/hello/src/main.rt) is, unless you prove what it writes,
+  as [`examples/sites`](../examples/sites/src/main.rt) does.
 - `from_parts` of a set gives an `Option`: `None` if some entry's add is not in the context. That of `PnCounter` gives a value.
-- `values()` gives each value once, where `entries()` has an entry for each add, so a value that two sites added appears twice.
+- `values()` gives each value of the set once, ascending, where `entries()` has an entry for each add, so a value that two sites added appears twice.
 - `Overflow` is a unit struct with `Debug`. An update whose number no longer fits returns it and changes nothing, so do not drop the
   `Result`: the compiler does not warn.
 
 ## Maps
 
 A key of an `LwwMap` is a register of its own: the write with the later time wins, then the one with the higher site id, then the greater value. `set` and
-`remove` write at `now`, or right after the last write of that key if the clock went back. They return the change, a map with that one entry. Merge it at the
-other sites, or let them merge the whole state: both end the same.
+`remove` write at the later of `now` and one past the last write of that key, so a site's own write always follows what it has seen, also if two clocks show the
+same number. They return the change, a map with that one entry, and any site may merge it.
 
+- A change holds one key, and nothing about the others. A site that has the earlier writes needs no more. One that starts from nothing, or that missed a change,
+  gets a whole state: `other.state()`, or its bytes. Send one now and then, since you may not notice a loss.
+- A counter's `change()` holds only the counts of the site that made it. To pass on what a site heard from others, send its whole state.
 - `remove` writes that the key has no value, so an older `set` that arrives later does not bring it back. The entry stays for ever, and `entries()` shows
   it with `value: None`. `get` gives `None` for it, as for a key that was never used.
 - `changed_by(&other)` lists the keys whose `get` will differ after `merge(&other)`, ascending, each once. Call it before the merge. A newer write of an equal value
-  isn't listed.
-- A write from a clock far ahead wins until all clocks pass its time. `newest_time()` gives the largest time in a map: compare it with your clock
-  before you merge what you received.
+  isn't listed, nor a removal of a key that reads as absent. Merge also if the list is empty: the later time decides which write wins from then on.
+- A write from a clock far ahead wins over writes of its key by sites that have not seen it, until their clocks pass its time. `newest_time()` gives the largest
+  time in a map, of removals too: compare it with your clock before you merge what you received. Allow for some difference: clocks differ, and a second write of a
+  key at one time gets the next number.
 - `Overflow` concerns one key, the one whose last write has the time 2^64 - 1. The others go on.
 
 For the other types, compare `value()` or `values()` before and after the merge.
 
 ## Saving and loading a state
 
-With `use rejoin::Stored`, every type here has `to_bytes(&self) -> Vec<u8>` and `from_bytes(&[u8]) -> Option<Self>`. [`format.md`](format.md) has the bytes.
+`Stored` is a trait. With `use rejoin::Stored`, every type here has `to_bytes(&self) -> Vec<u8>` and `from_bytes(&[u8]) -> Option<Self>`. [`format.md`](format.md) has the bytes.
 
-<!-- example: examples/restore/src/lib.rt 48-53 -->
+```rust
+use rejoin::{LwwMap, Replica, Stored};
+use std::string::String;
+
+type Settings = LwwMap<String, String>;
+```
+
+A change and a whole state have the same type and go through the same two calls, but they serve two purposes:
+
+| | What | When |
+|---|---|---|
+| Save | the whole state, `site.state().to_bytes()` | after an edit, and before the change goes out |
+| Send | the change, `site.set(key, value, now)?.to_bytes()` or `site.change().to_bytes()` | after it is saved |
+
+- Never restore a site from a change. Nothing in the bytes tells them apart, and what is missing comes back wrong: a site that forgot a removal
+  takes the older value again when it arrives late.
+- The site's own id is not in the bytes, though the ids of all writers are. Keep it beside the file.
+- If the newest state is lost, an older one is not enough under the old id: the site would use counts and dots again that others have seen, and its new updates would be taken for
+  old ones. Claim a new id, and merge a whole state of another site before you edit.
+- To replace a file, write a new one, sync it and rename it, as [`examples/settings`](../examples/settings/src/main.rt) does. A file cut short is refused whole.
+
+<!-- example: examples/restore/src/lib.rt 54-59 -->
 ```rattle
 /// What was written reads back as the same state, for every type.
 pub fn written_and_read<S: Stored>(state: &S) -> Option<S>
@@ -56,13 +85,11 @@ pub fn written_and_read<S: Stored>(state: &S) -> Option<S>
 }
 ```
 
-- What `from_bytes` accepts is a valid state, and the input is exactly its bytes. For anything else it returns `None`. It doesn't panic, and reserves no
-  memory for a length that the input only claims.
+- What `from_bytes` accepts is a valid state, and the input is exactly its bytes. For anything else it returns `None`. With the types of this crate it always
+  returns, doesn't panic, and reserves no memory for a length that the input only claims. With a type of your own, that also rests on your `Pack`.
+- Bound the length of a file or a message before you read it into memory. A long input that is right is read whole, and every key and every site id in it stays in your state for ever.
 - Read the bytes as the type that wrote them. They name `LwwMap`, but not `K` and `V`: a map of `u64` read as one of `i64` may be accepted.
 - There is no checksum. A changed bit in a time or a count can give another valid state, so use one if your disk or network needs it.
-- The id of the site is not in the bytes. Keep it beside them, and save a state before you send it: a site that comes back with its id and an older state
-  makes updates that others take for ones that they have seen.
-- To replace a file, write a new one and rename it, as [`examples/settings`](../examples/settings/src/main.rt) does. A file cut short is refused whole.
 
 ## Building a state from its parts
 
@@ -166,6 +193,11 @@ impl Pack for Cell {
 
 Read the fields one after the other, each with a `let`, or the tactic leaves goals.
 
+The order of the type is a part of the format, as its bytes are. Keys and the values of a set are written ascending by `Ord`, and a tie goes to the greater value. So if you swap
+the two fields of `Cell`, whose order is derived, a saved map with two keys may no longer load, and two sites with the two versions may keep different values.
+To change the order or the bytes, make a new type, read the old states with the old one, and write what they hold with the new one, before sites
+exchange states of the new type.
+
 Without the proof of `exact`, the build stops: `this impl owes Element's exact ...; export impl-Element-for-Cell-exact from specs/Impls.antt, or from
 proofs/Impls.antt if it is only a proof`. Claims about `contains` of such a set, such as "a value that was added is there", need a proof that
 your order is total, which `auto` does not find; the library has them for numbers and `String` only.
@@ -176,3 +208,4 @@ your order is total, which `auto` does not find; the library has them for number
 - A `proofs/Lib.antt` without the `default_tactic` line leaves every `ensures` of yours open.
 - `one.merge(&two)` on replicas: `expected &GCounter, found &Replica<GCounter>`. Pass `two.state()`.
 - Two sites with one id converge, but lose increments and adds. Give each site its own id.
+- ``has no method `to_bytes` in scope``, ``has no member `from_bytes` ``: `use rejoin::Stored` is missing.
