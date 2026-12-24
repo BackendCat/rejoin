@@ -91,12 +91,33 @@ mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
     seats = greatest.joined place_cmp seat_cmp one.seats other.seats;
   }
 
+abbrev pub valid : {T : Type 0} → State T → Type 0
+valid state = Ascends dot_cmp state.items × Ascends place_cmp state.seats
+
+-- ---- Edits
+
+abbrev pub seats_clock : Seats → ℕ
+seats_clock [] = 0
+seats_clock (first ∷ rest) = max (max first.1.item.count first.1.time) (seats_clock rest)
+
+abbrev pub first_after : Option Place → Seats → Option Place
+first_after _ [] = none
+first_after low (first ∷ rest) = cond (is_after low first.0) (some first.0) (first_after low rest)
+
+mod _ {A : Type 0} where
+  abbrev pub place_before : ℕ → List (Place × A) → Option Place
+  place_before zero _ = none
+  place_before (suc index) list = elim (get_elem? list index) [ none ↦ none | some it ↦ some it.0 ]
+
+  -- The place of an item that is put at `index` of what is shown. Old seats count as neighbours too.
+  abbrev pub new_place : (run site index : ℕ) → List (Place × A) → Seats → Place
+  new_place run site index list seats =
+      let low = place_before index list in between run site low (first_after low seats)
+
+  abbrev pub without : ℕ → List A → List A
+  without index list = take index list ++ drop (index + 1) list
+
 mod _ {T : Type 0} where
-  abbrev pub valid : State T → Type 0
-  valid state = Ascends dot_cmp state.items × Ascends place_cmp state.seats
-
-  -- ---- Edits
-
   abbrev pub slot_time : Slot T → ℕ
   slot_time (Kept written) = written.time
   slot_time Removed = 0
@@ -105,29 +126,9 @@ mod _ {T : Type 0} where
   items_clock [] = 0
   items_clock (first ∷ rest) = max (max first.0.count (slot_time first.1)) (items_clock rest)
 
-  abbrev pub seats_clock : Seats → ℕ
-  seats_clock [] = 0
-  seats_clock (first ∷ rest) = max (max first.1.item.count first.1.time) (seats_clock rest)
-
   -- The greatest number that any edit in the state was given. The next edit gets the one after it.
   abbrev pub clock : State T → ℕ
   clock state = max (items_clock state.items) (seats_clock state.seats)
-
-  abbrev pub place_before : {A : Type 0} → ℕ → List (Place × A) → Option Place
-  place_before zero _ = none
-  place_before (suc index) list = elim (get_elem? list index) [ none ↦ none | some it ↦ some it.0 ]
-
-  abbrev pub first_after : Option Place → Seats → Option Place
-  first_after _ [] = none
-  first_after low (first ∷ rest) = cond (is_after low first.0) (some first.0) (first_after low rest)
-
-  -- The place of an item that is put at `index` of what is shown. Old seats count as neighbours too.
-  abbrev pub new_place : {A : Type 0} → (run site index : ℕ) → List (Place × A) → Seats → Place
-  new_place run site index list seats =
-      let low = place_before index list in between run site low (first_after low seats)
-
-  abbrev pub without : {A : Type 0} → ℕ → List A → List A
-  without index list = take index list ++ drop (index + 1) list
 
   abbrev pub insertion : (site index : ℕ) → T → State T → State T
   insertion site index value state =
