@@ -1,0 +1,191 @@
+mod model;
+mod subjects;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::string::String;
+use std::vec::Vec;
+
+use self::model::{Subject, merged, obeys_the_laws, run};
+use crate::{Dot, Entry, GCounter, LwwRegister, OrSet, Overflow, PnCounter, Replica};
+
+const SEEDS: u64 = 40;
+
+fn run_all<S: Subject>(ids: &[u64], reads_right: bool) {
+    for seed in 0..SEEDS {
+        run::<S>(seed, ids, reads_right);
+    }
+}
+
+#[test]
+fn counters_agree_with_the_log() {
+    run_all::<GCounter>(&[3, 1, 2], true);
+    run_all::<PnCounter>(&[3, 1, 2, 9], true);
+}
+
+#[test]
+fn registers_agree_with_the_log() {
+    run_all::<LwwRegister<u8>>(&[3, 1, 2, 9, 4], true);
+}
+
+#[test]
+fn sets_agree_with_the_log() {
+    run_all::<OrSet<u8>>(&[1, 2, 3], true);
+    run_all::<OrSet<u8>>(&[5, 4, 3, 2, 1], true);
+}
+
+#[test]
+fn sites_that_share_an_id_still_converge() {
+    run_all::<GCounter>(&[1, 1, 2], false);
+    run_all::<PnCounter>(&[1, 1, 2], false);
+    run_all::<LwwRegister<u8>>(&[1, 1, 2], false);
+    run_all::<OrSet<u8>>(&[1, 1, 2], false);
+}
+
+fn updated<S: Subject>(state: &S, id: u64, update: fn(&mut Replica<S>)) -> S {
+    let mut site = Replica::claim(id, state.clone());
+    update(&mut site);
+    site.state().clone()
+}
+
+/// Every state that some updates of two sites make from the empty one.
+fn grow<S: Subject>(rounds: u64, updates: &[fn(&mut Replica<S>)]) -> Vec<S> {
+    let mut states = Vec::new();
+    states.push(S::start());
+    for _ in 0..rounds {
+        for at in 0..states.len() {
+            for id in 1..3 {
+                for update in updates {
+                    let state = updated(&states[at], id, *update);
+                    if !states.contains(&state) {
+                        states.push(state);
+                    }
+                }
+            }
+        }
+    }
+    states
+}
+
+#[test]
+fn small_counters_obey_the_laws() {
+    let states = grow::<PnCounter>(2, &[
+        |site| assert!(site.increment(0).is_ok()),
+        |site| assert!(site.increment(2).is_ok()),
+        |site| assert!(site.decrement(1).is_ok()),
+    ]);
+    assert!(states.len() > 20);
+    obeys_the_laws(&states);
+}
+
+#[test]
+fn small_registers_obey_the_laws() {
+    let states = grow::<LwwRegister<u8>>(2, &[
+        |site| assert!(site.write(1, 0).is_ok()),
+        |site| assert!(site.write(2, 0).is_ok()),
+        |site| assert!(site.write(1, 5).is_ok()),
+    ]);
+    assert!(states.len() > 10);
+    obeys_the_laws(&states);
+}
+
+#[test]
+fn small_sets_obey_the_laws() {
+    let states = grow::<OrSet<u8>>(3, &[
+        |site| assert!(site.add(1).is_ok()),
+        |site| assert!(site.add(2).is_ok()),
+        |site| { site.remove(&1); },
+        |site| { site.remove(&2); },
+    ]);
+    assert!(states.len() > 50);
+    obeys_the_laws(&states);
+}
+
+#[test]
+fn adding_again_replaces_the_seen_entries() {
+    let mut site = Replica::claim(1, OrSet::new());
+    assert!(site.add(7u8).is_ok());
+    assert!(site.add(7).is_ok());
+    assert!(site.state().entries().len() == 1);
+}
+
+#[test]
+fn a_shared_id_loses_both_adds() {
+    let mut one = Replica::claim(1, OrSet::new());
+    let mut other = Replica::claim(1, OrSet::new());
+    assert!(one.add(7u8).is_ok());
+    assert!(other.add(8u8).is_ok());
+    one.merge(other.state());
+    assert!(!one.state().contains(&7) && !one.state().contains(&8));
+}
+
+#[test]
+fn a_concurrent_add_wins_and_a_seen_one_goes() {
+    let mut one = Replica::claim(1, OrSet::new());
+    assert!(one.add(String::from("pear")).is_ok());
+    let before = one.state().clone();
+    let mut other = Replica::claim(2, before.clone());
+    assert!(one.remove(&String::from("pear")));
+    assert!(!merged_strings(one.state(), &before).contains(&String::from("pear")));
+    assert!(other.add(String::from("pear")).is_ok());
+    assert!(merged_strings(one.state(), other.state()).contains(&String::from("pear")));
+}
+
+fn merged_strings(one: &OrSet<String>, other: &OrSet<String>) -> OrSet<String> {
+    let mut site = Replica::claim(9, one.clone());
+    site.merge(other);
+    site.state().clone()
+}
+
+fn one_count(count: u64) -> BTreeMap<u64, u64> {
+    let mut counts = BTreeMap::new();
+    counts.insert(1, count);
+    counts
+}
+
+#[test]
+fn a_full_count_is_an_error_and_changes_nothing() {
+    let mut counter = Replica::claim(1, GCounter::from_counts(one_count(u64::MAX - 1)));
+    assert!(counter.increment(1).is_ok());
+    let full = counter.state().clone();
+    assert!(counter.increment(0).is_ok());
+    assert!(counter.increment(1) == Err(Overflow));
+    assert!(counter.state() == &full);
+    assert!(counter.state().value() == u64::MAX as u128);
+}
+
+#[test]
+fn a_full_context_is_an_error_and_changes_nothing() {
+    let mut entries = BTreeSet::new();
+    entries.insert(Entry { value: 7u8, dot: Dot { site: 1, count: 3 } });
+    let Some(set) = OrSet::from_parts(entries, one_count(u64::MAX)) else { panic!() };
+    let mut site = Replica::claim(1, set);
+    let before = site.state().clone();
+    assert!(site.add(7) == Err(Overflow));
+    assert!(site.state() == &before);
+}
+
+#[test]
+fn a_last_time_is_an_error_and_changes_nothing() {
+    let mut site = Replica::claim(1, LwwRegister::new());
+    assert!(site.write(1u8, u64::MAX).is_ok());
+    let before = site.state().clone();
+    assert!(site.write(2, 0) == Err(Overflow));
+    assert!(site.state() == &before);
+}
+
+#[test]
+fn an_entry_that_no_add_covers_is_refused() {
+    let mut entries = BTreeSet::new();
+    entries.insert(Entry { value: 7u8, dot: Dot { site: 1, count: 3 } });
+    assert!(OrSet::from_parts(entries.clone(), one_count(2)).is_none());
+    assert!(OrSet::from_parts(entries.clone(), BTreeMap::new()).is_none());
+    assert!(OrSet::from_parts(entries, one_count(3)).is_some());
+}
+
+#[test]
+fn an_empty_state_changes_nothing() {
+    let mut site = Replica::claim(1, OrSet::new());
+    assert!(site.add(7u8).is_ok());
+    assert!(&merged(site.state(), &OrSet::new()) == site.state());
+    assert!(&merged(&OrSet::new(), site.state()) == site.state());
+}

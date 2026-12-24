@@ -1,0 +1,15 @@
+A merge that adds the counts, so a repeated delivery counts twice.
+Refused: `counts-merge_counts` has goals that its tactic doesn't prove
+Refused: goal loop-site-preserved
+
+--- a/src/counts.rt
++++ b/src/counts.rt
+@@ -23,7 +23,7 @@
+     counts.len();
+     for (site, count) in others.iter() {
+         let own = count_of(counts, *site);
+-        counts.insert(*site, own.max(*count));
++        counts.insert(*site, own.saturating_add(*count));
+     }
+ }
+ 

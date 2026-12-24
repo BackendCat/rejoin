@@ -1,0 +1,379 @@
+-- What a user sees of a set, value by value: what an update changes and what it leaves, and which adds a merge keeps.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, nat_total, same_on_the_right
+from Rattle.core.specs.Traits.Cmp use
+    Equal, Greater, IsTotalOrder, Less, Ordering, and_then, is_eq, nat_cmp, reversed
+use Rattle.rejoin.specs.Counts as counts
+from Rattle.rejoin.specs.Counts use Counts, count_of, or_zero, stored
+use Rattle.rejoin.specs.Lemmas.Counts as counts_lemmas
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact, both-tie, nat_exact
+from Rattle.rejoin.specs.Lemmas.OrSet use
+    added-at-most, covers-joined, has-inserted, holds-joined, holds-removed, joined-valid,
+    new_entry, no-value, removal-stays, removed-at-most, value-of-held, without-ascends
+from Rattle.rejoin.specs.OrSet use
+    Dot, Entries, Entry, IsValid, State, added, covers, entry_cmp, has_value, holds, inserted,
+    joined, removed, without
+from Rattle.std.specs.Collections.BTree use pick
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from native.Bool use leb
+from std.Bool use Bool, cond, false, false≢true, not, true, true≢false, ◌&&◌, ◌||◌
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {T : Type 0} {value_cmp : T → T → Ordering} (order : IsTotalOrder value_cmp) where
+  values-without : (value other : T) (list : Entries T)
+      → has_value value_cmp other (without value_cmp value list)
+        ≡ (not (is_eq (value_cmp value other)) && has_value value_cmp other list)
+  values-without value other [] = by_test (is_eq (value_cmp value other))
+    where
+      by_test : (same : Bool) → false ≡ (not same && false)
+      by_test true = refl
+      by_test false = refl
+  values-without value other (first ∷ rest) =
+      by_test (is_eq (value_cmp value first.0.value)) (is_eq (value_cmp other first.0.value))
+        (is_eq (value_cmp value other)) refl (tie_alike (value_cmp other first.0.value) refl)
+        (values-without value other rest)
+    where
+      left : Entries T
+      left = without value_cmp value rest
+
+      tie_alike : (place : Ordering)
+          → value_cmp other first.0.value ≡ place
+          → is_eq place ≡ true
+          → is_eq (value_cmp value first.0.value) ≡ is_eq (value_cmp value other)
+      tie_alike Less _ tie = absurd (false≢true tie)
+      tie_alike Equal is _ = ap is_eq (same_on_the_right order value other first.0.value is)
+      tie_alike Greater _ tie = absurd (false≢true tie)
+
+      by_test : (goes here same : Bool)
+          → is_eq (value_cmp other first.0.value) ≡ here
+          → (here ≡ true → goes ≡ same)
+          → has_value value_cmp other left ≡ (not same && has_value value_cmp other rest)
+          → has_value value_cmp other (cond (not goes) (first ∷ left) left)
+            ≡ (not same && (here || has_value value_cmp other rest))
+      by_test true true true _ _ later = later
+      by_test true true false _ alike _ = absurd (true≢false (alike refl))
+      by_test true false _ _ _ later = later
+      by_test false true true _ alike _ = absurd (false≢true (alike refl))
+      by_test false true false is _ _ = ap (λ it. it || has_value value_cmp other left) is
+      by_test false false _ is _ later = ap (λ it. it || has_value value_cmp other left) is ∙ later
+
+  values-inserted : (new : Entry T) (other : T) (list : Entries T)
+      → has_value value_cmp other (inserted value_cmp new list)
+        ≡ (is_eq (value_cmp other new.value) || has_value value_cmp other list)
+  values-inserted _ _ [] = refl
+  values-inserted new other (first ∷ rest) =
+      by_place (entry_cmp value_cmp new first.0) refl (values-inserted new other rest)
+    where
+      here : Bool
+      here = is_eq (value_cmp other new.value)
+
+      first_here : Bool
+      first_here = is_eq (value_cmp other first.0.value)
+
+      by_place : (place : Ordering)
+          → entry_cmp value_cmp new first.0 ≡ place
+          → has_value value_cmp other (inserted value_cmp new rest)
+            ≡ (here || has_value value_cmp other rest)
+          → has_value value_cmp other (
+              pick place
+                ((new, tt) ∷ first ∷ rest)
+                ((first.0, tt) ∷ rest)
+                (first ∷ inserted value_cmp new rest))
+            ≡ (here || (first_here || has_value value_cmp other rest))
+      by_place Less _ _ = refl
+      by_place Equal is _ =
+          let same : here ≡ first_here = ap is_eq (
+            sym (
+              same_on_the_right order other new.value first.0.value
+                (both-tie (value_cmp new.value first.0.value) _ is).0)) in
+          absorbs here first_here (has_value value_cmp other rest) same
+        where
+          absorbs : (one two rest : Bool) → one ≡ two → (two || rest) ≡ (one || (two || rest))
+          absorbs true true _ _ = refl
+          absorbs true false _ same = absurd (true≢false same)
+          absorbs false _ _ _ = refl
+      by_place Greater _ later = ap (λ it. first_here || it) later ∙ swaps first_here here _
+        where
+          swaps : (one two rest : Bool) → (one || (two || rest)) ≡ (two || (one || rest))
+          swaps true true _ = refl
+          swaps true false _ = refl
+          swaps false _ _ = refl
+
+  -- What each update makes of the whole set. These hold also for a state that isn't valid.
+  pub values-removed : (value other : T) (state : State T)
+      → has_value value_cmp other (removed value_cmp value state).entries
+        ≡ (not (is_eq (value_cmp value other)) && has_value value_cmp other state.entries)
+  values-removed value other state = values-without value other state.entries
+
+  pub values-added : (site : ℕ) (value other : T) (state : State T)
+      → has_value value_cmp other (added value_cmp site value state).entries
+        ≡ (is_eq (value_cmp value other) || has_value value_cmp other state.entries)
+  values-added site value other state =
+      values-inserted _ other (without value_cmp value state.entries)
+      ∙ ap (λ it. is_eq (value_cmp other value) || it) (values-without value other state.entries)
+      ∙ by_place (value_cmp value other) (value_cmp other value) (order.antisymm other value)
+          (has_value value_cmp other state.entries)
+    where
+      by_place : (there back : Ordering)
+          → back ≡ reversed there
+          → (had : Bool) → (is_eq back || (not (is_eq there) && had)) ≡ (is_eq there || had)
+      by_place there back flips had = grind_qf only flips
+
+  -- An update of one value leaves every other as it was.
+  pub removal-spares : (value other : T) (state : State T)
+      → is_eq (value_cmp value other) ≡ false
+      → has_value value_cmp other (removed value_cmp value state).entries
+        ≡ has_value value_cmp other state.entries
+  removal-spares value other state apart =
+      values-removed value other state
+      ∙ ap (λ it. not it && has_value value_cmp other state.entries) apart
+
+  pub addition-spares : (site : ℕ) (value other : T) (state : State T)
+      → is_eq (value_cmp value other) ≡ false
+      → has_value value_cmp other (added value_cmp site value state).entries
+        ≡ has_value value_cmp other state.entries
+  addition-spares site value other state apart =
+      values-added site value other state
+      ∙ ap (λ it. it || has_value value_cmp other state.entries) apart
+
+mod _ {T : Type 0} {value_cmp : T → T → Ordering} (order : IsTotalOrder value_cmp)
+    (exact : IsExact value_cmp) where
+  -- Sets that hold the same adds of a value agree on whether they have it.
+  same-values : (value : T) (one other : State T)
+      → IsValid value_cmp one
+      → IsValid value_cmp other
+      → ((entry : Entry T)
+          → value_cmp value entry.value ≡ Equal
+          → holds value_cmp one entry ≡ holds value_cmp other entry)
+      → has_value value_cmp value one.entries ≡ has_value value_cmp value other.entries
+  same-values value one other fine fine_too same =
+      by_case (has_value value_cmp value one.entries) refl (has_value value_cmp value other.entries)
+        refl
+    where
+      lacks_too : (from to : State T)
+          → IsValid value_cmp to
+          → ((entry : Entry T)
+              → value_cmp value entry.value ≡ Equal
+              → holds value_cmp to entry ≡ holds value_cmp from entry)
+          → has_value value_cmp value from.entries ≡ false
+          → has_value value_cmp value to.entries ≡ false
+      lacks_too from to fine_to alike lacks =
+          no-value order exact value to.entries fine_to.ascends λ entry tie.
+            alike entry tie
+            ∙ is_false (holds value_cmp from entry) λ held.
+              true≢false (sym (value-of-held order exact value entry from.entries tie held) ∙ lacks)
+        where
+          is_false : (it : Bool) → (it ≡ true → ⊥) → it ≡ false
+          is_false true not_true = absurd (not_true refl)
+          is_false false _ = refl
+
+      by_case : (in_one : Bool)
+          → has_value value_cmp value one.entries ≡ in_one
+          → (in_other : Bool) → has_value value_cmp value other.entries ≡ in_other
+          → in_one ≡ in_other
+      by_case true _ true _ = refl
+      by_case true has_it false lacks = sym has_it ∙ lacks_too other one fine same lacks
+      by_case false lacks true has_it =
+          sym (lacks_too one other fine_too (λ entry tie. sym (same entry tie)) lacks) ∙ has_it
+      by_case false _ false _ = refl
+
+  -- Where the ties of one value are, another value has none.
+  apart-from : (value other : T) (entry : Entry T)
+      → is_eq (value_cmp value other) ≡ false
+      → value_cmp other entry.value ≡ Equal
+      → is_eq (value_cmp value entry.value) ≡ false
+  apart-from value other entry apart tie =
+      ap is_eq (same_on_the_right order value other entry.value tie) ∙ apart
+
+  pub removal-spares-merged : (value other : T) (state another : State T)
+      → IsValid value_cmp state
+      → IsValid value_cmp another
+      → is_eq (value_cmp value other) ≡ false
+      → has_value value_cmp other (joined value_cmp (removed value_cmp value state) another).entries
+        ≡ has_value value_cmp other (joined value_cmp state another).entries
+  removal-spares-merged value other state another fine fine_too apart =
+      let after = (removed-at-most order exact value state fine).0 in
+      same-values other _ _ (joined-valid order exact _ another after fine_too)
+        (joined-valid order exact state another fine fine_too)
+        λ entry tie.
+          holds-joined order exact _ another after fine_too entry
+          ∙ ap
+              (λ it.
+                (it && (holds value_cmp another entry || not (covers another.context entry.dot)))
+                || (holds value_cmp another entry && not (covers state.context entry.dot)))
+              (holds-removed order exact value state fine entry
+                ∙ by_test (holds value_cmp state entry) (apart-from value other entry apart tie))
+          ∙ sym (holds-joined order exact state another fine fine_too entry)
+    where
+      by_test : (held : Bool) {same : Bool} → same ≡ false → (held && not same) ≡ held
+      by_test true is = ap not is
+      by_test false _ = refl
+
+  covers-stored : (site count : ℕ) (context : Counts) (dot : Dot)
+      → counts.valid context
+      → covers (stored site count context) dot
+        ≡ cond (is_eq (nat_cmp dot.site site)) (leb dot.count count) (covers context dot)
+  covers-stored site count context dot rises =
+      ap (λ it. leb dot.count (or_zero it))
+        (lookup-inserted nat_total site count dot.site context rises)
+      ∙ by_test (is_eq (nat_cmp dot.site site))
+    where
+      by_test : (same : Bool)
+          → leb dot.count (or_zero (cond same (some count) (counts_lemmas.find dot.site context)))
+            ≡ cond same (leb dot.count count) (covers context dot)
+      by_test true = refl
+      by_test false = refl
+
+  -- The premise fails if the other side has an add of this site that the site itself lacks: with a shared id, or
+  -- after the site was set back to an old state. Then the new add hides that one.
+  pub addition-spares-merged : (site : ℕ) (value other : T) (state another : State T)
+      → IsValid value_cmp state
+      → IsValid value_cmp another
+      → count_of site another.context ≤ count_of site state.context
+      → is_eq (value_cmp value other) ≡ false
+      → has_value value_cmp other
+          (joined value_cmp (added value_cmp site value state) another).entries
+        ≡ has_value value_cmp other (joined value_cmp state another).entries
+  addition-spares-merged site value other state another fine fine_too behind apart =
+      let after = (added-at-most order exact site value state fine).0 in
+      same-values other _ _ (joined-valid order exact _ another after fine_too)
+        (joined-valid order exact state another fine fine_too)
+        λ entry tie.
+          holds-joined order exact _ another after fine_too entry
+          ∙ by_case (holds value_cmp state entry) (holds value_cmp another entry)
+              (not (covers another.context entry.dot)) (held entry tie) (seen entry)
+          ∙ sym (holds-joined order exact state another fine fine_too entry)
+    where
+      new : Entry T
+      new = new_entry order exact site value state
+
+      held : (entry : Entry T)
+          → value_cmp other entry.value ≡ Equal
+          → holds value_cmp (added value_cmp site value state) entry ≡ holds value_cmp state entry
+      held entry tie =
+          has-inserted order exact new entry (without value_cmp value state.entries)
+            (without-ascends order exact value state fine)
+          ∙ ap (λ it. is_eq (entry_cmp value_cmp entry new) || it)
+              (holds-removed order exact value state fine entry)
+          ∙ by_test (value_cmp entry.value value) (value_cmp value entry.value)
+              (order.antisymm value entry.value) (apart-from value other entry apart tie)
+              (holds value_cmp state entry)
+        where
+          by_test : (back there : Ordering)
+              → there ≡ reversed back
+              → is_eq there ≡ false
+              → {rest : Ordering} (held : Bool)
+              → (is_eq (and_then back rest) || (held && not (is_eq there))) ≡ held
+          by_test back there flips not_same held = grind_qf only (flips, not_same)
+
+      seen : (entry : Entry T)
+          → holds value_cmp another entry ≡ true
+          → covers (added value_cmp site value state).context entry.dot
+            ≡ covers state.context entry.dot
+      seen entry found =
+          covers-stored site (count_of site state.context + 1) state.context entry.dot
+            fine.counts_ascend
+          ∙ by_place (nat_cmp entry.dot.site site) refl
+        where
+          by_place : (place : Ordering)
+              → nat_cmp entry.dot.site site ≡ place
+              → cond
+                  (is_eq place)
+                  (leb entry.dot.count (count_of site state.context + 1))
+                  (covers state.context entry.dot)
+                ≡ covers state.context entry.dot
+          by_place Less _ = refl
+          by_place Equal is =
+              let same : entry.dot.site ≡ site = nat_exact entry.dot.site site is in
+              let known : leb entry.dot.count (count_of site another.context) ≡ true =
+                ap (λ it. leb entry.dot.count (count_of it another.context)) (sym same)
+                ∙ fine_too.covered entry found in
+              let old : leb entry.dot.count (count_of site state.context) ≡ true =
+                grind only (known, behind) in
+              let fits : leb entry.dot.count (count_of site state.context + 1) ≡ true =
+                grind only old in
+              fits ∙ sym (ap (λ it. leb entry.dot.count (count_of it state.context)) same ∙ old)
+          by_place Greater _ = refl
+
+      by_case : (in_state in_another unseen : Bool) {in_after seen_after seen_state : Bool}
+          → in_after ≡ in_state
+          → (in_another ≡ true → seen_after ≡ seen_state)
+          → ((in_after && (in_another || unseen)) || (in_another && not seen_after))
+            ≡ ((in_state && (in_another || unseen)) || (in_another && not seen_state))
+      by_case _ true _ held seen = grind_qf only (held, seen refl)
+      by_case _ false _ held _ = grind_qf only held
+
+  -- An add that the other side has never seen survives a merge, however old it is and whatever the other side removed.
+  pub unseen-add-wins : (one other : State T)
+      → IsValid value_cmp one
+      → IsValid value_cmp other
+      → (entry : Entry T) → holds value_cmp one entry ≡ true
+      → covers other.context entry.dot ≡ false
+      → holds value_cmp (joined value_cmp one other) entry ≡ true
+  unseen-add-wins one other fine fine_too entry held unseen =
+      holds-joined order exact one other fine fine_too entry
+      ∙ by_case (holds value_cmp other entry) held unseen
+    where
+      by_case : (in_other : Bool) {in_one seen_one seen_other : Bool}
+          → in_one ≡ true
+          → seen_other ≡ false
+          → ((in_one && (in_other || not seen_other)) || (in_other && not seen_one)) ≡ true
+      by_case true held _ = grind_qf only held
+      by_case false held unseen = grind_qf only (held, unseen)
+
+  pub unseen-value-wins : (one other : State T)
+      → IsValid value_cmp one
+      → IsValid value_cmp other
+      → (entry : Entry T) → holds value_cmp one entry ≡ true
+      → covers other.context entry.dot ≡ false
+      → has_value value_cmp entry.value (joined value_cmp one other).entries ≡ true
+  unseen-value-wins one other fine fine_too entry held unseen =
+      value-of-held order exact entry.value entry (joined value_cmp one other).entries
+        (equals_itself order entry.value)
+        (unseen-add-wins one other fine fine_too entry held unseen)
+
+  -- What a merge lacks because of a removal is an add of that value which the remover held.
+  pub removal-takes-seen : (value : T) (state other : State T)
+      → IsValid value_cmp state
+      → IsValid value_cmp other
+      → (entry : Entry T) → holds value_cmp (joined value_cmp state other) entry ≡ true
+      → holds value_cmp (joined value_cmp (removed value_cmp value state) other) entry ≡ false
+      → (entry.value ≡ value) × (holds value_cmp state entry ≡ true)
+  removal-takes-seen value state other fine fine_too entry was_in is_out =
+      by_case (value_cmp value entry.value) (exact value entry.value) (holds value_cmp state entry)
+        (sym (holds-joined order exact state other fine fine_too entry) ∙ was_in)
+        (ap
+            (λ it.
+              (it && (holds value_cmp other entry || not (covers other.context entry.dot)))
+              || (holds value_cmp other entry && not (covers state.context entry.dot)))
+            (sym (holds-removed order exact value state fine entry))
+          ∙ sym (
+              holds-joined order exact _ other (removed-at-most order exact value state fine).0
+                fine_too entry)
+          ∙ is_out)
+    where
+      by_case : (place : Ordering)
+          → (place ≡ Equal → value ≡ entry.value)
+          → (held : Bool) {kept_there unseen : Bool} → ((held && kept_there) || unseen) ≡ true
+          → (((held && not (is_eq place)) && kept_there) || unseen) ≡ false
+          → (entry.value ≡ value) × (held ≡ true)
+      by_case Equal same true _ _ = (sym (same refl), refl)
+      by_case Less _ true was is = absurd (true≢false (sym was ∙ is))
+      by_case Greater _ true was is = absurd (true≢false (sym was ∙ is))
+      by_case _ _ false was is = absurd (true≢false (sym was ∙ is))
+
+  -- A state that the remover had already merged can't bring the value back.
+  pub removal-stays-merged : (value : T) (state other : State T)
+      → IsValid value_cmp state
+      → IsValid value_cmp other
+      → joined value_cmp other state ≡ state
+      → has_value value_cmp value (joined value_cmp (removed value_cmp value state) other).entries
+        ≡ false
+  removal-stays-merged value state other fine fine_too merged =
+      removal-stays order exact value state other fine fine_too λ entry _ held.
+        ap (λ it. covers it.context entry.dot) (sym merged)
+        ∙ covers-joined other.context state.context fine_too.counts_ascend fine.counts_ascend
+            entry.dot
+        ∙ ap (λ it. it || covers state.context entry.dot) (fine_too.covered entry held)

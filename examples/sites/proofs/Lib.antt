@@ -1,0 +1,101 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.core.specs.Traits.Clone use same
+from Rattle.core.specs.Traits.Cmp use nat_cmp
+from Rattle.rejoin.specs.OrSet use State, added, has_value, joined, removed
+from Rattle.rejoin.specs.Replica use Replica
+from Rattle.sites.crate.needs use share_a_set-returns-goal
+from RattleGenerated.Prelude use Ok
+from std.Bool use true, true≢false
+from std.List use []
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev empty : State ℕ
+empty = record { entries = []; context = [] }
+
+abbrev first : State ℕ
+first = added nat_cmp 1 7 empty
+
+abbrev here : State ℕ
+here = removed nat_cmp 7 first
+
+abbrev there : State ℕ
+there = added nat_cmp 2 8 (added nat_cmp 2 7 first)
+
+abbrev last_here : State ℕ
+last_here = joined nat_cmp (joined nat_cmp here there) first
+
+abbrev last_there : State ℕ
+last_there = joined nat_cmp (joined nat_cmp there first) last_here
+
+abbrev at : ℕ → State ℕ → Replica (State ℕ)
+at id state = record { id = id; state = state }
+
+site-is : {site : Replica (State ℕ)} {id : ℕ} {state : State ℕ}
+    → site.id ≡ id
+    → site.state ≡ state
+    → site ≡ at id state
+site-is id state i = record { id = id i; state = state i }
+
+pub share_a_set-returns {𝓁} : share_a_set-returns-goal {𝓁}
+share_a_set-returns known =
+    let start : known.claim-one.result ≡ at 1 empty =
+      known.claim-one.ensures.value ∙ ap (at 1) known.new.ensures.value in
+    let one : known.borrow-add.new ≡ at 1 first =
+      site-is (known.add.ensures.id ∙ ap (λ it. it.id) start) (
+        rw known.in_ok-add.is at known.add.ensures.outcome
+        ∙ ap (λ it. added nat_cmp it.id 7 it.state) start) in
+    let sent : known.state.result.now ≡ first =
+      known.state.ensures.value ∙ ap (λ it. it.state) one in
+    let copy : known.clone-first.result ≡ first =
+      known.clone-first.ensures.value.1
+        (λ _ _ it. it λ _ _ parts. parts.1 (same, same), λ _ _ it. it.1 same same)
+      ∙ sent in
+    let copy_too : known.clone-old.result ≡ first =
+      known.clone-old.ensures.value.1
+        (λ _ _ it. it λ _ _ parts. parts.1 (same, same), λ _ _ it. it.1 same same)
+      ∙ known.state-2.ensures.value
+      ∙ ap (λ it. it.state) one in
+    let removed_one : known.borrow-remove.new ≡ at 1 here =
+      known.remove.ensures.removes ∙ ap (λ it. at it.id (removed nat_cmp 7 it.state)) one in
+    let start_other : known.claim-other.result ≡ at 2 first =
+      known.claim-other.ensures.value ∙ ap (at 2) copy in
+    let other : known.borrow-add-2.new ≡ at 2 (added nat_cmp 2 7 first) =
+      site-is (known.add-2.ensures.id ∙ ap (λ it. it.id) start_other) (
+        rw known.in_ok-add-2.is at known.add-2.ensures.outcome
+        ∙ ap (λ it. added nat_cmp it.id 7 it.state) start_other) in
+    let other_too : known.borrow-add-3.new ≡ at 2 there =
+      site-is (known.add-3.ensures.id ∙ ap (λ it. it.id) other) (
+        rw known.in_ok-add-3.is at known.add-3.ensures.outcome
+        ∙ ap (λ it. added nat_cmp it.id 8 it.state) other) in
+    let one_merged : known.borrow-merge.new ≡ at 1 (joined nat_cmp here there) =
+      rw (known.merge.ensures.joins, removed_one, known.state-3.ensures.value, other_too) refl in
+    let one_end : known.borrow-merge-2.new ≡ at 1 last_here =
+      rw (known.merge-2.ensures.joins, one_merged, copy_too) refl in
+    let other_merged : known.borrow-merge-3.new ≡ at 2 (joined nat_cmp there first) =
+      rw (known.merge-3.ensures.joins, other_too, copy_too) refl in
+    let other_end : known.borrow-merge-4.new ≡ at 2 last_there =
+      rw (known.merge-4.ensures.joins, other_merged, known.state-4.ensures.value, one_end) refl in
+    let finds : known.contains.result ≡ true =
+      rw (known.contains.ensures.value, known.state-5.ensures.value, one_end) refl in
+    elim known.after-if-contains.branch [
+      | inl way ↦ ap Ok way.value-is
+      | inr way ↦ elim way.not-then-contains.branch [
+        | inl missed ↦ absurd (true≢false (sym finds ∙ missed.if-contains.is))
+        | inr (inl missed) ↦
+            let found : missed.contains-then-contains.result ≡ true =
+              rw (missed.contains-then-contains.ensures.value,
+                  missed.state-then-contains.ensures.value, other_end)
+                refl in
+            absurd (true≢false (sym found ∙ missed.if-contains-then-contains.is))
+        | inr (inr missed) ↦
+            let found : missed.contains-then-contains-2.result ≡ true =
+              rw (missed.contains-then-contains-2.ensures.value,
+                  missed.state-then-contains-2.ensures.value, one_end)
+                refl in
+            absurd (true≢false (sym found ∙ missed.if-contains-then-contains-2.is))
+      ]
+    ]

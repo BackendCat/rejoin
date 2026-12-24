@@ -1,0 +1,122 @@
+-- An observed-remove set: its entries, and for each site how many of its adds have been seen.
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.core.specs.Traits.Cmp use Ordering, and_then, is_eq, nat_cmp
+use Rattle.rejoin.specs.Counts as counts
+from Rattle.rejoin.specs.Counts use Counts, count_of, stored
+from Rattle.std.specs.Collections.BTree use Ascends, BTreeMap, Each, altered, is_some, keys, lookup, pick
+from native.Bool use leb
+from std.Bool use Bool, cond, false, not, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+-- The name of one add: the site that made it, and how many adds that site had made by then.
+pub record Dot : Type 0 where
+  pub site : ℕ
+  pub count : ℕ
+
+pub record Entry (T : Type 0) : Type 0 where
+  pub value : T
+  pub dot : Dot
+
+abbrev pub Entries : Type 0 → Type 0
+Entries T = BTreeMap (Entry T) (Unit {0})
+
+pub record State (T : Type 0) : Type 0 where
+  pub entries : Entries T
+  pub context : Counts
+
+-- What a site knows of one entry. The three follow each other in this order.
+pub data Status : Type 0 where
+  Unseen Present Removed : Status
+
+abbrev pub covers : Counts → Dot → Bool
+covers context dot = leb dot.count (count_of dot.site context)
+
+-- What a set's code keeps true of its two parts. With an ascending map it gives the `covered` of `IsValid`.
+abbrev pub AreCovered : {T : Type 0} → Counts → Entries T → Type 0
+AreCovered context = Each λ it. covers context it.0.dot ≡ true
+
+-- Those that pass a test, in their order.
+abbrev pub kept : {A : Type 0} → (A → Bool) → List A → List A
+kept _ [] = []
+kept keep (first ∷ rest) = cond (keep first) (first ∷ kept keep rest) (kept keep rest)
+
+-- What is left after a removal of each of some keys, one at a time.
+abbrev pub taken_out :
+    {K V : Type 0} (cmp : K → K → Ordering) → List K → List (K × V) → List (K × V)
+taken_out _ [] list = list
+taken_out cmp (key ∷ rest) list = taken_out cmp rest (altered (cmp key) none none list)
+
+mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
+  abbrev pub entry_cmp : Entry T → Entry T → Ordering
+  entry_cmp x y =
+      and_then (value_cmp x.value y.value)
+        (and_then (nat_cmp x.dot.site y.dot.site) (nat_cmp x.dot.count y.dot.count))
+
+  abbrev pub holds : State T → Entry T → Bool
+  holds state entry = is_some (lookup (entry_cmp entry) state.entries)
+
+  abbrev pub has_value : T → Entries T → Bool
+  has_value _ [] = false
+  has_value value (first ∷ rest) = is_eq (value_cmp value first.0.value) || has_value value rest
+
+  -- In a set's order, the value's entries come first here, if it has any.
+  abbrev pub from_value : T → Entries T → Entries T
+  from_value _ [] = []
+  from_value value (first ∷ rest) =
+      pick (value_cmp value first.0.value) (first ∷ rest) (first ∷ rest) (from_value value rest)
+
+  pub record IsValid (state : State T) : Type 0 where
+    pub ascends : Ascends entry_cmp state.entries
+    pub counts_ascend : counts.valid state.context
+    pub covered :
+        (entry : Entry T) → holds state entry ≡ true → covers state.context entry.dot ≡ true
+
+  abbrev pub inserted : Entry T → Entries T → Entries T
+  inserted entry list = altered (entry_cmp entry) (some (entry, tt)) (some tt) list
+
+  -- Of one site's entries, those that the other has too or has never seen.
+  abbrev pub surviving : (other : State T) → Entries T → Entries T
+  surviving other = kept λ it. holds other it.0 || not (covers other.context it.0.dot)
+
+  -- Those that `surviving` leaves out: the other has seen their adds and no longer holds them.
+  abbrev pub removed_there : (other : State T) → Entries T → List (Entry T)
+  removed_there other list =
+      keys (kept (λ it. not (holds other it.0 || not (covers other.context it.0.dot))) list)
+
+  -- The other's entries that this site has never seen go in, one at a time as in the loop of `merge`.
+  abbrev pub arrived : (context : Counts) → Entries T → Entries T → Entries T
+  arrived _ list [] = list
+  arrived context list (first ∷ rest) =
+      arrived context (cond (covers context first.0.dot) list (inserted first.0 list)) rest
+
+  abbrev pub joined : State T → State T → State T
+  joined one other = record {
+    entries = arrived one.context (surviving other one.entries) other.entries;
+    context = counts.joined one.context other.context;
+  }
+
+  abbrev pub status : State T → Entry T → Status
+  status state entry =
+      cond (holds state entry) Present (cond (covers state.context entry.dot) Removed Unseen)
+
+  abbrev pub without : T → Entries T → Entries T
+  without value = kept λ it. not (is_eq (value_cmp value it.0.value))
+
+  -- Those that `without` leaves out.
+  abbrev pub entries_of : T → Entries T → List (Entry T)
+  entries_of value list = keys (kept (λ it. is_eq (value_cmp value it.0.value)) list)
+
+  abbrev pub removed : T → State T → State T
+  removed value state = record { entries = without value state.entries; context = state.context }
+
+  abbrev pub added : (site : ℕ) → T → State T → State T
+  added site value state =
+      let count = count_of site state.context + 1 in
+      record {
+        entries =
+            inserted (record { value = value; dot = record { site = site; count = count } })
+              (without value state.entries);
+        context = stored site count state.context;
+      }

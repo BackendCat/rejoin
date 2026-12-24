@@ -1,0 +1,14 @@
+An add that names itself like the add before it.
+Refused: added-at-most set_histories
+
+--- a/specs/OrSet.antt
++++ b/specs/OrSet.antt
+@@ -92,7 +92,7 @@
+ 
+   abbrev pub added : (site : ℕ) → T → State T → State T
+   added site value state =
+-      let count = count_of site state.context + 1 in
++      let count = count_of site state.context in
+       record {
+         entries =
+             inserted (record { value = value; dot = record { site = site; count = count } })

@@ -1,0 +1,130 @@
+//! Runs sites against a model that keeps a log of all updates and answers each question from its definition.
+
+use std::collections::BTreeSet;
+use std::vec::Vec;
+
+use crate::{Merge, Replica};
+
+/// SplitMix64, by Sebastiano Vigna (public domain).
+#[derive(Drop)]
+pub struct Random(u64);
+
+impl Random {
+    pub fn below(&mut self, bound: u64) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d049bb133111eb);
+        (mixed ^ (mixed >> 31)) % bound
+    }
+}
+
+/// An update, by its place in the log.
+pub type Seen = BTreeSet<usize>;
+
+#[derive(Drop)]
+pub struct Logged<U> {
+    pub update: U,
+    /// What its site had seen when it made the update.
+    pub before: Seen,
+}
+
+pub trait Subject: Merge + Clone + PartialEq + Drop {
+    type Update: Drop;
+
+    fn start() -> Self;
+
+    /// Makes a random update, and says what it did.
+    fn update(site: &mut Replica<Self>, log: &Vec<Logged<Self::Update>>, seen: &Seen, random: &mut Random)
+        -> Self::Update;
+
+    /// Whether the state reads as the seen updates say.
+    fn agrees(&self, log: &Vec<Logged<Self::Update>>, seen: &Seen) -> bool;
+}
+
+#[derive(Drop)]
+struct Site<S: Drop> {
+    replica: Replica<S>,
+    seen: Seen,
+}
+
+fn receive<S: Subject>(site: &mut Site<S>, sent: &S, seen: &Seen) {
+    site.replica.merge(sent);
+    for update in seen.iter() {
+        site.seen.insert(*update);
+    }
+}
+
+/// Runs random steps, and then lets every site hear from all: they have to hold equal states.
+pub fn run<S: Subject>(seed: u64, ids: &[u64], reads_right: bool) {
+    let mut random = Random(seed);
+    let mut log: Vec<Logged<S::Update>> = Vec::new();
+    let mut sites: Vec<Site<S>> = Vec::new();
+    for id in ids {
+        sites.push(Site { replica: Replica::claim(*id, S::start()), seen: BTreeSet::new() });
+    }
+    take_random_steps(&mut sites, &mut log, &mut random, reads_right);
+    hear_from_all(&mut sites);
+    for site in &sites {
+        assert!(site.replica.state() == sites[0].replica.state());
+        assert!(!reads_right || site.replica.state().agrees(&log, &site.seen));
+    }
+}
+
+/// Each step is an update, or the delivery of any earlier state of any site: late, twice, out of order or never.
+fn take_random_steps<S: Subject>(
+    sites: &mut Vec<Site<S>>,
+    log: &mut Vec<Logged<S::Update>>,
+    random: &mut Random,
+    reads_right: bool,
+) {
+    let mut sent: Vec<(S, Seen)> = Vec::new();
+    for _ in 0..200 {
+        let at = random.below(sites.len() as u64) as usize;
+        let site = &mut sites[at];
+        if sent.is_empty() || random.below(2) == 0 {
+            let update = S::update(&mut site.replica, log, &site.seen, random);
+            log.push(Logged { update, before: site.seen.clone() });
+            site.seen.insert(log.len() - 1);
+        } else {
+            let (state, seen) = &sent[random.below(sent.len() as u64) as usize];
+            receive(site, state, seen);
+        }
+        assert!(!reads_right || site.replica.state().agrees(log, &site.seen));
+        sent.push((site.replica.state().clone(), site.seen.clone()));
+    }
+}
+
+/// Each site hears them in an order of its own.
+fn hear_from_all<S: Subject>(sites: &mut Vec<Site<S>>) {
+    let mut last: Vec<(S, Seen)> = Vec::new();
+    for site in sites.iter() {
+        last.push((site.replica.state().clone(), site.seen.clone()));
+    }
+    for at in 0..sites.len() {
+        for from in 0..last.len() {
+            let (state, seen) = &last[(at + from) % last.len()];
+            receive(&mut sites[at], state, seen);
+        }
+    }
+}
+
+/// Merges all pairs and triples of some states, and compares what the laws say is equal.
+pub fn obeys_the_laws<S: Subject>(states: &Vec<S>) {
+    for x in states {
+        assert!(&merged(x, x) == x);
+        for y in states {
+            let both = merged(x, y);
+            assert!(both == merged(y, x));
+            for z in states {
+                assert!(merged(&both, z) == merged(x, &merged(y, z)));
+            }
+        }
+    }
+}
+
+pub fn merged<S: Subject>(one: &S, other: &S) -> S {
+    let mut merged = one.clone();
+    merged.merge(other);
+    merged
+}

@@ -1,0 +1,14 @@
+A merge that adds the counts, so a repeated delivery counts twice.
+Refused: lookup-joined counter_histories
+
+--- a/specs/Counts.antt
++++ b/specs/Counts.antt
+@@ -25,7 +25,7 @@
+ abbrev pub joined : Counts → Counts → Counts
+ joined counts [] = counts
+ joined counts (entry ∷ rest) =
+-    joined (stored entry.0 (max (count_of entry.0 counts) entry.1) counts) rest
++    joined (stored entry.0 (count_of entry.0 counts + entry.1) counts) rest
+ 
+ abbrev pub total : Counts → ℕ
+ total [] = 0

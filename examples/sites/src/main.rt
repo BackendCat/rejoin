@@ -1,0 +1,66 @@
+//! Two sites edit a set and a counter apart, and hear from each other late and twice. The proof says what they end with.
+
+#![total]
+#![targets("x86_64-linux")]
+
+use std::io;
+
+use rejoin::{GCounter, OrSet, Overflow, Replica};
+
+ghost { from Rattle.std.specs.System.Io use Own, WritesOn };
+
+/// One site removes a value while the other adds it again, so the value stays.
+fn share_a_set() -> Result<bool, Overflow>
+    ensures { result ≡ Ok true }
+{
+    let mut one = Replica::claim(1, OrSet::new());
+    one.add(7u64)?;
+    let first = one.state().clone();
+    let mut other = Replica::claim(2, first);
+    let old = one.state().clone();
+    one.remove(&7);
+    other.add(7)?;
+    other.add(8)?;
+
+    one.merge(other.state());
+    one.merge(&old);
+    other.merge(&old);
+    other.merge(one.state());
+    Ok(one.state().contains(&7) && other.state().contains(&7) && one.state().contains(&8))
+}
+
+/// A repeated delivery counts nothing twice.
+fn share_a_counter() -> Result<u128, Overflow>
+    ensures { result ≡ Ok 12 }
+{
+    let mut one = Replica::claim(1, GCounter::new());
+    let mut other = Replica::claim(2, GCounter::new());
+    one.increment(5)?;
+    other.increment(7)?;
+    one.merge(other.state());
+    one.merge(other.state());
+    Ok(one.state().value())
+}
+
+/// Always ends and never panics. `main` writes, and a write may block, so it can't promise to end.
+fn all_is_as_expected() -> bool
+    ensures { result ≡ true }
+{
+    share_a_set() == Ok(true) && share_a_counter() == Ok(12)
+}
+
+const REPORT: [u8; 62] = *b"the sites agree: the set holds 7 and 8, and the counter is 12\n";
+
+/// Writes nothing but the report. The status says whether the sites agree, also if nobody could read that.
+#[partial]
+#[never_panics]
+fn main() -> u8
+    ensures { result ≡ 0 }
+    always io { Own (λ calls. (left : List ℕ) × WritesOn 1 types.REPORT io.old calls left) io.log }
+{
+    if !all_is_as_expected() {
+        return 1;
+    }
+    let _ = io::write_all(1, &REPORT);
+    0
+}

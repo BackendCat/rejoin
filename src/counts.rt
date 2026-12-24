@@ -1,0 +1,48 @@
+//! A count for each site, which the counters hold.
+
+use std::collections::BTreeMap;
+
+pub(crate) fn count_of(counts: &BTreeMap<u64, u64>, site: u64) -> u64
+    ensures { result ≡ specs.counts.count_of site counts.now }
+{
+    match counts.get(&site) {
+        Some(count) => *count,
+        None => 0,
+    }
+}
+
+/// The keys of every map ascend, but a proof learns that only from a call.
+pub(crate) fn keys_ascend(counts: &BTreeMap<u64, u64>)
+    ensures { specs.counts.valid counts.now }
+{
+    counts.len();
+}
+
+/// Stores a count for each site of `others`, also a zero. A merge that skipped it would leave one side
+/// with an entry that the other lacks.
+pub(crate) fn merge_counts(counts: &mut BTreeMap<u64, u64>, others: &BTreeMap<u64, u64>)
+    ensures joins { counts.new ≡ specs.counts.joined counts.old others.now }
+    ensures are_valid {
+        specs.counts.valid counts.old × specs.counts.valid others.now × specs.counts.valid counts.new
+    }
+{
+    // `others` may be empty, and then the loop calls nothing on `counts`.
+    keys_ascend(counts);
+    for (site, count) in others.iter() {
+        let own = count_of(counts, *site);
+        counts.insert(*site, own.max(*count));
+    }
+}
+
+/// The bound leaves room for a sign, so that two totals can be subtracted as `i128`.
+pub(crate) fn total(counts: &BTreeMap<u64, u64>) -> u128
+    ensures { result ≡ specs.counts.total counts.now }
+    ensures fits { result < 2 ^ 127 }
+{
+    let len = counts.len();
+    let mut sum = 0;
+    for (_, count) in counts.iter() {
+        sum += *count as u128;
+    }
+    sum
+}

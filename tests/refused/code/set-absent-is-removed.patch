@@ -1,0 +1,14 @@
+A merge that takes what the other side lacks for removed, so new adds vanish.
+Refused: the goal fails, where it asks for `known.after-if-covers.gone ++ removed_there
+
+--- a/src/or_set.rt
++++ b/src/or_set.rt
+@@ -187,7 +187,7 @@
+ {
+     let mut gone = Vec::new();
+     for entry in entries.iter() {
+-        if covers(&other.context, entry.dot) && !other.entries.contains(entry) {
++        if covers(&other.context, Dot { site: entry.dot.site, count: 0 }) && !other.entries.contains(entry) {
+             gone.push(entry.clone());
+         }
+     }

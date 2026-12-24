@@ -1,0 +1,16 @@
+-- Two counters, of what was added and of what was taken. A reader sees the difference of their totals.
+use Rattle.rejoin.specs.Counts as counts
+from Rattle.rejoin.specs.Counts use Counts
+
+pub record State : Type 0 where
+  pub added : Counts
+  pub taken : Counts
+
+abbrev pub valid : State → Type 0
+valid state = counts.valid state.added × counts.valid state.taken
+
+abbrev pub joined : State → State → State
+joined one other = record {
+  added = counts.joined one.added other.added;
+  taken = counts.joined one.taken other.taken;
+}

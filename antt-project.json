@@ -1,0 +1,6 @@
+{
+  "name": "Rattle",
+  "src": "check/src",
+  "mounts": {"std": ".cache/upstream/antt/lib", "native": ".cache/upstream/antt/lib/native"},
+  "native-extensions": ["nat"]
+}

@@ -1,0 +1,9 @@
+"""Replicated data types whose merges are proved to converge."""
+
+module(name = "rejoin")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = ".cache/upstream/rattle",
+)

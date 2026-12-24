@@ -1,0 +1,6 @@
+-- What a contract sees of a site: its id beside its state.
+from Prim.Native.Nat use ℕ
+
+pub record Replica (S : Type 0) : Type 0 where
+  pub id : ℕ
+  pub state : S

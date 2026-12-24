@@ -1,0 +1,14 @@
+A merge that joins the contexts first, so nothing new arrives.
+Refused: holds-joined set_histories
+
+--- a/specs/OrSet.antt
++++ b/specs/OrSet.antt
+@@ -76,7 +76,7 @@
+ 
+   abbrev pub joined : State T → State T → State T
+   joined one other = record {
+-    entries = arrived one.context (surviving other one.entries) other.entries;
++    entries = arrived (counts.joined one.context other.context) (surviving other one.entries) other.entries;
+     context = counts.joined one.context other.context;
+   }
+ 

@@ -1,0 +1,39 @@
+-- A value with the time and the site of its last write. The later write wins; the site and then the value break a tie.
+from Prim.Native.Nat use max, suc, ℕ, ◌-◌, ◌^◌
+from Rattle.core.specs.Traits.Cmp use Ordering, and_then, greatest, nat_cmp
+from native.Bool use eqb
+from std.Bool use Bool, false
+from std.Option use Option, none, some
+
+pub record Written (T : Type 0) : Type 0 where
+  pub time : ℕ
+  pub site : ℕ
+  pub value : T
+
+mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
+  abbrev pub written_cmp : Written T → Written T → Ordering
+  written_cmp x y =
+      and_then (nat_cmp x.time y.time)
+        (and_then (nat_cmp x.site y.site) (value_cmp x.value y.value))
+
+  abbrev pub joined : Option (Written T) → Option (Written T) → Option (Written T)
+  joined none other = other
+  joined (some x) none = some x
+  joined (some x) (some y) = some (greatest written_cmp x y)
+
+abbrev pub valid : {T : Type 0} → Option (Written T) → Type 0
+valid _ = Unit {0}
+
+-- A write is later than all that its site has seen, also if the clock went back.
+abbrev pub next : {T : Type 0} (site : ℕ) → T → (now : ℕ) → Option (Written T) → Written T
+next site value now none = record { time = now; site = site; value = value }
+next site value now (some last) = record {
+  time = max now (suc last.time);
+  site = site;
+  value = value;
+}
+
+-- No later time fits in a `u64`.
+abbrev pub is_last : {T : Type 0} → Option (Written T) → Bool
+is_last none = false
+is_last (some last) = eqb last.time (2 ^ 64 - 1)

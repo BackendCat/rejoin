@@ -1,0 +1,115 @@
+-- What the laws of `join` give for a whole history of updates and merges.
+from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice, Reached, merges, starts, updates
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A} (laws : IsSemilattice valid join) where
+  pub reached-valid : {seen : List A} {state : A} → Reached valid join seen state → valid state
+  reached-valid (starts is_valid) = is_valid
+  reached-valid (updates _ _ is_valid _) = is_valid
+  reached-valid (merges one other) = laws.closed _ _ (reached-valid one) (reached-valid other)
+
+  pub at-most-join : (x y : A) → valid x → valid y → join x (join x y) ≡ join x y
+  at-most-join x y vx vy =
+      sym (laws.associates x x y vx vx vy) ∙ ap (λ it. join it y) (laws.repeats x vx)
+
+  pub join-at-most : (x y bound : A)
+      → valid x
+      → valid y
+      → valid bound
+      → join x bound ≡ bound
+      → join y bound ≡ bound
+      → join (join x y) bound ≡ bound
+  join-at-most x y bound vx vy vb below_x below_y =
+      laws.associates x y bound vx vy vb ∙ ap (join x) below_y ∙ below_x
+
+  pub antisymmetric : (x y : A) → valid x → valid y → join x y ≡ y → join y x ≡ x → x ≡ y
+  antisymmetric x y vx vy up down = sym down ∙ laws.commutes y x vy vx ∙ up
+
+  pub at-most-trans :
+      (x y z : A) → valid x → valid y → valid z → join x y ≡ y → join y z ≡ z → join x z ≡ z
+  at-most-trans x y z vx vy vz one two =
+      ap (join x) (sym two) ∙ sym (laws.associates x y z vx vy vz) ∙ ap (λ it. join it z) one ∙ two
+
+  abbrev IsBelow : A → A → Type 0
+  IsBelow state x = valid x × (join x state ≡ state)
+
+  split : {x : A} (front : List A) {back : List A}
+      → Among x (front ++ back)
+      → Among x front ⊎ Among x back
+  split [] is = inr is
+  split (_ ∷ _) (inl is) = inl (inl is)
+  split (_ ∷ front) (inr is) = elim (split front is) [ inl it ↦ inl (inr it) | inr it ↦ inr it ]
+
+  in-front : {x : A} (front : List A) {back : List A} → Among x front → Among x (front ++ back)
+  in-front [] is = elim is [ ]
+  in-front (_ ∷ _) (inl is) = inl is
+  in-front (_ ∷ front) (inr is) = inr (in-front front is)
+
+  in-back : {x : A} (front : List A) {back : List A} → Among x back → Among x (front ++ back)
+  in-back [] is = is
+  in-back (_ ∷ front) is = inr (in-back front is)
+
+  -- Every update that a site has seen is below its state.
+  pub seen-below : {seen : List A} {state : A}
+      → Reached valid join seen state
+      → (x : A) → Among x seen
+      → valid x × (join x state ≡ state)
+  seen-below (starts is_valid) _ (inl is) =
+      subst (IsBelow _) (sym is) (is_valid, laws.repeats _ is_valid)
+  seen-below (starts _) _ (inr is) = elim is [ ]
+  seen-below (updates next _ is_valid _) _ (inl is) =
+      subst (IsBelow next) (sym is) (is_valid, laws.repeats next is_valid)
+  seen-below (updates {state = state} next before is_valid above) x (inr is) =
+      let (vx, below) = seen-below before x is in
+      (vx, at-most-trans x state next vx (reached-valid before) is_valid below above)
+  seen-below (merges {seen = seen} {state = state} {other = other} one two) x is =
+      let v1 = reached-valid one in
+      let v2 = reached-valid two in
+      let vj = laws.closed state other v1 v2 in
+      elim (split seen is) [
+        | inl front ↦
+            let (vx, below) = seen-below one x front in
+            (vx, at-most-trans x state _ vx v1 vj below (at-most-join state other v1 v2))
+        | inr back ↦
+            let (vx, below) = seen-below two x back in
+            let up : join other (join state other) ≡ join state other =
+              ap (join other) (laws.commutes state other v1 v2)
+              ∙ at-most-join other state v2 v1
+              ∙ laws.commutes other state v2 v1 in
+            (vx, at-most-trans x other _ vx v2 vj below up)
+      ]
+
+  -- And its state is the least one that is above all of them.
+  pub state-least : {seen : List A} {state : A}
+      → Reached valid join seen state
+      → (bound : A) → valid bound
+      → ((x : A) → Among x seen → join x bound ≡ bound)
+      → join state bound ≡ bound
+  state-least (starts _) bound _ above = above _ (inl refl)
+  state-least (updates next _ _ _) bound _ above = above next (inl refl)
+  state-least (merges {seen = seen} {state = state} {other = other} one two) bound vb above =
+      join-at-most state other bound (reached-valid one) (reached-valid two) vb
+        (state-least one bound vb λ x is. above x (in-front seen is))
+        (state-least two bound vb λ x is. above x (in-back seen is))
+
+  -- Sites that have seen the same updates hold the same state, whatever the order, the repeats and the route.
+  pub converges : {seen others : List A} {state other : A}
+      → Reached valid join seen state
+      → Reached valid join others other
+      → ((x : A) → Among x seen → Among x others)
+      → ((x : A) → Among x others → Among x seen)
+      → state ≡ other
+  converges one two to from =
+      antisymmetric _ _ (reached-valid one) (reached-valid two)
+        (state-least one _ (reached-valid two) λ x is. (seen-below two x (to x is)).1)
+        (state-least two _ (reached-valid one) λ x is. (seen-below one x (from x is)).1)
+
+  -- Two sites that merge each other's state, one after the other, end with the same.
+  pub exchanged :
+      (one other : A) → valid one → valid other → join other (join one other) ≡ join one other
+  exchanged one other valid_one valid_other =
+      ap (join other) (laws.commutes one other valid_one valid_other)
+      ∙ at-most-join other one valid_other valid_one
+      ∙ laws.commutes other one valid_other valid_one

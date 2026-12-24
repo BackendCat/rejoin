@@ -1,0 +1,14 @@
+An add that leaves the earlier entries of its value.
+Refused: `or_set-impl-OrSet-T-add` has goals that its tactic doesn't prove
+Refused: goal returns-clause-outcome
+
+--- a/src/or_set.rt
++++ b/src/or_set.rt
+@@ -107,7 +107,6 @@
+         }
+     {
+         let Some(count) = counts::count_of(&self.context, site).checked_add(1) else { return Err(Overflow) };
+-        self.remove(&value);
+         self.entries.insert(Entry { value, dot: Dot { site, count } });
+         self.context.insert(site, count);
+         Ok(())

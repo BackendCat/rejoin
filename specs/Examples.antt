@@ -1,0 +1,94 @@
+-- Closed cases that compute. Each would fail for a definition that ignores its arguments.
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
+from Rattle.core.specs.Traits.Cmp use nat_cmp
+from Rattle.rejoin.specs.Counts use joined, total
+from Rattle.rejoin.specs.Lemmas.Exact use nat_exact
+use Rattle.rejoin.specs.Lemmas.OrSet as set_lemmas
+use Rattle.rejoin.specs.OrSet as set
+from Rattle.rejoin.specs.OrSet use IsValid, State, added, has_value, removed
+use Rattle.rejoin.specs.Register as register
+from Rattle.rejoin.specs.Semilattice use Reached, merges, starts
+from std.Bool use false, true
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+merges_counts : joined ((1, 5) ∷ (2, 1) ∷ []) ((2, 4) ∷ (3, 7) ∷ []) ≡ (1, 5) ∷ (2, 4) ∷ (3, 7) ∷ []
+merges_counts = refl
+
+adds_up : total ((1, 5) ∷ (2, 4) ∷ (3, 7) ∷ []) ≡ 16
+adds_up = refl
+
+-- On a list that isn't sorted, merging doesn't commute. So the laws are about valid lists only.
+unsorted_one : joined ((2, 0) ∷ (1, 0) ∷ []) ((1, 0) ∷ []) ≡ (1, 0) ∷ (2, 0) ∷ (1, 0) ∷ []
+unsorted_one = refl
+
+unsorted_other : joined ((1, 0) ∷ []) ((2, 0) ∷ (1, 0) ∷ []) ≡ (1, 0) ∷ (2, 0) ∷ []
+unsorted_other = refl
+
+empty : State ℕ
+empty = record { entries = []; context = [] }
+
+shared : State ℕ
+shared = added nat_cmp 1 7 empty
+
+concurrent : State ℕ
+concurrent = set.joined nat_cmp (removed nat_cmp 7 shared) (added nat_cmp 2 7 shared)
+
+-- A history made of the set's own updates, one after the other at a site and then merged.
+concurrent_reached :
+    Reached
+      (IsValid nat_cmp)
+      (set.joined nat_cmp)
+      [ removed nat_cmp 7 shared, shared, empty, added nat_cmp 2 7 shared, shared, empty ]
+      concurrent
+unfolding concurrent shared empty
+concurrent_reached =
+    let first =
+      set_lemmas.add-reaches nat_total nat_exact 1 7 empty
+        (starts (set_lemmas.empty-valid nat_total nat_exact)) in
+    merges (set_lemmas.remove-reaches nat_total nat_exact 7 shared first)
+      (set_lemmas.add-reaches nat_total nat_exact 2 7 shared first)
+
+add_wins : has_value nat_cmp 7 concurrent.entries ≡ true
+unfolding concurrent shared empty
+add_wins = refl
+
+removal_arrives :
+    has_value nat_cmp 7 (set.joined nat_cmp (removed nat_cmp 7 shared) shared).entries ≡ false
+unfolding shared empty
+removal_arrives = refl
+
+tie :
+    register.joined nat_cmp
+      (some (record { time = 3; site = 1; value = 10 }))
+      (some (record { time = 3; site = 1; value = 20 }))
+    ≡ some (record { time = 3; site = 1; value = 20 })
+tie = refl
+
+-- Two sites with one id. They still agree after a merge, but each takes the other's add for one that it had removed.
+one_id :
+    set.joined nat_cmp (added nat_cmp 1 7 empty) (added nat_cmp 1 8 empty)
+    ≡ record { entries = []; context = [ (1, 1) ] }
+unfolding empty
+one_id = refl
+
+one_id_reversed :
+    set.joined nat_cmp (added nat_cmp 1 8 empty) (added nat_cmp 1 7 empty)
+    ≡ record { entries = []; context = [ (1, 1) ] }
+unfolding empty
+one_id_reversed = refl
+
+-- An add survives also if its site has made another since.
+older_add :
+    has_value nat_cmp 7
+      (set.joined nat_cmp (added nat_cmp 1 8 shared) (removed nat_cmp 7 empty)).entries
+    ≡ true
+unfolding shared empty
+older_add = refl
+
+-- A site that was set back to an old state gives its next add a name that the other site already knows, so the add is lost.
+set_back : has_value nat_cmp 9 (set.joined nat_cmp (added nat_cmp 1 9 empty) shared).entries ≡ false
+unfolding shared empty
+set_back = refl

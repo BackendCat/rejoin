@@ -1,0 +1,12 @@
+A search that starts at site 1, so it misses the adds of a site with id 0.
+Refused: the two types first differ where one has `2` (expected) and the other has `1` (found)
+
+--- a/src/or_set.rt
++++ b/src/or_set.rt
+@@ -200,5 +200,5 @@
+     ensures fits { length result < 2 ^ 64 }
+     ensures rises { Ascends (specs.or_set.entry_cmp T-Ord.cmp) entries.now }
+ {
+-    entries.range(Entry { value: value.clone(), dot: Dot { site: 0, count: 0 } }..)
++    entries.range(Entry { value: value.clone(), dot: Dot { site: 1, count: 0 } }..)
+ }

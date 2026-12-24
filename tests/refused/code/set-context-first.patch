@@ -1,0 +1,16 @@
+A merge that joins the contexts first, so nothing new arrives.
+Refused: one has `known.fields_of-self.context` (expected) and the other has `known.borrow-merge_counts.new` (found)
+
+--- a/src/or_set.rt
++++ b/src/or_set.rt
+@@ -131,9 +131,9 @@
+     fn merge(&mut self, other: &OrSet<T>) {
+         let gone = removed_there(&self.entries, other);
+         remove_all(&mut self.entries, &gone);
++        counts::merge_counts(&mut self.context, &other.context);
+         insert_unseen(&mut self.entries, &self.context, &other.entries);
+         // Any earlier, the merged context would cover the entries that arrive, and refuse them all.
+-        counts::merge_counts(&mut self.context, &other.context);
+     }
+ }
+ 

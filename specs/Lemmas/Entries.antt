@@ -1,0 +1,225 @@
+-- What holds for the sorted entries of any map: equal look-ups make equal maps, and what an insertion or a filter does to them.
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact
+from Rattle.rejoin.specs.OrSet use kept, taken_out
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, keys, lookup, pick
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Valid lists with equal look-ups are equal, if keys that tie are equal.
+pub none-above : {K V : Type 0} {cmp : K → K → Ordering}
+    → IsTotalOrder cmp
+    → (key first : K) (list : List (K × V)) → (cmp key first ≡ Less) ⊎ (cmp key first ≡ Equal)
+    → Each (λ (it : K × V). cmp first it.0 ≡ Less) list
+    → lookup (cmp key) list ≡ none
+none-above _ _ _ [] _ _ = refl
+none-above {cmp = cmp} order key first (next ∷ _) (inl below) above =
+    let is : cmp key next.0 ≡ Less = order.trans key first next.0 below above.0 in rw is
+none-above {cmp = cmp} order key first (next ∷ _) (inr same) above =
+    let is : cmp key next.0 ≡ Less = order.congr key first next.0 same ∙ above.0 in rw is
+
+at-itself : {K V : Type 0} {cmp : K → K → Ordering}
+    → IsTotalOrder cmp
+    → (key : K) (value : V) (rest : List (K × V))
+    → lookup (cmp key) ((key, value) ∷ rest) ≡ some value
+at-itself {cmp = cmp} order key value rest = grind (order.antisymm key key)
+
+pub ascends-ext : {K V : Type 0} {cmp : K → K → Ordering}
+    → IsTotalOrder cmp
+    → IsExact cmp
+    → (one other : List (K × V)) → Ascends cmp one
+    → Ascends cmp other
+    → ((key : K) → lookup (cmp key) one ≡ lookup (cmp key) other)
+    → one ≡ other
+ascends-ext _ _ [] [] _ _ _ = refl
+ascends-ext order exact [] (first ∷ rest) _ _ same =
+    absurd (grind only (same first.0, at-itself order first.0 first.1 rest))
+ascends-ext order exact (first ∷ rest) [] _ _ same =
+    absurd (grind only (same first.0, at-itself order first.0 first.1 rest))
+ascends-ext {cmp = cmp} order exact (one ∷ ones) (other ∷ others) rises rises_too same =
+    by_place (cmp one.0 other.0) refl (ascends-ext order exact ones others rises.1 rises_too.1)
+  where
+    here : lookup (cmp one.0) (one ∷ ones) ≡ some one.1
+    here = at-itself order one.0 one.1 ones
+
+    there : lookup (cmp other.0) (other ∷ others) ≡ some other.1
+    there = at-itself order other.0 other.1 others
+
+    tails :
+        cmp one.0 other.0 ≡ Equal
+        → (key : _) (place : Ordering) → cmp key one.0 ≡ place
+        → lookup (cmp key) ones ≡ lookup (cmp key) others
+    tails is key Less at =
+        none-above order key one.0 ones (inl at) rises.0
+        ∙ sym (
+            none-above order key other.0 others (inl (ap (cmp key) (sym (exact _ _ is)) ∙ at))
+              rises_too.0)
+    tails is key Equal at =
+        none-above order key one.0 ones (inr at) rises.0
+        ∙ sym (
+            none-above order key other.0 others (inr (ap (cmp key) (sym (exact _ _ is)) ∙ at))
+              rises_too.0)
+    tails is key Greater at =
+        let at_other : cmp key other.0 ≡ Greater = ap (cmp key) (sym (exact _ _ is)) ∙ at in
+        grind only (same key, at, at_other)
+
+    by_place : (place : Ordering)
+        → cmp one.0 other.0 ≡ place
+        → (((key : _) → lookup (cmp key) ones ≡ lookup (cmp key) others) → ones ≡ others)
+        → one ∷ ones ≡ other ∷ others
+    by_place Less is _ = absurd (grind only (same one.0, here, is))
+    by_place Greater is _ =
+        absurd (grind only (same other.0, there, is, order.antisymm other.0 one.0))
+    by_place Equal is later =
+        let keys : one.0 ≡ other.0 = exact _ _ is in
+        let values : one.1 ≡ other.1 = grind only (same one.0, here, is) in
+        λ i. (keys i, values i) ∷ later (λ key. tails is key (cmp key one.0) refl) i
+
+each-inserted :
+    {K V : Type 0} {cmp : K → K → Ordering} (Holds : K → Type 0) (key : K) (value : V)
+    (list : List (K × V))
+    → Holds key
+    → Each (λ (it : K × V). Holds it.0) list
+    → Each (λ (it : K × V). Holds it.0) (altered (cmp key) (some (key, value)) (some value) list)
+each-inserted _ _ _ [] here _ = (here, tt)
+each-inserted {K = K} {V = V} {cmp = cmp} Holds key value (first ∷ rest) here each =
+    by_place (cmp key first.0) (each-inserted {cmp = cmp} Holds key value rest here each.1)
+  where
+    after : List (K × V)
+    after = altered (cmp key) (some (key, value)) (some value) rest
+
+    by_place : (place : Ordering)
+        → Each (λ it. Holds it.0) after
+        → Each
+            (λ it. Holds it.0)
+            (pick place ((key, value) ∷ first ∷ rest) ((first.0, value) ∷ rest) (first ∷ after))
+    by_place Less _ = (here, each)
+    by_place Equal _ = each
+    by_place Greater later = (each.0, later)
+
+pub each-weaker : {A : Type 0} {P Q : A → Type 0}
+    → ((x : A) → P x → Q x)
+    → (list : List A) → Each P list
+    → Each Q list
+each-weaker _ [] _ = tt
+each-weaker weaker (x ∷ rest) each = (weaker x each.0, each-weaker weaker rest each.1)
+
+pub inserted-ascends : {K V : Type 0} {cmp : K → K → Ordering}
+    → IsTotalOrder cmp
+    → (key : K) (value : V) (list : List (K × V)) → Ascends cmp list
+    → Ascends cmp (altered (cmp key) (some (key, value)) (some value) list)
+inserted-ascends _ _ _ [] _ = (tt, tt)
+inserted-ascends {K = K} {V = V} {cmp = cmp} order key value (first ∷ rest) rises =
+    by_place (cmp key first.0) refl (inserted-ascends order key value rest rises.1)
+  where
+    after : List (K × V)
+    after = altered (cmp key) (some (key, value)) (some value) rest
+
+    by_place : (place : Ordering)
+        → cmp key first.0 ≡ place
+        → Ascends cmp after
+        → Ascends cmp
+            (pick place ((key, value) ∷ first ∷ rest) ((first.0, value) ∷ rest) (first ∷ after))
+    by_place Less is _ =
+        ((is, each-weaker (λ it. order.trans key first.0 it.0 is) rest rises.0), rises)
+    by_place Equal _ _ = rises
+    by_place Greater is later =
+        (each-inserted {cmp = cmp} (λ it. cmp first.0 it ≡ Less) key value rest (flipped order is)
+            rises.0,
+          later)
+
+pub each-kept : {A : Type 0} {P : A → Type 0} (keep : A → Bool) (list : List A)
+    → Each P list
+    → Each P (kept keep list)
+each-kept _ [] _ = tt
+each-kept {P = P} keep (x ∷ rest) each = by_test (keep x) (each-kept keep rest each.1)
+  where
+    by_test : (passes : Bool)
+        → Each P (kept keep rest)
+        → Each P (cond passes (x ∷ kept keep rest) (kept keep rest))
+    by_test true later = (each.0, later)
+    by_test false later = later
+
+pub kept-ascends :
+    {K V : Type 0} {cmp : K → K → Ordering} (keep : K × V → Bool) (list : List (K × V))
+    → Ascends cmp list
+    → Ascends cmp (kept keep list)
+kept-ascends _ [] _ = tt
+kept-ascends {cmp = cmp} keep (first ∷ rest) rises =
+    by_test (keep first) (kept-ascends keep rest rises.1)
+  where
+    by_test : (passes : Bool)
+        → Ascends cmp (kept keep rest)
+        → Ascends cmp (cond passes (first ∷ kept keep rest) (kept keep rest))
+    by_test true later = (each-kept keep rest rises.0, later)
+    by_test false later = later
+
+either-way : {A : Type 0} (x : A) (passes : Bool) → x ≡ cond passes x x
+either-way _ true = refl
+either-way _ false = refl
+
+pub lookup-kept : {K V : Type 0} {cmp : K → K → Ordering}
+    → IsTotalOrder cmp
+    → IsExact cmp
+    → (keep : K → Bool) (key : K) (list : List (K × V)) → Ascends cmp list
+    → lookup (cmp key) (kept (λ (it : K × V). keep it.0) list)
+      ≡ cond (keep key) (lookup (cmp key) list) none
+lookup-kept _ _ keep key [] _ = either-way none (keep key)
+lookup-kept {K = K} {V = V} {cmp = cmp} order exact keep key (first ∷ rest) rises =
+    by_place (cmp key first.0) refl (keep first.0) refl
+      (lookup-kept order exact keep key rest rises.1)
+  where
+    left : List (K × V)
+    left = kept (λ it. keep it.0) rest
+
+    missing : (cmp key first.0 ≡ Less) ⊎ (cmp key first.0 ≡ Equal) → lookup (cmp key) left ≡ none
+    missing at = none-above order key first.0 left at (each-kept (λ it. keep it.0) rest rises.0)
+
+    by_place : (place : Ordering)
+        → cmp key first.0 ≡ place
+        → (passes : Bool) → keep first.0 ≡ passes
+        → lookup (cmp key) left ≡ cond (keep key) (lookup (cmp key) rest) none
+        → lookup (cmp key) (cond passes (first ∷ left) left)
+          ≡ cond (keep key) (pick place none (some first.1) (lookup (cmp key) rest)) none
+    by_place Less is true _ _ = grind_qf only is
+    by_place Less is false _ _ = grind_qf only (missing (inl is))
+    by_place Equal is true passes _ = grind_qf only (is, passes, ap keep (exact key first.0 is))
+    by_place Equal is false passes _ =
+        grind_qf only (missing (inr is), passes, ap keep (exact key first.0 is))
+    by_place Greater is true _ later = grind_qf only (is, later)
+    by_place Greater _ false _ later = later
+
+-- Removing every key that fails a test leaves the entries that pass it.
+taken-out-behind : {K V : Type 0} {cmp : K → K → Ordering}
+    → IsTotalOrder cmp
+    → (first : K × V) (gone : List (K × V)) (rest : List (K × V))
+    → Each (λ (it : K × V). cmp first.0 it.0 ≡ Less) gone
+    → taken_out cmp (keys gone) (first ∷ rest) ≡ first ∷ taken_out cmp (keys gone) rest
+taken-out-behind _ _ [] _ _ = refl
+taken-out-behind {cmp = cmp} order first (next ∷ gone) rest above =
+    let is : cmp next.0 first.0 ≡ Greater = flipped order above.0 in
+    rw is (taken-out-behind order first gone (altered (cmp next.0) none none rest) above.1)
+
+pub taken-out-kept : {K V : Type 0} {cmp : K → K → Ordering}
+    → IsTotalOrder cmp
+    → (keep : K × V → Bool) (list : List (K × V)) → Ascends cmp list
+    → taken_out cmp (keys (kept (λ it. not (keep it)) list)) list ≡ kept keep list
+taken-out-kept _ _ [] _ = refl
+taken-out-kept {K = K} {V = V} {cmp = cmp} order keep (first ∷ rest) rises =
+    by_test (keep first) (taken-out-kept order keep rest rises.1)
+  where
+    gone : List (K × V)
+    gone = kept (λ it. not (keep it)) rest
+
+    by_test : (passes : Bool)
+        → taken_out cmp (keys gone) rest ≡ kept keep rest
+        → taken_out cmp (keys (cond (not passes) (first ∷ gone) gone)) (first ∷ rest)
+          ≡ cond passes (first ∷ kept keep rest) (kept keep rest)
+    by_test true later =
+        taken-out-behind order first gone rest (each-kept (λ it. not (keep it)) rest rises.0)
+        ∙ ap (λ it. first ∷ it) later
+    by_test false later = rw (equals_itself order first.0) later

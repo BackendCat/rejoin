@@ -1,0 +1,6 @@
+.cache/
+bazel-*
+check/src/rejoin/
+.scratch/
+user.bazelrc
+/tests/refused/work/

@@ -1,0 +1,15 @@
+A merge that takes every entry of the other side, also those that this site has removed.
+Refused: `or_set-insert_unseen` has goals that its tactic doesn't prove
+Refused: goal loop-entry-preserved
+
+--- a/src/or_set.rt
++++ b/src/or_set.rt
+@@ -225,7 +225,7 @@
+     ensures rises { Ascends (specs.or_set.entry_cmp T-Ord.cmp) others.now }
+ {
+     for entry in others.iter() {
+-        if !covers(context, entry.dot) {
++        if !covers(context, entry.dot) || entry.dot.count > 0 {
+             entries.insert(entry.clone());
+         }
+     }

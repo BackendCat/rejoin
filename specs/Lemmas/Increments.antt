@@ -1,0 +1,266 @@
+-- What increments add up to after a merge: all of them if the sides used different sites, and the larger side's if not.
+from Prim.Native.Nat use max, ℕ, ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq, nat_cmp
+from Rattle.rejoin.specs.Counts use
+    AreApart, Counts, count_of, incremented, joined, or_zero, stored, total, valid
+use Rattle.rejoin.specs.Lemmas.Convergence as convergence
+from Rattle.rejoin.specs.Lemmas.Counts use
+    count-stored, find, greater, greater-commutes, laws, lookup-joined, stored-at-most,
+    stored-valid, total-stored
+from Rattle.rejoin.specs.Lemmas.Entries use ascends-ext
+from Rattle.rejoin.specs.Lemmas.Exact use nat_exact
+from Rattle.std.specs.Collections.BTree use Each
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from native.Decide use dec_le, ℕ_discrete
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub incremented-valid :
+    (steps : List (ℕ × ℕ)) (counts : Counts) → valid counts → valid (incremented steps counts)
+incremented-valid [] _ rises = rises
+incremented-valid (step ∷ rest) counts rises =
+    incremented-valid rest _ (stored-valid step.0 (count_of step.0 counts + step.1) counts rises)
+
+pub incremented-at-most : (steps : List (ℕ × ℕ)) (counts : Counts)
+    → valid counts
+    → joined counts (incremented steps counts) ≡ incremented steps counts
+incremented-at-most [] counts rises = laws.repeats counts rises
+incremented-at-most (step ∷ rest) counts rises =
+    let count = count_of step.0 counts + step.1 in
+    let next = stored step.0 count counts in
+    let rises_next = stored-valid step.0 count counts rises in
+    convergence.at-most-trans laws counts next (incremented rest next) rises rises_next
+      (incremented-valid rest next rises_next) (stored-at-most step.0 count counts rises omega)
+      (incremented-at-most rest next rises_next)
+
+pub total-incremented : (steps : List (ℕ × ℕ)) (counts : Counts)
+    → total (incremented steps counts) ≡ total counts + total steps
+total-incremented [] _ = omega
+total-incremented (step ∷ rest) counts =
+    omega (total-incremented rest (stored step.0 (count_of step.0 counts + step.1) counts),
+      total-stored step.0 step.1 counts)
+
+-- ---- Sides that used different sites
+
+IsAway : ℕ → List (ℕ × ℕ) → Type 0
+IsAway site = Each λ step. site ≢ step.0
+
+-- Increments at other sites don't change a site's count.
+find-away : (site : ℕ) (steps : List (ℕ × ℕ)) (counts : Counts)
+    → valid counts
+    → IsAway site steps
+    → find site (incremented steps counts) ≡ find site counts
+unfolding IsAway
+find-away _ [] _ _ _ = refl
+find-away site (step ∷ rest) counts rises away =
+    let count = count_of step.0 counts + step.1 in
+    find-away site rest (stored step.0 count counts) (stored-valid step.0 count counts rises) away.1
+    ∙ lookup-inserted nat_total step.0 count site counts rises
+    ∙ by_place count (nat_cmp site step.0) refl
+  where
+    by_place : (count : ℕ) (place : Ordering)
+        → nat_cmp site step.0 ≡ place
+        → cond (is_eq place) (some count) (find site counts) ≡ find site counts
+    by_place _ Less _ = refl
+    by_place _ Equal is = absurd (away.0 (nat_exact site step.0 is))
+    by_place _ Greater _ = refl
+
+-- What increments make of a site's count depends on that count alone.
+find-alike : (site : ℕ) (steps : List (ℕ × ℕ)) (one other : Counts)
+    → valid one
+    → valid other
+    → find site one ≡ find site other
+    → find site (incremented steps one) ≡ find site (incremented steps other)
+find-alike _ [] _ _ _ _ same = same
+find-alike site (step ∷ rest) one other rises rises_too same =
+    let count = count_of step.0 one + step.1 in
+    let count_too = count_of step.0 other + step.1 in
+    find-alike site rest (stored step.0 count one) (stored step.0 count_too other)
+      (stored-valid step.0 count one rises) (stored-valid step.0 count_too other rises_too)
+      (lookup-inserted nat_total step.0 count site one rises
+        ∙ by_place (nat_cmp site step.0) refl
+        ∙ sym (lookup-inserted nat_total step.0 count_too site other rises_too))
+  where
+    by_place : (place : Ordering)
+        → nat_cmp site step.0 ≡ place
+        → cond (is_eq place) (some (count_of step.0 one + step.1)) (find site one)
+          ≡ cond (is_eq place) (some (count_of step.0 other + step.1)) (find site other)
+    by_place Less _ = same
+    by_place Equal is =
+        ap (λ it. some (or_zero it + step.1))
+          (subst (λ it. find it one ≡ find it other) (nat_exact site step.0 is) same)
+    by_place Greater _ = same
+
+away-from-one : (site : ℕ) (ones others : List (ℕ × ℕ))
+    → AreApart ones others
+    → IsAway site ones ⊎ IsAway site others
+unfolding IsAway
+away-from-one _ [] _ _ = inl tt
+away-from-one site (first ∷ rest) others apart =
+    by_first (ℕ_discrete site first.0) (away-from-one site rest others apart.1)
+  where
+    by_first :
+        Dec (site ≡ first.0)
+        → Each (λ step. site ≢ step.0) rest ⊎ Each (λ step. site ≢ step.0) others
+        → Each (λ step. site ≢ step.0) (first ∷ rest) ⊎ Each (λ step. site ≢ step.0) others
+    by_first (yes is) _ = inr (subst (λ it. Each (λ step. it ≢ step.0) others) (sym is) apart.0)
+    by_first (no is_not) (inl away) = inl (is_not, away)
+    by_first (no _) (inr away) = inr away
+
+-- Two sides grew from one state, and no site made increments on both. Their merge is that state after the increments
+-- of both.
+pub increments-merge : (ones others : List (ℕ × ℕ)) (counts : Counts)
+    → valid counts
+    → AreApart ones others
+    → joined (incremented ones counts) (incremented others counts)
+      ≡ incremented others (incremented ones counts)
+increments-merge ones others counts rises apart =
+    ascends-ext nat_total nat_exact _ _ (laws.closed _ _ rises_one rises_other)
+      (incremented-valid others _ rises_one)
+      λ site.
+        lookup-joined site _ _ rises_one rises_other
+        ∙ by_side site (away-from-one site ones others apart)
+  where
+    rises_one : valid (incremented ones counts)
+    rises_one = incremented-valid ones counts rises
+
+    rises_other : valid (incremented others counts)
+    rises_other = incremented-valid others counts rises
+
+    grown : (site : ℕ) (steps : List (ℕ × ℕ))
+        → greater (find site counts) (find site (incremented steps counts))
+          ≡ find site (incremented steps counts)
+    grown site steps =
+        sym (lookup-joined site counts _ rises (incremented-valid steps counts rises))
+        ∙ ap (find site) (incremented-at-most steps counts rises)
+
+    by_side : (site : ℕ)
+        → IsAway site ones ⊎ IsAway site others
+        → greater (find site (incremented ones counts)) (find site (incremented others counts))
+          ≡ find site (incremented others (incremented ones counts))
+    by_side site (inl away) =
+        let same = find-away site ones counts rises away in
+        ap (λ it. greater it (find site (incremented others counts))) same
+        ∙ grown site others
+        ∙ find-alike site others counts (incremented ones counts) rises rises_one (sym same)
+    by_side site (inr away) =
+        ap (greater (find site (incremented ones counts))) (find-away site others counts rises away)
+        ∙ greater-commutes (find site (incremented ones counts)) (find site counts)
+        ∙ grown site ones
+        ∙ sym (find-away site others (incremented ones counts) rises_one away)
+
+-- So no increment is lost, and none counts twice.
+pub no-lost-increments : (ones others : List (ℕ × ℕ)) (counts : Counts)
+    → valid counts
+    → AreApart ones others
+    → total (joined (incremented ones counts) (incremented others counts))
+      ≡ total counts + total ones + total others
+no-lost-increments ones others counts rises apart =
+    ap total (increments-merge ones others counts rises apart)
+    ∙ omega (total-incremented others (incremented ones counts), total-incremented ones counts)
+
+-- ---- Sides that used one site
+
+stored-again : (site first second : ℕ) (counts : Counts)
+    → valid counts
+    → stored site second (stored site first counts) ≡ stored site second counts
+stored-again site first second counts rises =
+    ascends-ext nat_total nat_exact _ _ (stored-valid site second _ after)
+      (stored-valid site second counts rises)
+      λ sought.
+        lookup-inserted nat_total site second sought (stored site first counts) after
+        ∙ ap (cond (is_eq (nat_cmp sought site)) (some second))
+            (lookup-inserted nat_total site first sought counts rises)
+        ∙ by_test (is_eq (nat_cmp sought site)) (find sought counts)
+        ∙ sym (lookup-inserted nat_total site second sought counts rises)
+  where
+    after : valid (stored site first counts)
+    after = stored-valid site first counts rises
+
+    by_test : (same : Bool) (found : Option ℕ)
+        → cond same (some second) (cond same (some first) found) ≡ cond same (some second) found
+    by_test true _ = refl
+    by_test false _ = refl
+
+incremented-stored : (site count : ℕ) (steps : List (ℕ × ℕ)) (counts : Counts)
+    → valid counts
+    → Each (λ step. step.0 ≡ site) steps
+    → incremented steps (stored site count counts) ≡ stored site (count + total steps) counts
+incremented-stored site count [] counts _ _ = ap (λ it. stored site it counts) omega
+incremented-stored site count (step ∷ rest) counts rises here =
+    ap
+      (λ it.
+        incremented rest
+          (stored it (count_of it (stored site count counts) + step.1) (stored site count counts)))
+      here.0
+    ∙ ap (λ it. incremented rest (stored site (it + step.1) (stored site count counts)))
+        (count-stored site count counts rises)
+    ∙ ap (incremented rest) (stored-again site count (count + step.1) counts rises)
+    ∙ incremented-stored site (count + step.1) rest counts rises here.1
+    ∙ ap (λ it. stored site it counts) omega
+
+stored-merge : (site one other : ℕ) (counts : Counts)
+    → valid counts
+    → one ≤ other
+    → joined (stored site one counts) (stored site other counts) ≡ stored site other counts
+stored-merge site one other counts rises below =
+    let after = stored-valid site one counts rises in
+    ap (joined (stored site one counts)) (sym (stored-again site one other counts rises))
+    ∙ stored-at-most site other (stored site one counts) after
+        (omega (count-stored site one counts rises, below))
+    ∙ stored-again site one other counts rises
+
+-- If both sides made their increments under one site, the smaller sum is lost.
+pub shared-site-keeps-larger : (site : ℕ) (ones others : List (ℕ × ℕ)) (counts : Counts)
+    → valid counts
+    → Each (λ step. step.0 ≡ site) ones
+    → Each (λ step. step.0 ≡ site) others
+    → total (joined (incremented ones counts) (incremented others counts))
+      ≡ total counts + max (total ones) (total others)
+shared-site-keeps-larger _ [] others counts rises _ _ =
+    ap total (incremented-at-most others counts rises) ∙ total-incremented others counts ∙ grind
+shared-site-keeps-larger _ (first ∷ rest) [] counts rises _ _ =
+    ap total (
+      laws.commutes _ counts (incremented-valid (first ∷ rest) counts rises) rises
+      ∙ incremented-at-most (first ∷ rest) counts rises)
+    ∙ total-incremented (first ∷ rest) counts
+    ∙ grind
+shared-site-keeps-larger site (one ∷ ones) (other ∷ others) counts rises here here_too =
+    ap total (
+      ap (λ it. joined it (incremented (other ∷ others) counts)) (as_one one ones here)
+      ∙ ap (joined (stored site (count + total (one ∷ ones)) counts))
+          (as_one other others here_too))
+    ∙ by_larger (dec_le (total (one ∷ ones)) (total (other ∷ others)))
+  where
+    count : ℕ
+    count = count_of site counts
+
+    as_one : (step : ℕ × ℕ) (rest : List (ℕ × ℕ))
+        → Each (λ it. it.0 ≡ site) (step ∷ rest)
+        → incremented (step ∷ rest) counts ≡ stored site (count + total (step ∷ rest)) counts
+    as_one step rest at =
+        ap (λ it. incremented rest (stored it (count_of it counts + step.1) counts)) at.0
+        ∙ incremented-stored site (count + step.1) rest counts rises at.1
+        ∙ ap (λ it. stored site it counts) omega
+
+    by_larger :
+        Dec (total (one ∷ ones) ≤ total (other ∷ others))
+        → total (
+            joined
+              (stored site (count + total (one ∷ ones)) counts)
+              (stored site (count + total (other ∷ others)) counts))
+          ≡ total counts + max (total (one ∷ ones)) (total (other ∷ others))
+    by_larger (yes below) =
+        ap total (stored-merge site _ _ counts rises omega)
+        ∙ total-stored site (total (other ∷ others)) counts
+        ∙ grind
+    by_larger (no above) =
+        ap total (
+          laws.commutes _ _ (stored-valid site _ counts rises) (stored-valid site _ counts rises)
+          ∙ stored-merge site _ _ counts rises omega)
+        ∙ total-stored site (total (one ∷ ones)) counts
+        ∙ grind

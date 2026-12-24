@@ -1,0 +1,14 @@
+A removal that empties the whole set.
+Refused: values-removed set_histories
+
+--- a/specs/OrSet.antt
++++ b/specs/OrSet.antt
+@@ -88,7 +88,7 @@
+   without value = kept λ it. not (is_eq (value_cmp value it.0.value))
+ 
+   abbrev pub removed : T → State T → State T
+-  removed value state = record { entries = without value state.entries; context = state.context }
++  removed _ state = record { entries = []; context = state.context }
+ 
+   abbrev pub added : (site : ℕ) → T → State T → State T
+   added site value state =

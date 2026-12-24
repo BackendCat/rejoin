@@ -1,0 +1,13 @@
+An add that drops every other value.
+Refused: values-added set_histories
+
+--- a/specs/OrSet.antt
++++ b/specs/OrSet.antt
+@@ -96,6 +96,6 @@
+       record {
+         entries =
+             inserted (record { value = value; dot = record { site = site; count = count } })
+-              (without value state.entries);
++              [];
+         context = stored site count state.context;
+       }

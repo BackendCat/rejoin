@@ -1,0 +1,16 @@
+A merge that compares the times alone, so sites that write at one time never agree.
+Refused: written-exact register_histories
+
+--- a/specs/Register.antt
++++ b/specs/Register.antt
+@@ -12,9 +12,7 @@
+ 
+ mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
+   abbrev pub written_cmp : Written T → Written T → Ordering
+-  written_cmp x y =
+-      and_then (nat_cmp x.time y.time)
+-        (and_then (nat_cmp x.site y.site) (value_cmp x.value y.value))
++  written_cmp x y = nat_cmp x.time y.time
+ 
+   abbrev pub joined : Option (Written T) → Option (Written T) → Option (Written T)
+   joined none other = other

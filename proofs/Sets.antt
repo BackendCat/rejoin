@@ -1,0 +1,270 @@
+-- What the set's loops need to know, apart from any goal.
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Derive.Shapes use order_ends
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_trans, by_ordering, less_then_at_most
+from Rattle.core.specs.Sequences.Slice.Bound use Included, Unbounded
+from Rattle.core.specs.Traits.Cmp use
+    Equal, Greater, IsAtMost, IsTotalOrder, Less, Ordering, and_then, is_eq, nat_cmp
+use Rattle.rejoin.specs.Counts as counts
+from Rattle.rejoin.specs.Counts use Counts
+from Rattle.rejoin.specs.Lemmas.Entries use each-weaker, taken-out-kept
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact
+from Rattle.rejoin.specs.Lemmas.OrSet use covered-if-each, each-if-covered, entry-total
+from Rattle.rejoin.specs.OrSet use
+    AreCovered, Dot, Entries, Entry, IsValid, State, arrived, covers, entries_of, entry_cmp, from_value,
+    has_value, holds, joined, kept, removed_there, surviving, taken_out, without
+from Rattle.std.specs.Collections.BTree use Ascends, Each, keys, pick
+from Rattle.std.specs.Collections.KeyRanges use below, in_range, start_in, tie_as
+from native.Bool use eqb
+from native.List use drop, length, take-length
+from std.Bool use Bool, cond, false, not, true, ◌||◌
+from std.List use List, [], map, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A loop has a list of entries left, and the specs speak of a set's, which come with an empty value each.
+abbrev pub unkeyed : {T : Type 0} → List (Entry T) → Entries T
+unkeyed = map λ it. (it, tt)
+
+pub unkeyed-keys : {T : Type 0} (list : Entries T) → unkeyed (keys list) ≡ list
+unkeyed-keys [] = refl
+unkeyed-keys (first ∷ rest) = ap (λ it. first ∷ it) (unkeyed-keys rest)
+
+-- A derived order compares one field after the other, and then says `Equal`.
+abbrev pub derived_cmp : {T : Type 0} → (T → T → Ordering) → Entry T → Entry T → Ordering
+derived_cmp value_cmp x y = and_then (value_cmp x.value y.value) (
+    and_then
+      (and_then (nat_cmp x.dot.site y.dot.site) (and_then (nat_cmp x.dot.count y.dot.count) Equal))
+      Equal)
+
+pub derived-is :
+    {T : Type 0} (value_cmp : T → T → Ordering) → derived_cmp value_cmp ≡ entry_cmp value_cmp
+derived-is value_cmp = fun_ext λ x. fun_ext λ y. ap (and_then (value_cmp x.value y.value)) (
+    order_ends {0} _
+    ∙ ap (and_then (nat_cmp x.dot.site y.dot.site))
+        (order_ends {0} (nat_cmp x.dot.count y.dot.count)))
+
+not-not : (it : Bool) → it ≡ not (not it)
+not-not true = refl
+not-not false = refl
+
+nothing-below : (n : ℕ) → (nat_cmp 0 n ≡ Less) ⊎ (nat_cmp 0 n ≡ Equal)
+nothing-below zero = inr refl
+nothing-below (suc n) = inl grind
+
+-- The least entry that a value can have.
+abbrev pub least_of : {T : Type 0} → T → Entry T
+least_of value = record { value = value; dot = record { site = 0; count = 0 } }
+
+-- What a set's range gives from there on.
+pub range-is : {T : Type 0} (value_cmp : T → T → Ordering) (value : T) (list : Entries T)
+    → in_range (entry_cmp value_cmp) list (Included (least_of value)) Unbounded
+      ≡ from_value value_cmp value list
+range-is {T = T} value_cmp value list =
+    ap (drop (start_in (entry_cmp value_cmp) list (Included (least_of value)))) (take-length list)
+    ∙ skips list
+  where
+    by_place : (place dots : Ordering) (first : Entry T × Unit {0}) (rest : Entries T)
+        → (dots ≡ Less) ⊎ (dots ≡ Equal)
+        → drop (length (below (tie_as Less (entry_cmp value_cmp (least_of value))) rest)) rest
+          ≡ from_value value_cmp value rest
+        → drop
+            (length
+              (pick (pick (and_then place dots) Less Less Greater) [] []
+                (first ∷ below (tie_as Less (entry_cmp value_cmp (least_of value))) rest)))
+            (first ∷ rest)
+          ≡ pick place (first ∷ rest) (first ∷ rest) (from_value value_cmp value rest)
+    by_place Less _ _ _ _ _ = refl
+    by_place Equal _ _ _ (inl less) _ = rw less refl
+    by_place Equal _ _ _ (inr same) _ = rw same refl
+    by_place Greater _ _ _ _ later = later
+
+    dots-at-most : (dot : Dot)
+        → (and_then (nat_cmp 0 dot.site) (nat_cmp 0 dot.count) ≡ Less)
+          ⊎ (and_then (nat_cmp 0 dot.site) (nat_cmp 0 dot.count) ≡ Equal)
+    dots-at-most dot = elim (nothing-below dot.site) [
+      | inl less ↦ inl (rw less refl)
+      | inr same ↦ rw same (nothing-below dot.count)
+    ]
+
+    skips : (list : Entries T)
+        → drop (length (below (tie_as Less (entry_cmp value_cmp (least_of value))) list)) list
+          ≡ from_value value_cmp value list
+    skips [] = refl
+    skips (first ∷ rest) =
+        by_place (value_cmp value first.0.value)
+          (and_then (nat_cmp 0 first.0.dot.site) (nat_cmp 0 first.0.dot.count)) first rest
+          (dots-at-most first.0.dot) (skips rest)
+
+-- The leading entries of a value.
+abbrev pub run_of : {T : Type 0} → (T → T → Ordering) → T → List (Entry T) → List (Entry T)
+run_of _ _ [] = []
+run_of value_cmp value (first ∷ rest) =
+    cond (is_eq (value_cmp value first.value)) (first ∷ run_of value_cmp value rest) []
+
+pub finds-value : {T : Type 0} (value_cmp : T → T → Ordering) (value : T) (list : Entries T)
+    → not (eqb (length (entries_of value_cmp value list)) 0) ≡ has_value value_cmp value list
+finds-value _ _ [] = refl
+finds-value {T = T} value_cmp value (first ∷ rest) =
+    by_test (is_eq (value_cmp value first.0.value)) (finds-value value_cmp value rest)
+  where
+    by_test : (same : Bool)
+        → not (eqb (length (entries_of value_cmp value rest)) 0) ≡ has_value value_cmp value rest
+        → not (
+            eqb
+              (length (keys (
+                  cond same
+                    (first ∷ kept (λ it. is_eq (value_cmp value it.0.value)) rest)
+                    (kept (λ it. is_eq (value_cmp value it.0.value)) rest))))
+              0)
+          ≡ (same || has_value value_cmp value rest)
+    by_test true _ = grind
+    by_test false later = later
+
+-- Whether the first of some entries is one of a value.
+abbrev pub leads : {T : Type 0} → (T → T → Ordering) → T → List (Entry T) → Bool
+leads _ _ [] = false
+leads value_cmp value (first ∷ _) = is_eq (value_cmp value first.value)
+
+some_if : {A : Type 0} (first : A) (passes : Bool) (rest : List A)
+    → passes ≡ not (eqb (length (cond passes (first ∷ rest) [])) 0)
+some_if _ true _ = grind
+some_if _ false _ = refl
+
+mod _ {T : Type 0} {value_cmp : T → T → Ordering} (order : IsTotalOrder value_cmp) where
+  value-at-most : (x y : Entry T)
+      → entry_cmp value_cmp x y ≡ Less
+      → IsAtMost value_cmp x.value y.value
+  value-at-most x y less more = absurd (grind only (less, more))
+
+  none-beyond : (value : T) (list : Entries T)
+      → Each (λ it. value_cmp value it.0.value ≡ Less) list
+      → entries_of value_cmp value list ≡ []
+  none-beyond _ [] _ = refl
+  none-beyond value (_ ∷ rest) above = rw above.0 (none-beyond value rest above.1)
+
+  run-is : (value : T) (list : Entries T)
+      → Ascends (entry_cmp value_cmp) list
+      → Each (λ it. IsAtMost value_cmp value it.0.value) list
+      → run_of value_cmp value (keys list) ≡ entries_of value_cmp value list
+  run-is _ [] _ _ = refl
+  run-is value (first ∷ rest) rises each =
+      by_ordering (value_cmp value first.0.value)
+        (λ less.
+          let above =
+            each-weaker {P = λ it. entry_cmp value_cmp first.0 it.0 ≡ Less}
+              {Q = λ it. value_cmp value it.0.value ≡ Less}
+              (λ it at. less_then_at_most order value first.0.value it.0.value less
+                (value-at-most first.0 it.0 at)) rest rises.0 in
+          rw less (sym (none-beyond value rest above)))
+        (λ same. rw same (ap (λ it. first.0 ∷ it) (run-is value rest rises.1 each.1)))
+        λ more. absurd (each.0 more)
+
+  -- Reading a set from a value's first entry until the value changes finds all of them.
+  pub run-is-all : (value : T) (list : Entries T)
+      → Ascends (entry_cmp value_cmp) list
+      → run_of value_cmp value (keys (from_value value_cmp value list))
+        ≡ entries_of value_cmp value list
+  run-is-all _ [] _ = refl
+  run-is-all value (first ∷ rest) rises =
+      by_place (value_cmp value first.0.value) refl (run-is-all value rest rises.1)
+    where
+      whole : IsAtMost value_cmp value first.0.value
+          → run_of value_cmp value (keys (first ∷ rest))
+            ≡ entries_of value_cmp value (first ∷ rest)
+      whole at_most =
+          run-is value (first ∷ rest) rises
+            (at_most,
+              each-weaker {P = λ it. entry_cmp value_cmp first.0 it.0 ≡ Less}
+                {Q = λ it. IsAtMost value_cmp value it.0.value}
+                (λ it at. at_most_trans order value first.0.value it.0.value at_most
+                  (value-at-most first.0 it.0 at)) rest rises.0)
+
+      by_place : (place : Ordering)
+          → value_cmp value first.0.value ≡ place
+          → run_of value_cmp value (keys (from_value value_cmp value rest))
+            ≡ entries_of value_cmp value rest
+          → run_of value_cmp value
+              (keys (pick place (first ∷ rest) (first ∷ rest) (from_value value_cmp value rest)))
+            ≡ entries_of value_cmp value (first ∷ rest)
+      by_place Less is _ = whole λ more. absurd (cc only (is, more))
+      by_place Equal is _ = whole λ more. absurd (cc only (is, more))
+      by_place Greater is later = rw is later
+
+  pub first-tells : (value : T) (list : Entries T)
+      → Ascends (entry_cmp value_cmp) list
+      → leads value_cmp value (keys (from_value value_cmp value list))
+        ≡ has_value value_cmp value list
+  first-tells value list rises =
+      starts_run (keys (from_value value_cmp value list))
+      ∙ ap (λ it. not (eqb (length it) 0)) (run-is-all value list rises)
+      ∙ finds-value value_cmp value list
+    where
+      starts_run : (some : List (Entry T))
+          → leads value_cmp value some ≡ not (eqb (length (run_of value_cmp value some)) 0)
+      starts_run [] = refl
+      starts_run (first ∷ rest) =
+          some_if first (is_eq (value_cmp value first.value)) (run_of value_cmp value rest)
+
+mod _ {T : Type 0} {value_cmp : T → T → Ordering} (order : IsTotalOrder value_cmp)
+    (exact : IsExact value_cmp) where
+  pub taken-by-value : (value : T) (list : Entries T)
+      → Ascends (entry_cmp value_cmp) list
+      → taken_out (entry_cmp value_cmp) (entries_of value_cmp value list) list
+        ≡ without value_cmp value list
+  taken-by-value value list rises =
+      ap (λ test. taken_out (entry_cmp value_cmp) (keys (kept test list)) list)
+        (fun_ext λ it. not-not (is_eq (value_cmp value it.0.value)))
+      ∙ taken-out-kept (entry-total order exact) (λ it. not (is_eq (value_cmp value it.0.value)))
+          list rises
+
+  pub taken-by-other : (other : State T) (list : Entries T)
+      → Ascends (entry_cmp value_cmp) list
+      → taken_out (entry_cmp value_cmp) (removed_there value_cmp other list) list
+        ≡ surviving value_cmp other list
+  taken-by-other other list rises =
+      taken-out-kept (entry-total order exact)
+        (λ it. holds value_cmp other it.0 || not (covers other.context it.0.dot)) list rises
+
+  pub are-valid : (state : State T) (entries : Entries T) (context : Counts)
+      → state ≡ record { entries = entries; context = context }
+      → Ascends (entry_cmp value_cmp) entries
+      → counts.valid context
+      → AreCovered context entries
+      → IsValid value_cmp state
+  are-valid state entries context is rises counts_rise covered =
+      subst (IsValid value_cmp) (sym is) (record {
+        ascends = rises;
+        counts_ascend = counts_rise;
+        covered = covered-if-each order exact context entries covered;
+      })
+
+  pub each-covered :
+      (state : State T) → IsValid value_cmp state → AreCovered state.context state.entries
+  each-covered state fine =
+      each-if-covered order exact state.context state.entries fine.ascends fine.covered
+
+  -- What the steps of `merge` make of two sets that are given by their parts, if each step does what it promises.
+  pub merges : (one other : State T) (entries others : Entries T) (context contexts : Counts)
+      → one ≡ record { entries = entries; context = context }
+      → other ≡ record { entries = others; context = contexts }
+      → Ascends (entry_cmp value_cmp) entries
+      → Ascends (entry_cmp value_cmp) others
+      → counts.valid context
+      → counts.valid contexts
+      → AreCovered context entries
+      → AreCovered contexts others
+      → (gone : List (Entry T)) (left entries_after : Entries T) (context_after : Counts)
+      → gone ≡ removed_there value_cmp other entries
+      → left ≡ taken_out (entry_cmp value_cmp) gone entries
+      → entries_after ≡ arrived value_cmp context left others
+      → context_after ≡ counts.joined context contexts
+      → IsValid value_cmp one
+        × IsValid value_cmp other
+        × (record { entries = entries_after; context = context_after } ≡ joined value_cmp one other)
+  merges one other entries others context contexts is is_too rises rises_too counts_rise
+        counts_rise_too covered covered_too gone left entries_after context_after gathers takes
+        inserts adds =
+      (are-valid one entries context is rises counts_rise covered,
+        are-valid other others contexts is_too rises_too counts_rise_too covered_too,
+        rw (inserts, takes, gathers, taken-by-other other entries rises, adds, is, is_too) refl)

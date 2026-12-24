@@ -1,0 +1,172 @@
+//! Counters that sites increment apart.
+
+use std::collections::BTreeMap;
+use std::marker::Model;
+
+use crate::counts;
+use crate::merge::Merge;
+use crate::replica::{Overflow, Replica};
+
+/// A counter that only grows. A merge keeps the larger count of each site, so a repeated delivery adds nothing.
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub struct GCounter {
+    counts: BTreeMap<u64, u64>,
+    ghost ascends: { specs.counts.valid counts },
+}
+
+impl Model for GCounter {
+    ghost Value = { specs.counts.Counts };
+    ghost GCounter = { λ counts. counts };
+}
+
+impl GCounter {
+    pub fn new() -> GCounter
+        ensures { result ≡ [] }
+    {
+        GCounter { counts: BTreeMap::new() }
+    }
+
+    pub fn value(&self) -> u128
+        ensures { result ≡ specs.counts.total self.now }
+        ensures fits { result < 2 ^ 127 }
+    {
+        counts::total(&self.counts)
+    }
+
+    pub fn from_counts(counts: BTreeMap<u64, u64>) -> GCounter
+        ensures { result ≡ counts }
+        ensures is_valid { specs.counts.valid result }
+    {
+        counts::keys_ascend(&counts);
+        GCounter { counts }
+    }
+
+    pub fn counts(&self) -> &BTreeMap<u64, u64>
+        ensures { result.now ≡ self.now }
+    {
+        &self.counts
+    }
+
+    fn increment(&mut self, site: u64, by: u64) -> Result<(), Overflow>
+        ensures outcome {
+            elim result [
+                | Ok _ ↦ specs.counts.Increments site by self.old self.new
+                | Err _ ↦ (2 ^ 64 ≤ specs.counts.count_of site self.old + by) × (self.new ≡ self.old)
+            ]
+        }
+    {
+        let Some(count) = counts::count_of(&self.counts, site).checked_add(by) else { return Err(Overflow) };
+        self.counts.insert(site, count);
+        Ok(())
+    }
+}
+
+impl Merge for GCounter {
+    ghost valid = { specs.counts.valid };
+    ghost join = { specs.counts.joined };
+
+    fn merge(&mut self, other: &GCounter) {
+        counts::merge_counts(&mut self.counts, &other.counts);
+    }
+}
+
+impl Replica<GCounter> {
+    /// An increment by 0 leaves the value, and still stores a count for a site that had none. So the state can then
+    /// differ from one that never saw it.
+    pub fn increment(&mut self, by: u64) -> Result<(), Overflow>
+        ensures outcome {
+            elim result [
+                | Ok _ ↦ specs.counts.Increments self.old.id by self.old.state self.new.state
+                | Err _ ↦ (2 ^ 64 ≤ specs.counts.count_of self.old.id self.old.state + by) × (self.new ≡ self.old)
+            ]
+        }
+        ensures id { self.new.id ≡ self.old.id }
+    {
+        self.state.increment(self.id, by)
+    }
+}
+
+/// A counter that also goes down: one counter of what was added, and one of what was taken.
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub struct PnCounter {
+    added: GCounter,
+    taken: GCounter,
+}
+
+impl Model for PnCounter {
+    ghost Value = { specs.pn_counter.State };
+    ghost PnCounter = { λ added taken. record { added = added; taken = taken } };
+}
+
+impl PnCounter {
+    pub fn new() -> PnCounter
+        ensures { result ≡ record { added = []; taken = [] } }
+    {
+        PnCounter { added: GCounter::new(), taken: GCounter::new() }
+    }
+
+    pub fn from_parts(added: GCounter, taken: GCounter) -> PnCounter
+        ensures { result ≡ record { added = added; taken = taken } }
+        ensures is_valid { specs.pn_counter.valid result }
+    {
+        counts::keys_ascend(&added.counts);
+        counts::keys_ascend(&taken.counts);
+        PnCounter { added, taken }
+    }
+
+    pub fn value(&self) -> i128
+        ensures {
+            result ≡ pos (specs.counts.total self.now.added) -ℤ pos (specs.counts.total self.now.taken)
+        }
+    {
+        self.added.value() as i128 - self.taken.value() as i128
+    }
+
+    pub fn added(&self) -> &GCounter
+        ensures { result.now ≡ self.now.added }
+    {
+        &self.added
+    }
+
+    pub fn taken(&self) -> &GCounter
+        ensures { result.now ≡ self.now.taken }
+    {
+        &self.taken
+    }
+}
+
+impl Merge for PnCounter {
+    ghost valid = { specs.pn_counter.valid };
+    ghost join = { specs.pn_counter.joined };
+
+    fn merge(&mut self, other: &PnCounter) {
+        self.added.merge(&other.added);
+        self.taken.merge(&other.taken);
+    }
+}
+
+impl Replica<PnCounter> {
+    pub fn increment(&mut self, by: u64) -> Result<(), Overflow>
+        ensures outcome {
+            elim result [
+                | Ok _ ↦ specs.counts.Increments self.old.id by self.old.state.added self.new.state.added
+                | Err _ ↦ (2 ^ 64 ≤ specs.counts.count_of self.old.id self.old.state.added + by) × (self.new ≡ self.old)
+            ]
+        }
+        ensures rest { (self.new.id ≡ self.old.id) × (self.new.state.taken ≡ self.old.state.taken) }
+    {
+        self.state.added.increment(self.id, by)
+    }
+
+    pub fn decrement(&mut self, by: u64) -> Result<(), Overflow>
+        ensures outcome {
+            elim result [
+                | Ok _ ↦ specs.counts.Increments self.old.id by self.old.state.taken self.new.state.taken
+                | Err _ ↦ (2 ^ 64 ≤ specs.counts.count_of self.old.id self.old.state.taken + by) × (self.new ≡ self.old)
+            ]
+        }
+        ensures rest { (self.new.id ≡ self.old.id) × (self.new.state.added ≡ self.old.state.added) }
+    {
+        self.state.taken.increment(self.id, by)
+    }
+}

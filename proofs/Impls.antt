@@ -1,0 +1,54 @@
+-- The laws that each impl owes.
+from Prim.Native.Nat use ℕ
+use Rattle.core.contracts as core
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
+from Rattle.core.specs.Traits.Cmp use Equal, list_cmp, nat_cmp
+use Rattle.rejoin.crate.declarations as declared
+use Rattle.rejoin.specs.Counts as counts
+use Rattle.rejoin.specs.Lemmas.Counts as counts_lemmas
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact, nat_exact
+use Rattle.rejoin.specs.Lemmas.OrSet as set_lemmas
+use Rattle.rejoin.specs.Lemmas.PnCounter as pn_lemmas
+use Rattle.rejoin.specs.Lemmas.Register as register_lemmas
+use Rattle.rejoin.specs.OrSet as or_set
+use Rattle.rejoin.specs.PnCounter as pn_counter
+use Rattle.rejoin.specs.Register as register
+from Rattle.rejoin.specs.Semilattice use IsSemilattice
+from std.List use List
+
+pub merge-impl-Element-for-u8-exact : IsExact nat_cmp
+merge-impl-Element-for-u8-exact = nat_exact
+
+pub merge-impl-Element-for-u16-exact : IsExact nat_cmp
+merge-impl-Element-for-u16-exact = nat_exact
+
+pub merge-impl-Element-for-u32-exact : IsExact nat_cmp
+merge-impl-Element-for-u32-exact = nat_exact
+
+pub merge-impl-Element-for-u64-exact : IsExact nat_cmp
+merge-impl-Element-for-u64-exact = nat_exact
+
+pub merge-impl-Element-for-String-exact : IsExact (list_cmp nat_cmp)
+merge-impl-Element-for-String-exact xs ys tie = same_if_list_cmp nat_cmp xs ys tie nat_exact
+
+pub counter-impl-Merge-for-GCounter-laws : IsSemilattice counts.valid counts.joined
+counter-impl-Merge-for-GCounter-laws = counts_lemmas.laws
+
+pub counter-impl-Merge-for-PnCounter-laws : IsSemilattice pn_counter.valid pn_counter.joined
+counter-impl-Merge-for-PnCounter-laws = pn_lemmas.laws
+
+mod _ {𝓁} (T : Type 0) (T-PartialEq : core.cmp-PartialEq-Members {𝓁} T)
+    (T-Eq : core.cmp-Eq-Members {𝓁} T T-PartialEq)
+    (T-PartialOrd : core.cmp-PartialOrd-Members {𝓁} T T-PartialEq)
+    (T-Ord : core.cmp-Ord-Members {𝓁} T T-PartialEq T-Eq T-PartialOrd)
+    (T-Clone : core.clone-Clone-Members {𝓁} T) (T-ExactClone : core.clone-ExactClone-Members {𝓁} T)
+    (T-Element : declared.merge-Element-Members {𝓁} T T-PartialEq T-Eq T-PartialOrd T-Ord T-Clone
+      T-ExactClone)
+    (T-Drop : core.ops-Drop-Members {𝓁, 𝓁} T) where
+  pub register-impl-Merge-for-LwwRegister-T-laws :
+      IsSemilattice register.valid (register.joined T-Ord.cmp)
+  register-impl-Merge-for-LwwRegister-T-laws = register_lemmas.laws T-Ord.total T-Element.exact
+
+  pub or_set-impl-Merge-for-OrSet-T-laws :
+      IsSemilattice (or_set.IsValid T-Ord.cmp) (or_set.joined T-Ord.cmp)
+  or_set-impl-Merge-for-OrSet-T-laws = set_lemmas.laws T-Ord.total T-Element.exact

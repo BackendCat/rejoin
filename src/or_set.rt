@@ -1,0 +1,245 @@
+//! A set that sites add to and remove from apart. A removal takes only the adds that it has seen.
+
+use std::clone::ExactClone;
+use std::cmp::Ordering;
+use std::collections::btree_set::Range;
+use std::collections::{BTreeMap, BTreeSet};
+use std::marker::Model;
+
+use crate::counts;
+use crate::merge::{Element, Merge};
+use crate::replica::{Overflow, Replica};
+
+ghost { from Rattle.std.specs.Collections.BTree use Ascends, keys };
+
+/// Names one add: the site that made it, and how many adds that site had made by then.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Dot {
+    pub site: u64,
+    pub count: u64,
+}
+
+impl Model for Dot {
+    ghost Value = { specs.or_set.Dot };
+    ghost Dot = { λ site count. record { site = site; count = count } };
+}
+
+/// One add of a value that no seen removal took.
+#[derive(Clone, Drop, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Entry<T> {
+    pub value: T,
+    pub dot: Dot,
+}
+
+impl<T> Model for Entry<T> {
+    ghost Value = { specs.or_set.Entry T };
+    ghost Entry = { λ value dot. record { value = value; dot = dot } };
+}
+
+/// A set that keeps, beside its entries, how many adds of each site it has seen. An entry that is absent though its
+/// add was seen has been removed, so nothing else marks a removal.
+#[derive(Clone, Drop, PartialEq, Eq)]
+#[keyed_by(Ord)]
+pub struct OrSet<T: Ord + ExactClone> {
+    entries: BTreeSet<Entry<T>>,
+    context: BTreeMap<u64, u64>,
+    ghost covered: { specs.or_set.AreCovered context entries },
+}
+
+impl<T: Ord + ExactClone> Model for OrSet<T> {
+    ghost Value = { specs.or_set.State T };
+    ghost OrSet = { λ entries context. record { entries = entries; context = context } };
+}
+
+impl<T: Element + Drop> OrSet<T> {
+    pub fn new() -> OrSet<T>
+        ensures { result ≡ record { entries = []; context = [] } }
+    {
+        OrSet { entries: BTreeSet::new(), context: BTreeMap::new() }
+    }
+
+    pub fn contains(&self, value: &T) -> bool
+        ensures { result ≡ specs.or_set.has_value T-Ord.cmp value.now self.now.entries }
+    {
+        let Some(entry) = from_value(&self.entries, value).next() else { return false };
+        value.cmp(&entry.value) == Ordering::Equal
+    }
+
+    /// In order of value. A value that was added at several sites at once appears once for each.
+    pub fn entries(&self) -> &BTreeSet<Entry<T>>
+        ensures { result.now ≡ self.now.entries }
+    {
+        &self.entries
+    }
+
+    /// How many adds of each site this set has seen.
+    pub fn context(&self) -> &BTreeMap<u64, u64>
+        ensures { result.now ≡ self.now.context }
+    {
+        &self.context
+    }
+
+    /// `None` if some entry's dot isn't covered by the context. A dot of count 0 is covered by every context, so any
+    /// merge with a set that lacks its entry drops it. No add makes one.
+    pub fn from_parts(entries: BTreeSet<Entry<T>>, context: BTreeMap<u64, u64>) -> Option<OrSet<T>>
+        ensures {
+            elim result [
+                | Some set ↦ set ≡ record { entries = entries; context = context }
+                | None ↦ ¬ (specs.or_set.AreCovered context entries)
+            ]
+        }
+        ensures is_valid { elim result [ Some set ↦ specs.or_set.IsValid T-Ord.cmp set | None ↦ ⊤ ] }
+    {
+        counts::keys_ascend(&context);
+        if !are_covered(&context, &entries) {
+            return None;
+        }
+        Some(OrSet { entries, context })
+    }
+
+    fn add(&mut self, site: u64, value: T) -> Result<(), Overflow>
+        ensures outcome {
+            elim result [
+                | Ok _ ↦ self.new ≡ specs.or_set.added T-Ord.cmp site value self.old
+                | Err _ ↦ (specs.counts.count_of site self.old.context ≡ 2 ^ 64 - 1) × (self.new ≡ self.old)
+            ]
+        }
+    {
+        let Some(count) = counts::count_of(&self.context, site).checked_add(1) else { return Err(Overflow) };
+        self.remove(&value);
+        self.entries.insert(Entry { value, dot: Dot { site, count } });
+        self.context.insert(site, count);
+        Ok(())
+    }
+
+    fn remove(&mut self, value: &T) -> bool
+        ensures was { result ≡ specs.or_set.has_value T-Ord.cmp value.now self.old.entries }
+        ensures removes { self.new ≡ specs.or_set.removed T-Ord.cmp value.now self.old }
+        ensures rises { Ascends (specs.or_set.entry_cmp T-Ord.cmp) self.old.entries }
+    {
+        let gone = entries_of(&self.entries, value);
+        remove_all(&mut self.entries, &gone);
+        !gone.is_empty()
+    }
+}
+
+impl<T: Element + Drop> Merge for OrSet<T> {
+    ghost valid = { specs.or_set.IsValid T-Ord.cmp };
+    ghost join = { specs.or_set.joined T-Ord.cmp };
+
+    fn merge(&mut self, other: &OrSet<T>) {
+        let gone = removed_there(&self.entries, other);
+        remove_all(&mut self.entries, &gone);
+        insert_unseen(&mut self.entries, &self.context, &other.entries);
+        // Any earlier, the merged context would cover the entries that arrive, and refuse them all.
+        counts::merge_counts(&mut self.context, &other.context);
+    }
+}
+
+impl<T: Element + Drop> Replica<OrSet<T>> {
+    /// Takes the place of every entry of the value that this site has seen. On an error, the value is dropped.
+    pub fn add(&mut self, value: T) -> Result<(), Overflow>
+        ensures outcome {
+            elim result [
+                | Ok _ ↦ self.new.state ≡ specs.or_set.added T-Ord.cmp self.old.id value self.old.state
+                | Err _ ↦
+                    (specs.counts.count_of self.old.id self.old.state.context ≡ 2 ^ 64 - 1) × (self.new ≡ self.old)
+            ]
+        }
+        ensures id { self.new.id ≡ self.old.id }
+    {
+        self.state.add(self.id, value)
+    }
+
+    /// Takes out every entry of the value that this site has seen. Says whether there was one.
+    pub fn remove(&mut self, value: &T) -> bool
+        ensures was { result ≡ specs.or_set.has_value T-Ord.cmp value.now self.old.state.entries }
+        ensures removes {
+            self.new ≡ record { id = self.old.id; state = specs.or_set.removed T-Ord.cmp value.now self.old.state }
+        }
+    {
+        self.state.remove(value)
+    }
+}
+
+fn covers(context: &BTreeMap<u64, u64>, dot: Dot) -> bool
+    ensures { result ≡ specs.or_set.covers context.now dot }
+{
+    dot.count <= counts::count_of(context, dot.site)
+}
+
+fn are_covered<T: Element + Drop>(context: &BTreeMap<u64, u64>, entries: &BTreeSet<Entry<T>>) -> bool
+    ensures { (result ≡ true) ↔ specs.or_set.AreCovered context.now entries.now }
+    ensures rises { Ascends (specs.or_set.entry_cmp T-Ord.cmp) entries.now }
+{
+    for entry in entries.iter() {
+        if !covers(context, entry.dot) {
+            return false;
+        }
+    }
+    true
+}
+
+// The loops of `removed_there`, `entries_of` and `insert_unseen` stay apart, since each has an invariant of its own. A
+// shared one would take the test as a closure, which needs a contract too.
+
+/// The entries that the other site has seen and no longer holds.
+fn removed_there<T: Element + Drop>(entries: &BTreeSet<Entry<T>>, other: &OrSet<T>) -> Vec<Entry<T>>
+    ensures { result ≡ specs.or_set.removed_there T-Ord.cmp other.now entries.now }
+    ensures rises { Ascends (specs.or_set.entry_cmp T-Ord.cmp) entries.now }
+{
+    let mut gone = Vec::new();
+    for entry in entries.iter() {
+        if covers(&other.context, entry.dot) && !other.entries.contains(entry) {
+            gone.push(entry.clone());
+        }
+    }
+    gone
+}
+
+/// The entries whose values aren't less. It clones the value, since the end of a set's range is a whole entry.
+fn from_value<'a, T: Element + Drop>(entries: &'a BTreeSet<Entry<T>>, value: &T) -> Range<'a, Entry<T>>
+    ensures { result ≡ keys (specs.or_set.from_value T-Ord.cmp value.now entries.now) }
+    ensures fits { length result < 2 ^ 64 }
+    ensures rises { Ascends (specs.or_set.entry_cmp T-Ord.cmp) entries.now }
+{
+    entries.range(Entry { value: value.clone(), dot: Dot { site: 0, count: 0 } }..)
+}
+
+fn entries_of<T: Element + Drop>(entries: &BTreeSet<Entry<T>>, value: &T) -> Vec<Entry<T>>
+    ensures { result ≡ specs.or_set.entries_of T-Ord.cmp value.now entries.now }
+    ensures rises { Ascends (specs.or_set.entry_cmp T-Ord.cmp) entries.now }
+{
+    let mut found = Vec::new();
+    for entry in from_value(entries, value) {
+        if value.cmp(&entry.value) != Ordering::Equal {
+            break;
+        }
+        found.push(entry.clone());
+    }
+    found
+}
+
+/// Stands in for `BTreeSet::retain`, which isn't total.
+fn remove_all<T: Element + Drop>(entries: &mut BTreeSet<Entry<T>>, gone: &Vec<Entry<T>>)
+    ensures { entries.new ≡ specs.or_set.taken_out (specs.or_set.entry_cmp T-Ord.cmp) gone.now entries.old }
+{
+    for entry in gone {
+        entries.remove(entry);
+    }
+}
+
+fn insert_unseen<T: Element + Drop>(
+    entries: &mut BTreeSet<Entry<T>>,
+    context: &BTreeMap<u64, u64>,
+    others: &BTreeSet<Entry<T>>,
+)
+    ensures { entries.new ≡ specs.or_set.arrived T-Ord.cmp context.now entries.old others.now }
+    ensures rises { Ascends (specs.or_set.entry_cmp T-Ord.cmp) others.now }
+{
+    for entry in others.iter() {
+        if !covers(context, entry.dot) {
+            entries.insert(entry.clone());
+        }
+    }
+}

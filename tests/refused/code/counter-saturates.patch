@@ -1,0 +1,15 @@
+An increment that stops at the largest count and reports success.
+Refused: `counter-impl-GCounter-increment` has goals that its tactic doesn't prove
+Refused: goal returns-clause-outcome
+
+--- a/src/counter.rt
++++ b/src/counter.rt
+@@ -56,7 +56,7 @@
+             ]
+         }
+     {
+-        let Some(count) = counts::count_of(&self.counts, site).checked_add(by) else { return Err(Overflow) };
++        let count = counts::count_of(&self.counts, site).saturating_add(by);
+         self.counts.insert(site, count);
+         Ok(())
+     }

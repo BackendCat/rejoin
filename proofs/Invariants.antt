@@ -1,0 +1,98 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Traits.Iterator.Counted use IsExact
+from Rattle.rejoin.crate.given use
+    counts-merge_counts-given, counts-total-given, or_set-are_covered-given,
+    or_set-entries_of-given, or_set-insert_unseen-given,
+    or_set-remove_all-given, or_set-removed_there-given
+from Rattle.rejoin.crate.proofs.Sets use run_of, unkeyed
+from Rattle.rejoin.specs.Counts use joined, total, valid
+from Rattle.rejoin.specs.OrSet use
+    AreCovered, arrived, entries_of, entry_cmp, removed_there, taken_out
+from Rattle.std.contracts use
+    collections-btree_map-BTreeMap-kept_invariants-Hidden,
+    collections-btree_map-BTreeMap-read-Hidden,
+    collections-btree_set-BTreeSet-kept_invariants-Hidden,
+    collections-btree_set-BTreeSet-read-Hidden
+from std.List use ◌++◌
+from std.Logic use ◌↔◌
+from std.Path use ◌≡◌
+
+-- What is left to merge gives, from here, what the whole gave at the start.
+abbrev pub counts-merge_counts {𝓁} : counts-merge_counts-given {𝓁, _}
+counts-merge_counts = record {
+  loop-site = λ now.
+      (joined now.counts.old now.site-iterator.left ≡ joined now.args.counts.old now.others.now)
+      × valid now.counts.old
+      × IsExact now.site-iterator;
+  loop-site-measure = λ now. now.site-iterator.len;
+}
+
+abbrev pub counts-total {𝓁} : counts-total-given {𝓁, _}
+counts-total = record {
+  loop-count = λ now.
+      (now.sum + total now.count-iterator.left ≡ total now.counts.now)
+      × (now.sum + now.count-iterator.len * (2 ^ 64 - 1) ≤ now.len * (2 ^ 64 - 1))
+      × (now.len < 2 ^ 63)
+      × IsExact now.count-iterator;
+  loop-count-measure = λ now. now.count-iterator.len;
+}
+
+abbrev pub or_set-are_covered {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → or_set-are_covered-given {𝓁, _} g
+or_set-are_covered g = record {
+  loop-entry = λ now.
+      (AreCovered now.context.now (unkeyed now.entry-iterator.left)
+        ↔ AreCovered now.context.now now.entries.now)
+      × IsExact now.entry-iterator;
+}
+
+abbrev pub or_set-removed_there {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → or_set-removed_there-given {𝓁, _} g
+or_set-removed_there g = record {
+  loop-entry = λ now.
+      (now.gone ++ removed_there g.T-Ord.cmp now.other.now (unkeyed now.entry-iterator.left)
+        ≡ removed_there g.T-Ord.cmp now.other.now now.entries.now)
+      × IsExact now.entry-iterator;
+}
+
+abbrev pub or_set-entries_of {𝓁} :
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → or_set-entries_of-given {𝓁, _} g
+or_set-entries_of g = record {
+  loop-entry = λ now.
+      now.found ++ run_of g.T-Ord.cmp now.value.now now.entry-iterator
+      ≡ entries_of g.T-Ord.cmp now.value.now now.entries.now;
+}
+
+abbrev pub or_set-remove_all {𝓁} :
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → or_set-remove_all-given {𝓁, _} g
+or_set-remove_all g = record {
+  loop-entry = λ now.
+      taken_out (entry_cmp g.T-Ord.cmp) now.entry-iterator now.entries.old
+      ≡ taken_out (entry_cmp g.T-Ord.cmp) now.gone.now now.args.entries.old;
+}
+
+abbrev pub or_set-insert_unseen {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → or_set-insert_unseen-given {𝓁, _} g
+or_set-insert_unseen g = record {
+  loop-entry = λ now.
+      (arrived g.T-Ord.cmp now.context.now now.entries.old (unkeyed now.entry-iterator.left)
+        ≡ arrived g.T-Ord.cmp now.context.now now.args.entries.old now.others.now)
+      × IsExact now.entry-iterator;
+}

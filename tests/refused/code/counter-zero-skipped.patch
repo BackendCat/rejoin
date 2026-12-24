@@ -1,0 +1,16 @@
+A merge that skips a zero, so one side keeps an entry that the other lacks.
+Refused: `counts-merge_counts` has goals that its tactic doesn't prove
+Refused: goal loop-site-preserved
+
+--- a/src/counts.rt
++++ b/src/counts.rt
+@@ -22,6 +22,9 @@
+     // Only a call says that a map's keys ascend, and `others` may be empty.
+     counts.len();
+     for (site, count) in others.iter() {
++        if *count == 0 {
++            continue;
++        }
+         let own = count_of(counts, *site);
+         counts.insert(*site, own.max(*count));
+     }

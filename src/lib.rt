@@ -1,0 +1,19 @@
+//! Values that several sites edit apart and merge later. Sites that have seen the same updates hold equal states.
+
+#![total]
+#![targets("x86_64-linux")]
+
+mod counter;
+mod counts;
+mod merge;
+mod or_set;
+mod register;
+mod replica;
+#[cfg(test)]
+mod tests;
+
+pub use counter::{GCounter, PnCounter};
+pub use merge::{Element, Merge};
+pub use or_set::{Dot, Entry, OrSet};
+pub use register::{LwwRegister, Written};
+pub use replica::{Overflow, Replica};

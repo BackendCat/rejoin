@@ -1,0 +1,14 @@
+A merge that takes an entry that the other lacks for a removed one, so new entries vanish.
+Refused: holds-joined set_histories
+
+--- a/specs/OrSet.antt
++++ b/specs/OrSet.antt
+@@ -66,7 +66,7 @@
+ 
+   -- Of one site's entries, those that the other has too or has never seen.
+   abbrev pub surviving : (other : State T) → Entries T → Entries T
+-  surviving other = kept λ it. holds other it.0 || not (covers other.context it.0.dot)
++  surviving other = kept λ it. holds other it.0
+ 
+   -- The other's entries that this site has never seen go in, one at a time as in the loop of `merge`.
+   abbrev pub arrived : (context : Counts) → Entries T → Entries T → Entries T

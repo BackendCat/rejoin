@@ -1,0 +1,15 @@
+A merge that compares the times alone, so two writes of one time never agree.
+Refused: `register-impl-Merge-for-LwwRegister-T-merge` has goals that its tactic doesn't prove
+Refused: goal returns-then-time-time
+
+--- a/src/register.rt
++++ b/src/register.rt
+@@ -57,7 +57,7 @@
+     fn merge(&mut self, other: &LwwRegister<T>) {
+         let Some(theirs) = &other.written else { return };
+         if let Some(ours) = &self.written
+-            && theirs.cmp(ours) == Ordering::Less
++            && theirs.time <= ours.time
+         {
+             return;
+         }

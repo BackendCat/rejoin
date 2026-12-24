@@ -1,0 +1,725 @@
+-- Merging sets is a semilattice, each update moves its set up, an add wins, and a removal stays.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, nat_total, then_total, total_on
+from Rattle.core.specs.Traits.Cmp use
+    Equal, Greater, IsTotalOrder, Less, Ordering, and_then, is_eq, nat_cmp
+use Rattle.rejoin.specs.Counts as counts
+from Rattle.rejoin.specs.Counts use Counts, count_of, or_zero
+from Rattle.rejoin.specs.Lemmas.Convergence use reached-valid
+use Rattle.rejoin.specs.Lemmas.Counts as counts_lemmas
+from Rattle.rejoin.specs.Lemmas.Entries use
+    ascends-ext, inserted-ascends, kept-ascends, lookup-kept, none-above
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact, both-tie, nat_exact
+from Rattle.rejoin.specs.OrSet use
+    AreCovered, Dot, Entries, Entry, IsValid, Present, Removed, State, Status, Unseen, added,
+    arrived, covers, entry_cmp, has_value, holds, inserted, joined, kept, removed, status,
+    surviving, without
+from Rattle.rejoin.specs.Semilattice use IsSemilattice, Reached, updates
+from Rattle.std.specs.Collections.BTree use Ascends, is_some, lookup, pick
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from native.Bool use leb
+from std.Bool use Bool, cond, false, false≢true, not, true, true≢false, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- For one entry, a merge is the maximum in a chain of three.
+abbrev pub later : Status → Status → Status
+later Unseen other = other
+later Present Unseen = Present
+later Present Present = Present
+later Present Removed = Removed
+later Removed _ = Removed
+
+pub later-commutes : (x y : Status) → later x y ≡ later y x
+later-commutes Unseen Unseen = refl
+later-commutes Unseen Present = refl
+later-commutes Unseen Removed = refl
+later-commutes Present Unseen = refl
+later-commutes Present Present = refl
+later-commutes Present Removed = refl
+later-commutes Removed Unseen = refl
+later-commutes Removed Present = refl
+later-commutes Removed Removed = refl
+
+pub later-associates : (x y z : Status) → later (later x y) z ≡ later x (later y z)
+later-associates Unseen _ _ = refl
+later-associates Present Unseen _ = refl
+later-associates Present Present Unseen = refl
+later-associates Present Present Present = refl
+later-associates Present Present Removed = refl
+later-associates Present Removed _ = refl
+later-associates Removed _ _ = refl
+
+pub later-repeats : (x : Status) → later x x ≡ x
+later-repeats Unseen = refl
+later-repeats Present = refl
+later-repeats Removed = refl
+
+pub covers-joined : (one other : Counts)
+    → counts.valid one
+    → counts.valid other
+    → (dot : Dot) → covers (counts.joined one other) dot ≡ (covers one dot || covers other dot)
+covers-joined one other rises rises_too dot =
+    ap (λ it. leb dot.count (or_zero it))
+      (counts_lemmas.lookup-joined dot.site one other rises rises_too)
+    ∙ greatest_covers (counts_lemmas.find dot.site one) (counts_lemmas.find dot.site other)
+  where
+    greatest_covers : (x y : Option ℕ)
+        → leb dot.count (or_zero (counts_lemmas.greater x y))
+          ≡ (leb dot.count (or_zero x) || leb dot.count (or_zero y))
+    greatest_covers none none = grind
+    greatest_covers none (some _) = grind
+    greatest_covers (some _) none = grind
+    greatest_covers (some _) (some _) = grind
+
+mod _ {T : Type 0} {value_cmp : T → T → Ordering} (order : IsTotalOrder value_cmp)
+    (exact : IsExact value_cmp) where
+  pub entry-total : IsTotalOrder (entry_cmp value_cmp)
+  entry-total = then_total (total_on (λ it. it.value) order) (
+      then_total (total_on (λ it. it.dot.site) nat_total) (total_on (λ it. it.dot.count) nat_total))
+
+  pub entry-exact : IsExact (entry_cmp value_cmp)
+  entry-exact x y tie =
+      let (value, rest) =
+        both-tie (value_cmp x.value y.value)
+          (and_then (nat_cmp x.dot.site y.dot.site) (nat_cmp x.dot.count y.dot.count)) tie in
+      let (site, count) =
+        both-tie (nat_cmp x.dot.site y.dot.site) (nat_cmp x.dot.count y.dot.count) rest in
+      λ i. record {
+        value = exact x.value y.value value i;
+        dot = record {
+          site = nat_exact x.dot.site y.dot.site site i;
+          count = nat_exact x.dot.count y.dot.count count i;
+        };
+      }
+
+  abbrev pub has : Entry T → Entries T → Bool
+  has entry list = is_some (lookup (entry_cmp value_cmp entry) list)
+
+  abbrev pub Rises : Entries T → Type 0
+  Rises = Ascends (entry_cmp value_cmp)
+
+  pub has-kept : (keep : Entry T → Bool) (entry : Entry T) (list : Entries T)
+      → Rises list
+      → has entry (kept (λ it. keep it.0) list) ≡ (has entry list && keep entry)
+  has-kept keep entry list rises =
+      ap is_some (lookup-kept entry-total entry-exact keep entry list rises)
+      ∙ by_test (keep entry) (lookup (entry_cmp value_cmp entry) list)
+    where
+      by_test : (passes : Bool) (found : Option (Unit {0}))
+          → is_some (cond passes found none) ≡ (is_some found && passes)
+      by_test true none = refl
+      by_test true (some _) = refl
+      by_test false none = refl
+      by_test false (some _) = refl
+
+  pub has-inserted : (new entry : Entry T) (list : Entries T)
+      → Rises list
+      → has entry (inserted value_cmp new list)
+        ≡ (is_eq (entry_cmp value_cmp entry new) || has entry list)
+  has-inserted new entry list rises =
+      ap is_some (lookup-inserted entry-total new tt entry list rises)
+      ∙ by_test (is_eq (entry_cmp value_cmp entry new))
+    where
+      by_test : (same : Bool)
+          → is_some (cond same (some tt) (lookup (entry_cmp value_cmp entry) list))
+            ≡ (same || has entry list)
+      by_test true = refl
+      by_test false = refl
+
+  arrived-ascends : (context : Counts) (more list : Entries T)
+      → Rises list
+      → Rises (arrived value_cmp context list more)
+  arrived-ascends _ [] _ rises = rises
+  arrived-ascends context (first ∷ rest) list rises =
+      arrived-ascends context rest _ (by_test (covers context first.0.dot))
+    where
+      by_test : (seen : Bool) → Rises (cond seen list (inserted value_cmp first.0 list))
+      by_test true = rises
+      by_test false = inserted-ascends entry-total first.0 tt list rises
+
+  has-arrived : (context : Counts) (more list : Entries T)
+      → Rises list
+      → Rises more
+      → (entry : Entry T)
+      → has entry (arrived value_cmp context list more)
+        ≡ (has entry list || (has entry more && not (covers context entry.dot)))
+  has-arrived _ [] list _ _ entry = by_test (has entry list)
+    where
+      by_test : (found : Bool) → found ≡ (found || false)
+      by_test true = refl
+      by_test false = refl
+  has-arrived context (first ∷ rest) list rises rises_too entry =
+      by_cover (covers context first.0.dot) refl
+        λ next rises_next. has-arrived context rest next rises_next rises_too.1 entry
+    where
+      place : Ordering
+      place = entry_cmp value_cmp entry first.0
+
+      missing : (place ≡ Less) ⊎ (place ≡ Equal) → has entry rest ≡ false
+      missing at = ap is_some (none-above entry-total entry first.0 rest at rises_too.0)
+
+      same_cover : place ≡ Equal → covers context entry.dot ≡ covers context first.0.dot
+      same_cover is = ap (λ it. covers context it.dot) (entry-exact entry first.0 is)
+
+      skipped : (at : Ordering)
+          → place ≡ at
+          → covers context first.0.dot ≡ true
+          → (has entry list || (has entry rest && not (covers context entry.dot))) ≡ (
+              has entry list
+              || (is_some (pick at none (some tt) (lookup (entry_cmp value_cmp entry) rest))
+                  && not (covers context entry.dot)))
+      skipped Less is _ = grind_qf only (missing (inl is))
+      skipped Equal is seen = grind_qf only (missing (inr is), same_cover is, seen)
+      skipped Greater _ _ = refl
+
+      taken : (at : Ordering)
+          → place ≡ at
+          → covers context first.0.dot ≡ false
+          → ((is_eq at || has entry list) || (has entry rest && not (covers context entry.dot))) ≡ (
+              has entry list
+              || (is_some (pick at none (some tt) (lookup (entry_cmp value_cmp entry) rest))
+                  && not (covers context entry.dot)))
+      taken Less is _ = grind_qf only (missing (inl is))
+      taken Equal is unseen = grind_qf only (same_cover is, unseen)
+      taken Greater _ _ = refl
+
+      Holds : Entries T → Entries T → Type 0
+      Holds next left =
+          has entry (arrived value_cmp context next left)
+          ≡ (has entry next || (has entry left && not (covers context entry.dot)))
+
+      by_cover : (seen : Bool)
+          → covers context first.0.dot ≡ seen
+          → ((next : Entries T) → Rises next → Holds next rest)
+          → has entry
+              (arrived value_cmp context (cond seen list (inserted value_cmp first.0 list)) rest)
+            ≡ (has entry list || (has entry (first ∷ rest) && not (covers context entry.dot)))
+      by_cover true seen later = later list rises ∙ skipped place refl seen
+      by_cover false unseen later =
+          later (inserted value_cmp first.0 list)
+            (inserted-ascends entry-total first.0 tt list rises)
+          ∙ ap (λ it. it || (has entry rest && not (covers context entry.dot)))
+              (has-inserted first.0 entry list rises)
+          ∙ taken place refl unseen
+
+  pub covered-if-each : (context : Counts) (list : Entries T)
+      → AreCovered context list
+      → (entry : Entry T) → has entry list ≡ true
+      → covers context entry.dot ≡ true
+  covered-if-each _ [] _ _ held = absurd (false≢true held)
+  covered-if-each context (first ∷ rest) each entry held =
+      by_place (entry_cmp value_cmp entry first.0) refl held
+        (covered-if-each context rest each.1 entry)
+    where
+      by_place : (place : Ordering)
+          → entry_cmp value_cmp entry first.0 ≡ place
+          → is_some (pick place none (some first.1) (lookup (entry_cmp value_cmp entry) rest))
+            ≡ true
+          → (has entry rest ≡ true → covers context entry.dot ≡ true)
+          → covers context entry.dot ≡ true
+      by_place Less _ held _ = absurd (false≢true held)
+      by_place Equal is _ _ =
+          ap (λ it. covers context it.dot) (entry-exact entry first.0 is) ∙ each.0
+      by_place Greater _ held later = later held
+
+  pub each-if-covered : (context : Counts) (list : Entries T)
+      → Rises list
+      → ((entry : Entry T) → has entry list ≡ true → covers context entry.dot ≡ true)
+      → AreCovered context list
+  each-if-covered _ [] _ _ = tt
+  each-if-covered context (first ∷ rest) rises covered =
+      (covered first.0 (
+          ap
+            (λ it.
+              is_some (pick it none (some first.1) (lookup (entry_cmp value_cmp first.0) rest)))
+            (equals_itself entry-total first.0)),
+        each-if-covered context rest rises.1 λ entry held.
+          covered entry (still_held entry (entry_cmp value_cmp entry first.0) refl held))
+    where
+      still_held : (entry : Entry T) (place : Ordering)
+          → entry_cmp value_cmp entry first.0 ≡ place
+          → has entry rest ≡ true
+          → is_some (pick place none (some first.1) (lookup (entry_cmp value_cmp entry) rest))
+            ≡ true
+      still_held entry Less is held = absurd (false≢true
+            (sym (ap is_some (none-above entry-total entry first.0 rest (inl is) rises.0)) ∙ held))
+      still_held _ Equal _ _ = refl
+      still_held _ Greater _ held = held
+
+  pub holds-joined : (one other : State T)
+      → IsValid value_cmp one
+      → IsValid value_cmp other
+      → (entry : Entry T)
+      → holds value_cmp (joined value_cmp one other) entry ≡ (
+          (holds value_cmp one entry
+            && (holds value_cmp other entry || not (covers other.context entry.dot)))
+          || (holds value_cmp other entry && not (covers one.context entry.dot)))
+  holds-joined one other fine fine_too entry =
+      let keep : Entry T → Bool =
+        λ it. holds value_cmp other it || not (covers other.context it.dot) in
+      has-arrived one.context other.entries (surviving value_cmp other one.entries)
+        (kept-ascends (λ it. keep it.0) one.entries fine.ascends) fine_too.ascends entry
+      ∙ ap (λ it. it || (holds value_cmp other entry && not (covers one.context entry.dot)))
+          (has-kept keep entry one.entries fine.ascends)
+
+  pub status-joined : (one other : State T)
+      → IsValid value_cmp one
+      → IsValid value_cmp other
+      → (entry : Entry T)
+      → status value_cmp (joined value_cmp one other) entry
+        ≡ later (status value_cmp one entry) (status value_cmp other entry)
+  status-joined one other fine fine_too entry =
+      rw (holds-joined one other fine fine_too entry,
+          covers-joined one.context other.context fine.counts_ascend fine_too.counts_ascend
+            entry.dot)
+        (by_case (holds value_cmp one entry) (holds value_cmp other entry)
+          (covers one.context entry.dot) (covers other.context entry.dot) (fine.covered entry)
+          (fine_too.covered entry))
+    where
+      by_case : (in_one in_other seen_one seen_other : Bool)
+          → (in_one ≡ true → seen_one ≡ true)
+          → (in_other ≡ true → seen_other ≡ true)
+          → cond
+              ((in_one && (in_other || not seen_other)) || (in_other && not seen_one))
+              Present
+              (cond (seen_one || seen_other) Removed Unseen)
+            ≡ later
+                (cond in_one Present (cond seen_one Removed Unseen))
+                (cond in_other Present (cond seen_other Removed Unseen))
+      by_case true _ false _ covered _ = absurd (false≢true (covered refl))
+      by_case _ true _ false _ covered = absurd (false≢true (covered refl))
+      by_case true true true true _ _ = refl
+      by_case true false true true _ _ = refl
+      by_case true false true false _ _ = refl
+      by_case false true true true _ _ = refl
+      by_case false true false true _ _ = refl
+      by_case false false true _ _ _ = refl
+      by_case false false false true _ _ = refl
+      by_case false false false false _ _ = refl
+
+  pub state-ext : (one other : State T)
+      → IsValid value_cmp one
+      → IsValid value_cmp other
+      → ((entry : Entry T) → status value_cmp one entry ≡ status value_cmp other entry)
+      → one.context ≡ other.context
+      → one ≡ other
+  state-ext one other fine fine_too same contexts i = record {
+    entries = entries i;
+    context = contexts i;
+  }
+    where
+      is_present : Status → Bool
+      is_present Unseen = false
+      is_present Present = true
+      is_present Removed = false
+
+      reads :
+          (found seen : Bool) → is_present (cond found Present (cond seen Removed Unseen)) ≡ found
+      reads true _ = refl
+      reads false true = refl
+      reads false false = refl
+
+      only_unit : (x y : Option (Unit {0})) → is_some x ≡ is_some y → x ≡ y
+      only_unit none none _ = refl
+      only_unit none (some _) e = absurd (false≢true e)
+      only_unit (some _) none e = absurd (true≢false e)
+      only_unit (some _) (some _) _ = refl
+
+      entries : one.entries ≡ other.entries
+      entries =
+          ascends-ext entry-total entry-exact one.entries other.entries fine.ascends
+            fine_too.ascends
+            λ entry. only_unit _ _ (
+              sym (reads (holds value_cmp one entry) (covers one.context entry.dot))
+              ∙ ap is_present (same entry)
+              ∙ reads (holds value_cmp other entry) (covers other.context entry.dot))
+
+  pub joined-valid : (one other : State T)
+      → IsValid value_cmp one
+      → IsValid value_cmp other
+      → IsValid value_cmp (joined value_cmp one other)
+  joined-valid one other fine fine_too = record {
+    ascends = arrived-ascends one.context other.entries (surviving value_cmp other one.entries) (
+        kept-ascends (λ it. holds value_cmp other it.0 || not (covers other.context it.0.dot))
+          one.entries fine.ascends);
+    counts_ascend = counts_lemmas.joined-valid one.context other.context fine.counts_ascend;
+    covered = λ entry found.
+        covers-joined one.context other.context fine.counts_ascend fine_too.counts_ascend entry.dot
+        ∙ by_case (holds value_cmp one entry) (holds value_cmp other entry)
+            (covers one.context entry.dot) (covers other.context entry.dot) (fine.covered entry)
+            (fine_too.covered entry) (sym (holds-joined one other fine fine_too entry) ∙ found);
+  }
+    where
+      by_case : (in_one in_other seen_one seen_other : Bool)
+          → (in_one ≡ true → seen_one ≡ true)
+          → (in_other ≡ true → seen_other ≡ true)
+          → ((in_one && (in_other || not seen_other)) || (in_other && not seen_one)) ≡ true
+          → (seen_one || seen_other) ≡ true
+      by_case _ _ true _ _ _ _ = refl
+      by_case _ _ false true _ _ _ = refl
+      by_case true _ false false covered _ _ = covered refl
+      by_case false true false false _ covered _ = covered refl
+      by_case false false false false _ _ found = found
+
+  pub laws : IsSemilattice (IsValid value_cmp) (joined value_cmp)
+  laws = record {
+    closed = joined-valid;
+    commutes = λ x y vx vy.
+        state-ext _ _ (joined-valid x y vx vy) (joined-valid y x vy vx)
+          (λ entry.
+            status-joined x y vx vy entry
+            ∙ later-commutes (status value_cmp x entry) (status value_cmp y entry)
+            ∙ sym (status-joined y x vy vx entry))
+          (counts_lemmas.laws.commutes x.context y.context vx.counts_ascend vy.counts_ascend);
+    associates = λ x y z vx vy vz.
+        let xy = joined-valid x y vx vy in
+        let yz = joined-valid y z vy vz in
+        state-ext _ _ (joined-valid (joined value_cmp x y) z xy vz)
+          (joined-valid x (joined value_cmp y z) vx yz)
+          (λ entry.
+            status-joined (joined value_cmp x y) z xy vz entry
+            ∙ ap (λ it. later it (status value_cmp z entry)) (status-joined x y vx vy entry)
+            ∙ later-associates (status value_cmp x entry) (status value_cmp y entry)
+                (status value_cmp z entry)
+            ∙ ap (later (status value_cmp x entry)) (sym (status-joined y z vy vz entry))
+            ∙ sym (status-joined x (joined value_cmp y z) vx yz entry))
+          (counts_lemmas.laws.associates x.context y.context z.context vx.counts_ascend
+            vy.counts_ascend vz.counts_ascend);
+    repeats = λ x vx.
+        state-ext _ _ (joined-valid x x vx vx) vx
+          (λ entry. status-joined x x vx vx entry ∙ later-repeats (status value_cmp x entry))
+          (counts_lemmas.laws.repeats x.context vx.counts_ascend);
+  }
+
+  covers-above : (below above : Counts)
+      → counts.valid below
+      → counts.valid above
+      → counts.joined below above ≡ above
+      → (dot : Dot) → covers below dot ≡ true
+      → covers above dot ≡ true
+  covers-above below above rises rises_too is_above dot seen =
+      ap (λ it. covers it dot) (sym is_above)
+      ∙ covers-joined below above rises rises_too dot
+      ∙ ap (λ it. it || covers above dot) seen
+
+  -- A state is above another if it covers as much, and holds only what the other holds or has never seen.
+  above-if : (state next : State T)
+      → IsValid value_cmp state
+      → IsValid value_cmp next
+      → counts.joined state.context next.context ≡ next.context
+      → ((entry : Entry T)
+          → holds value_cmp next entry ≡ true
+          → (holds value_cmp state entry ≡ true) ⊎ (covers state.context entry.dot ≡ false))
+      → joined value_cmp state next ≡ next
+  above-if state next fine fine_too grows known =
+      state-ext _ _ (joined-valid state next fine fine_too) fine_too
+        (λ entry.
+          status-joined state next fine fine_too entry
+          ∙ by_case (holds value_cmp state entry) (holds value_cmp next entry)
+              (covers state.context entry.dot) (covers next.context entry.dot) (fine.covered entry)
+              (covers-above state.context next.context fine.counts_ascend fine_too.counts_ascend
+                grows entry.dot)
+              (known entry))
+        grows
+    where
+      by_case : (in_state in_next seen seen_next : Bool)
+          → (in_state ≡ true → seen ≡ true)
+          → (seen ≡ true → seen_next ≡ true)
+          → (in_next ≡ true → (in_state ≡ true) ⊎ (seen ≡ false))
+          → later
+              (cond in_state Present (cond seen Removed Unseen))
+              (cond in_next Present (cond seen_next Removed Unseen))
+            ≡ cond in_next Present (cond seen_next Removed Unseen)
+      by_case true _ false _ covered _ _ = absurd (false≢true (covered refl))
+      by_case _ _ true false _ grown _ = absurd (false≢true (grown refl))
+      by_case true true true true _ _ _ = refl
+      by_case true false true true _ _ _ = refl
+      by_case false true true true _ _ known =
+          absurd (elim (known refl) [ inl held ↦ false≢true held | inr unseen ↦ true≢false unseen ])
+      by_case false false true true _ _ _ = refl
+      by_case false _ false _ _ _ _ = refl
+
+  -- The entry that an add makes.
+  abbrev pub new_entry : ℕ → T → State T → Entry T
+  new_entry site value state = record {
+    value = value;
+    dot = record { site = site; count = count_of site state.context + 1 };
+  }
+
+  pub without-ascends : (value : T) (state : State T)
+      → IsValid value_cmp state
+      → Rises (without value_cmp value state.entries)
+  without-ascends value state fine =
+      kept-ascends (λ it. not (is_eq (value_cmp value it.0.value))) state.entries fine.ascends
+
+  pub holds-removed : (value : T) (state : State T)
+      → IsValid value_cmp state
+      → (entry : Entry T)
+      → holds value_cmp (removed value_cmp value state) entry
+        ≡ (holds value_cmp state entry && not (is_eq (value_cmp value entry.value)))
+  holds-removed value state fine entry =
+      has-kept (λ it. not (is_eq (value_cmp value it.value))) entry state.entries fine.ascends
+
+  held-before : (value : T) (state : State T)
+      → IsValid value_cmp state
+      → (entry : Entry T) → holds value_cmp (removed value_cmp value state) entry ≡ true
+      → holds value_cmp state entry ≡ true
+  held-before value state fine entry held =
+      first_of_both (holds value_cmp state entry)
+        (sym (holds-removed value state fine entry) ∙ held)
+    where
+      first_of_both : (first : Bool) {second : Bool} → (first && second) ≡ true → first ≡ true
+      first_of_both true _ = refl
+      first_of_both false both = both
+
+  -- What an add holds is its own entry or was held before.
+  held-after-add : (site : ℕ) (value : T) (state : State T)
+      → IsValid value_cmp state
+      → (entry : Entry T) → holds value_cmp (added value_cmp site value state) entry ≡ true
+      → (entry ≡ new_entry site value state) ⊎ (holds value_cmp state entry ≡ true)
+  held-after-add site value state fine entry held = by_place (entry_cmp value_cmp entry new) refl (
+      sym (
+        has-inserted new entry (without value_cmp value state.entries)
+          (without-ascends value state fine))
+      ∙ held)
+    where
+      new : Entry T
+      new = new_entry site value state
+
+      by_place : (place : Ordering)
+          → entry_cmp value_cmp entry new ≡ place
+          → (is_eq place || holds value_cmp (removed value_cmp value state) entry) ≡ true
+          → (entry ≡ new) ⊎ (holds value_cmp state entry ≡ true)
+      by_place Less _ old = inr (held-before value state fine entry old)
+      by_place Equal is _ = inl (entry-exact entry new is)
+      by_place Greater _ old = inr (held-before value state fine entry old)
+
+  pub added-at-most : (site : ℕ) (value : T) (state : State T)
+      → IsValid value_cmp state
+      → IsValid value_cmp (added value_cmp site value state)
+        × (joined value_cmp state (added value_cmp site value state)
+            ≡ added value_cmp site value state)
+  added-at-most site value state fine = (is_valid, above-if state after fine is_valid grows known)
+    where
+      count : ℕ
+      count = count_of site state.context + 1
+
+      after : State T
+      after = added value_cmp site value state
+
+      counts_ascend : counts.valid after.context
+      counts_ascend = counts_lemmas.stored-valid site count state.context fine.counts_ascend
+
+      grows : counts.joined state.context after.context ≡ after.context
+      grows = counts_lemmas.stored-at-most site count state.context fine.counts_ascend omega
+
+      stored_count : count_of site after.context ≡ count
+      stored_count = counts_lemmas.count-stored site count state.context fine.counts_ascend
+
+      is_valid : IsValid value_cmp after
+      is_valid = record {
+        ascends =
+            inserted-ascends entry-total (new_entry site value state) tt
+              (without value_cmp value state.entries) (without-ascends value state fine);
+        counts_ascend = counts_ascend;
+        covered = λ entry held. elim (held-after-add site value state fine entry held) [
+          | inl new ↦ ap (λ it. covers after.context it.dot) new ∙ grind only stored_count
+          | inr old ↦
+              covers-above state.context after.context fine.counts_ascend counts_ascend grows
+                entry.dot (fine.covered entry old)
+        ];
+      }
+
+      known : (entry : Entry T)
+          → holds value_cmp after entry ≡ true
+          → (holds value_cmp state entry ≡ true) ⊎ (covers state.context entry.dot ≡ false)
+      known entry held = elim (held-after-add site value state fine entry held) [
+        | inl new ↦ inr (ap (λ it. covers state.context it.dot) new ∙ grind)
+        | inr old ↦ inl old
+      ]
+
+  pub removed-at-most : (value : T) (state : State T)
+      → IsValid value_cmp state
+      → IsValid value_cmp (removed value_cmp value state)
+        × (joined value_cmp state (removed value_cmp value state) ≡ removed value_cmp value state)
+  removed-at-most value state fine = (is_valid,
+      above-if state (removed value_cmp value state) fine is_valid
+        (counts_lemmas.laws.repeats state.context fine.counts_ascend)
+        λ entry held. inl (held-before value state fine entry held))
+    where
+      is_valid : IsValid value_cmp (removed value_cmp value state)
+      is_valid = record {
+        ascends = without-ascends value state fine;
+        counts_ascend = fine.counts_ascend;
+        covered = λ entry held. fine.covered entry (held-before value state fine entry held);
+      }
+
+  pub value-of-held : (value : T) (entry : Entry T) (list : Entries T)
+      → value_cmp value entry.value ≡ Equal
+      → has entry list ≡ true
+      → has_value value_cmp value list ≡ true
+  value-of-held _ _ [] _ held = held
+  value-of-held value entry (first ∷ rest) tie held =
+      by_place (entry_cmp value_cmp entry first.0) refl held (value-of-held value entry rest tie)
+    where
+      either : (first_one : Bool) → (first_one || true) ≡ true
+      either true = refl
+      either false = refl
+
+      by_place : (place : Ordering)
+          → entry_cmp value_cmp entry first.0 ≡ place
+          → is_some (pick place none (some first.1) (lookup (entry_cmp value_cmp entry) rest))
+            ≡ true
+          → (has entry rest ≡ true → has_value value_cmp value rest ≡ true)
+          → has_value value_cmp value (first ∷ rest) ≡ true
+      by_place Less _ held _ = absurd (false≢true held)
+      by_place Equal is _ _ =
+          ap (λ it. is_eq (value_cmp value it.value) || has_value value_cmp value rest)
+            (sym (entry-exact entry first.0 is))
+          ∙ ap (λ it. is_eq it || has_value value_cmp value rest) tie
+      by_place Greater _ held later =
+          ap (λ it. is_eq (value_cmp value first.0.value) || it) (later held)
+          ∙ either (is_eq (value_cmp value first.0.value))
+
+  pub no-value : (value : T) (list : Entries T)
+      → Rises list
+      → ((entry : Entry T) → value_cmp value entry.value ≡ Equal → has entry list ≡ false)
+      → has_value value_cmp value list ≡ false
+  no-value _ [] _ _ = refl
+  no-value value (first ∷ rest) rises lacks =
+      by_place (value_cmp value first.0.value) refl
+      ∙ no-value value rest rises.1
+          λ entry tie. in_rest entry (entry_cmp value_cmp entry first.0) refl (lacks entry tie)
+    where
+      by_place : (place : Ordering)
+          → value_cmp value first.0.value ≡ place
+          → (is_eq place || has_value value_cmp value rest) ≡ has_value value_cmp value rest
+      by_place Less _ = refl
+      by_place Equal tie = absurd (true≢false (
+            ap
+              (λ it.
+                is_some (pick it none (some first.1) (lookup (entry_cmp value_cmp first.0) rest)))
+              (sym (equals_itself entry-total first.0))
+            ∙ lacks first.0 tie))
+      by_place Greater _ = refl
+
+      in_rest : (entry : Entry T) (place : Ordering)
+          → entry_cmp value_cmp entry first.0 ≡ place
+          → is_some (pick place none (some first.1) (lookup (entry_cmp value_cmp entry) rest))
+            ≡ false
+          → has entry rest ≡ false
+      in_rest entry Less is _ =
+          ap is_some (none-above entry-total entry first.0 rest (inl is) rises.0)
+      in_rest _ Equal _ held = absurd (true≢false held)
+      in_rest _ Greater _ lacking = lacking
+
+  -- An add survives a merge with any state that has not seen it, whatever that state removed.
+  pub add-wins : (site : ℕ) (value : T) (state other : State T)
+      → IsValid value_cmp state
+      → IsValid value_cmp other
+      → count_of site other.context ≤ count_of site state.context
+      → has_value value_cmp value
+          (joined value_cmp (added value_cmp site value state) other).entries
+        ≡ true
+  add-wins site value state other fine fine_too unseen =
+      value-of-held value new (joined value_cmp after other).entries (equals_itself order value) (
+        holds-joined after other (added-at-most site value state fine).0 fine_too new
+        ∙ by_case (holds value_cmp after new) (holds value_cmp other new)
+            (covers other.context new.dot) (covers after.context new.dot) is_held
+            (fine_too.covered new) grind)
+    where
+      new : Entry T
+      new = new_entry site value state
+
+      after : State T
+      after = added value_cmp site value state
+
+      is_held : holds value_cmp after new ≡ true
+      is_held =
+          has-inserted new new (without value_cmp value state.entries)
+            (without-ascends value state fine)
+          ∙ ap (λ it. is_eq it || has new (without value_cmp value state.entries))
+              (equals_itself entry-total new)
+
+      by_case : (in_after in_other seen_other seen_after : Bool)
+          → in_after ≡ true
+          → (in_other ≡ true → seen_other ≡ true)
+          → seen_other ≡ false
+          → ((in_after && (in_other || not seen_other)) || (in_other && not seen_after)) ≡ true
+      by_case false _ _ _ held _ _ = absurd (false≢true held)
+      by_case true _ true _ _ _ unseen = absurd (true≢false unseen)
+      by_case true true false _ _ _ _ = refl
+      by_case true false false _ _ _ _ = refl
+
+  -- A removal survives a merge with any state whose entries for that value it had seen.
+  pub removal-stays : (value : T) (state other : State T)
+      → IsValid value_cmp state
+      → IsValid value_cmp other
+      → ((entry : Entry T)
+          → value_cmp value entry.value ≡ Equal
+          → holds value_cmp other entry ≡ true
+          → covers state.context entry.dot ≡ true)
+      → has_value value_cmp value (joined value_cmp (removed value_cmp value state) other).entries
+        ≡ false
+  removal-stays value state other fine fine_too seen =
+      no-value value (joined value_cmp after other).entries
+        (joined-valid after other is_valid fine_too).ascends
+        λ entry tie.
+          holds-joined after other is_valid fine_too entry
+          ∙ by_case (holds value_cmp after entry) (holds value_cmp other entry)
+              (covers other.context entry.dot) (covers state.context entry.dot) (is_gone entry tie)
+              (seen entry tie)
+    where
+      after : State T
+      after = removed value_cmp value state
+
+      is_valid : IsValid value_cmp after
+      is_valid = (removed-at-most value state fine).0
+
+      is_gone : (entry : Entry T)
+          → value_cmp value entry.value ≡ Equal
+          → holds value_cmp after entry ≡ false
+      is_gone entry tie =
+          holds-removed value state fine entry
+          ∙ ap (λ it. holds value_cmp state entry && not (is_eq it)) tie
+          ∙ neither (holds value_cmp state entry)
+        where
+          neither : (first : Bool) → (first && false) ≡ false
+          neither true = refl
+          neither false = refl
+
+      by_case : (in_after in_other seen_other seen_state : Bool)
+          → in_after ≡ false
+          → (in_other ≡ true → seen_state ≡ true)
+          → ((in_after && (in_other || not seen_other)) || (in_other && not seen_state)) ≡ false
+      by_case true _ _ _ held _ = absurd (true≢false held)
+      by_case false true _ true _ _ = refl
+      by_case false true _ false _ seen = absurd (false≢true (seen refl))
+      by_case false false _ _ _ _ = refl
+
+  -- A history can start with the empty set, and both updates continue one.
+  pub empty-valid : IsValid value_cmp (record { entries = []; context = [] })
+  empty-valid = record {
+    ascends = tt;
+    counts_ascend = tt;
+    covered = λ _ held. absurd (false≢true held);
+  }
+
+  pub add-reaches : {seen : List (State T)} (site : ℕ) (value : T) (state : State T)
+      → Reached (IsValid value_cmp) (joined value_cmp) seen state
+      → let after = added value_cmp site value state in
+        Reached (IsValid value_cmp) (joined value_cmp) (after ∷ seen) after
+  add-reaches site value state reached =
+      let (is_valid, above) = added-at-most site value state (reached-valid laws reached) in
+      updates (added value_cmp site value state) reached is_valid above
+
+  pub remove-reaches : {seen : List (State T)} (value : T) (state : State T)
+      → Reached (IsValid value_cmp) (joined value_cmp) seen state
+      → let after = removed value_cmp value state in
+        Reached (IsValid value_cmp) (joined value_cmp) (after ∷ seen) after
+  remove-reaches value state reached =
+      let (is_valid, above) = removed-at-most value state (reached-valid laws reached) in
+      updates (removed value_cmp value state) reached is_valid above

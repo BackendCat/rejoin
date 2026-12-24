@@ -1,0 +1,57 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The part of upstream's file of this name that the specs use. The whole file needs the compiler's generated modules.
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
+from std.Bool use Bool, false, true
+from std.List use List, [], map, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub BTreeMap : (K V : Type 0) → Type 0
+BTreeMap K V = List (K × V)
+
+mod _ {A : Type 0} where
+  abbrev pub Each : (A → Type 0) → List A → Type 0
+  Each _ [] = Unit {0}
+  Each P (x ∷ rest) = P x × Each P rest
+
+  abbrev pub is_some : Option A → Bool
+  is_some none = false
+  is_some (some _) = true
+
+  abbrev pub put : Option A → List A → List A
+  put none rest = rest
+  put (some x) rest = x ∷ rest
+
+  abbrev pub pick : Ordering → (less equal greater : A) → A
+  pick Less x _ _ = x
+  pick Equal _ x _ = x
+  pick Greater _ _ x = x
+
+mod _ {K V : Type 0} where
+  abbrev pub Ascends : (cmp : K → K → Ordering) → List (K × V) → Type 0
+  Ascends _ [] = Unit {0}
+  Ascends cmp (first ∷ rest) =
+      Each (λ (it : K × V). cmp first.0 it.0 ≡ Less) rest × Ascends cmp rest
+
+  abbrev pub keys : List (K × V) → List K
+  keys list = map (λ (it : K × V). it.0) list
+
+  abbrev pub lookup : (query : K → Ordering) → List (K × V) → Option V
+  lookup _ [] = none
+  lookup query (first ∷ rest) = pick (query first.0) none (some first.1) (lookup query rest)
+
+  abbrev pub keyed : K → Option V → Option (K × V)
+  keyed _ none = none
+  keyed key (some value) = some (key, value)
+
+  -- An entry that is found keeps its key and gets `value`, or goes if that is `none`. If none is found,
+  -- `added` goes where it would have been.
+  abbrev pub altered : (query : K → Ordering) (added : Option (K × V)) (value : Option V)
+      → List (K × V)
+      → List (K × V)
+  altered _ added _ [] = put added []
+  altered query added value (first ∷ rest) =
+      pick (query first.0) (put added (first ∷ rest)) (put (keyed first.0 value) rest)
+        (first ∷ altered query added value rest)

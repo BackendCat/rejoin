@@ -1,0 +1,15 @@
+-- What the contracts say. `Lemmas` holds the proofs, and a reader who trusts the checker can skip them.
+pub mod Semilattice
+pub mod Replica
+pub mod Counts
+pub mod PnCounter
+pub mod Register
+pub mod OrSet
+pub mod Examples
+pub mod Lemmas
+pub use Rattle.rejoin.specs.Counts as counts
+pub use Rattle.rejoin.specs.OrSet as or_set
+pub use Rattle.rejoin.specs.PnCounter as pn_counter
+pub use Rattle.rejoin.specs.Register as register
+pub use Rattle.rejoin.specs.Replica as replica
+pub from Rattle.rejoin.specs.Semilattice use IsSemilattice

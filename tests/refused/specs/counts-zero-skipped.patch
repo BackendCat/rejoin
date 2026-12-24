@@ -1,0 +1,23 @@
+A merge that skips a count of zero, so one side has an entry that the other lacks.
+Refused: lookup-joined
+
+--- a/specs/Counts.antt
++++ b/specs/Counts.antt
+@@ -2,6 +2,8 @@
+ from Prim.Native.Nat use max, ℕ, ◌+◌, ◌<◌, ◌^◌
+ from Rattle.core.specs.Traits.Cmp use nat_cmp
+ from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, lookup
++from native.Bool use eqb
++from std.Bool use cond
+ from std.List use List, [], ◌∷◌
+ from std.Logic use ◌≢◌
+ from std.Option use Option, none, some
+@@ -27,7 +29,7 @@
+ abbrev pub joined : Counts → Counts → Counts
+ joined counts [] = counts
+ joined counts (entry ∷ rest) =
+-    joined (stored entry.0 (max (count_of entry.0 counts) entry.1) counts) rest
++    joined (cond (eqb entry.1 0) counts (stored entry.0 (max (count_of entry.0 counts) entry.1) counts)) rest
+ 
+ abbrev pub total : Counts → ℕ
+ total [] = 0

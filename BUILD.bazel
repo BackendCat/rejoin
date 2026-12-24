@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "rejoin",
+    unproved_tests = ["tests"],
+    deps = ["@rattle//library/std"],
+)
+
+# The model and the random runs aren't proved, so neither is the program that runs them.
+rattle_test(
+    name = "test",
+    crate = ":rejoin",
+    proved = False,
+)

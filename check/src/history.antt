@@ -1,0 +1,212 @@
+-- Every history of up to five steps of two sites that have different ids and start with the empty state, run on the
+-- specs and on a model that answers from the definition: a log of all updates and, for each, the updates that its site
+-- had seen. Five steps are the fewest in which a removal of a delivered add meets a new add of the same value. The model
+-- shares nothing with the specs but the shape of a state. That sites with the same updates hold equal states isn't
+-- tested here.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.core.specs.Traits.Cmp use nat_cmp
+use Rattle.rejoin.specs.Counts as counts
+from Rattle.rejoin.specs.Counts use Counts, count_of, stored
+use Rattle.rejoin.specs.OrSet as set
+from Rattle.rejoin.specs.OrSet use State
+use Rattle.rejoin.specs.Register as register
+from Rattle.rejoin.specs.Register use Written
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, beq, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+abbrev all : {A : Type 0} → (A → Bool) → List A → Bool
+all _ [] = true
+all test (x ∷ rest) = test x && all test rest
+
+abbrev any : {A : Type 0} → (A → Bool) → List A → Bool
+any _ [] = false
+any test (x ∷ rest) = test x || any test rest
+
+-- A list of ids stands for a set.
+abbrev among : ℕ → List ℕ → Bool
+among id = any (eqb id)
+
+abbrev united : List ℕ → List ℕ → List ℕ
+united [] others = others
+united (id ∷ rest) others = cond (among id others) (united rest others) (id ∷ united rest others)
+
+record Site (S : Type 0) : Type 0 where
+  state : S
+  seen : List ℕ
+
+-- An update, and what its site had seen before it.
+record Event (U : Type 0) : Type 0 where
+  id : ℕ
+  site : ℕ
+  update : U
+  observed : List ℕ
+
+mod _ {S U : Type 0} (apply : (site : ℕ) → U → S → S) (join : S → S → S) (updates : List U)
+    (agrees : List (Event U) → Site S → Bool) where
+  abbrev merged : Site S → Site S → Site S
+  merged here message = record {
+    state = join here.state message.state;
+    seen = united here.seen message.seen;
+  }
+
+  abbrev updated : (site : ℕ) → U → List (Event U) → Site S → Site S
+  updated site update log here = record {
+    state = apply site update here.state;
+    seen = length log ∷ here.seen;
+  }
+
+  abbrev logged : (site : ℕ) → U → Site S → List (Event U) → List (Event U)
+  logged site update here log =
+      record { id = length log; site = site; update = update; observed = here.seen } ∷ log
+
+  -- Runs every update and every delivery at each site, that many deep, and asks the site that changed.
+  -- `sent` keeps each state that a site ever had, so a message can come late, twice, out of order or never.
+  abbrev explore : (steps : ℕ) (one other : Site S) (sent : List (Site S)) → List (Event U) → Bool
+  explore zero _ _ _ _ = true
+  explore (suc steps) one other sent log =
+      all
+        (λ update.
+          let log' = logged 1 update one log in
+          let one' = updated 1 update log one in
+          agrees log' one' && explore steps one' other (one' ∷ sent) log')
+        updates
+      && all
+          (λ update.
+            let log' = logged 2 update other log in
+            let other' = updated 2 update log other in
+            agrees log' other' && explore steps one other' (other' ∷ sent) log')
+          updates
+      && all
+          (λ message.
+            let one' = merged one message in
+            agrees log one' && explore steps one' other (one' ∷ sent) log)
+          sent
+      && all
+          (λ message.
+            let other' = merged other message in
+            agrees log other' && explore steps one other' (other' ∷ sent) log)
+          sent
+
+  abbrev all_agree : (steps : ℕ) (new : S) → Bool
+  all_agree steps new =
+      let fresh : Site S = record { state = new; seen = [] } in
+      explore steps fresh fresh [ fresh ] []
+
+-- ---- The set: a value is in if a seen add of it was observed by no seen removal of it.
+
+data Edit : Type 0 where
+  Add Remove : ℕ → Edit
+
+abbrev edit : ℕ → Edit → State ℕ → State ℕ
+edit site (Add value) = set.added nat_cmp site value
+edit _ (Remove value) = set.removed nat_cmp value
+
+abbrev adds : ℕ → Edit → Bool
+adds value (Add it) = eqb value it
+adds _ (Remove _) = false
+
+abbrev removes : ℕ → Edit → Bool
+removes _ (Add _) = false
+removes value (Remove it) = eqb value it
+
+abbrev is_in : ℕ → List (Event Edit) → List ℕ → Bool
+is_in value log seen =
+    any
+      (λ add.
+        among add.id seen
+        && adds value add.update
+        && not (
+            any
+              (λ removal.
+                among removal.id seen
+                && removes value removal.update
+                && among add.id removal.observed)
+              log))
+      log
+
+abbrev set_agrees : List (Event Edit) → Site (State ℕ) → Bool
+set_agrees log here =
+    all (λ value. beq (set.has_value nat_cmp value here.state.entries) (is_in value log here.seen))
+      [ 1, 2 ]
+
+set_histories :
+    all_agree edit
+      (set.joined nat_cmp)
+      [ Add 1, Add 2, Remove 1, Remove 2 ]
+      set_agrees 5
+      (record { entries = []; context = [] })
+    ≡ true
+set_histories = refl
+
+-- ---- The counters: the total is the sum of the seen increments.
+
+abbrev seen_sum : List (Event ℕ) → List ℕ → ℕ
+seen_sum [] _ = 0
+seen_sum (event ∷ log) seen = cond (among event.id seen) event.update 0 + seen_sum log seen
+
+abbrev increment : ℕ → ℕ → Counts → Counts
+increment site by state = stored site (count_of site state + by) state
+
+counter_histories :
+    all_agree increment counts.joined
+      [ 0, 1, 2 ]
+      (λ log here. eqb (counts.total here.state) (seen_sum log here.seen))
+      5 []
+    ≡ true
+counter_histories = refl
+
+-- ---- The register: it holds the greatest seen write.
+
+record Write : Type 0 where
+  value : ℕ
+  now : ℕ
+
+abbrev is_later : Written ℕ → Written ℕ → Bool
+is_later x y =
+    ltb y.time x.time
+    || eqb x.time y.time && (ltb y.site x.site || eqb x.site y.site && ltb y.value x.value)
+
+abbrev latest : List ℕ → List (ℕ × Written ℕ) → Option (Written ℕ)
+latest _ [] = none
+latest seen (first ∷ rest) =
+    cond (among first.0 seen) (some (choice (latest seen rest))) (latest seen rest)
+  where
+    choice : Option (Written ℕ) → Written ℕ
+    choice none = first.1
+    choice (some other) = cond (is_later first.1 other) first.1 other
+
+-- What each write put down, from the log alone.
+abbrev writes : List (Event Write) → List (ℕ × Written ℕ)
+writes [] = []
+writes (event ∷ log) =
+    let earlier = writes log in
+    let time = first_time event.update.now (latest event.observed earlier) in
+    (event.id, record { time = time; site = event.site; value = event.update.value }) ∷ earlier
+  where
+    first_time : ℕ → Option (Written ℕ) → ℕ
+    first_time now none = now
+    first_time now (some last) = cond (ltb last.time now) now (last.time + 1)
+
+abbrev is_same : Option (Written ℕ) → Option (Written ℕ) → Bool
+is_same none none = true
+is_same none (some _) = false
+is_same (some _) none = false
+is_same (some x) (some y) = eqb x.time y.time && eqb x.site y.site && eqb x.value y.value
+
+register_histories :
+    all_agree
+      (λ site write state. some (register.next site write.value write.now state))
+      (register.joined nat_cmp)
+      [
+        record { value = 1; now = 0 },
+        record { value = 2; now = 0 },
+        record { value = 1; now = 2 },
+      ]
+      (λ log here. is_same here.state (latest here.seen (writes log)))
+      5 none
+    ≡ true
+register_histories = refl

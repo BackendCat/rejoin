@@ -1,0 +1,251 @@
+-- Answers to the goals of the set's code.
+from RattleGenerated.Prelude use ThisTarget
+mod OrSet ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Clone use same
+from Rattle.rejoin.crate.needs use
+    or_set-OrSet-impl-Clone-clone-invariant_of-result-goal,
+    or_set-entries_of-loop-entry-init-goal,
+    or_set-entries_of-loop-entry-preserved-goal,
+    or_set-from_value-returns-goal,
+    or_set-impl-Merge-for-OrSet-T-merge-invariant_of-self-goal,
+    or_set-impl-Merge-for-OrSet-T-merge-returns-goal,
+    or_set-impl-OrSet-T-add-invariant_of-self-goal,
+    or_set-impl-OrSet-T-contains-returns-else-next-goal,
+    or_set-impl-OrSet-T-contains-returns-goal,
+    or_set-impl-OrSet-T-from_parts-returns-clause-is_valid-goal,
+    or_set-impl-OrSet-T-remove-invariant_of-self-goal,
+    or_set-impl-OrSet-T-remove-returns-clause-removes-goal,
+    or_set-impl-OrSet-T-remove-returns-clause-was-goal,
+    or_set-removed_there-loop-entry-preserved-goal
+from Rattle.rejoin.crate.proofs.Sets use
+    are-valid, derived-is, derived_cmp, each-covered, finds-value, first-tells, merges, range-is, run-is-all,
+    taken-by-value
+from Rattle.rejoin.specs.Lemmas.Entries use each-kept
+from Rattle.rejoin.specs.Lemmas.OrSet use added-at-most, laws
+from Rattle.rejoin.specs.OrSet use AreCovered, IsValid, added, entry_cmp, holds, joined
+from Rattle.std.contracts use
+    collections-btree_map-BTreeMap-kept_invariants-Hidden,
+    collections-btree_map-BTreeMap-read-Hidden,
+    collections-btree_set-BTreeSet-kept_invariants-Hidden,
+    collections-btree_set-BTreeSet-read-Hidden
+from Rattle.std.specs.Collections.BTree use Ascends, has, keys
+from std.List use append_assoc
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub or_set-OrSet-impl-Clone-clone-invariant_of-result {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-OrSet-impl-Clone-clone-invariant_of-result-goal {𝓁}
+or_set-OrSet-impl-Clone-clone-invariant_of-result g known =
+    let entries : known.clone.result ≡ known.fields_of-value.entries =
+      known.clone.ensures.value λ _ _ it. it.1 (g.T-Clone-exact (Unit {𝓁}), same) in
+    let context : known.clone-2.result ≡ known.fields_of-value.context =
+      known.clone-2.ensures.value.1 same same in
+    record { covered = rw (entries, context) known.invariant_of-value.covered }
+
+pub or_set-from_value-returns {𝓁} :
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-from_value-returns-goal {𝓁}
+or_set-from_value-returns g known =
+    let copy : known.clone.result ≡ known.args.value.now =
+      g.T-Clone-exact (Unit {𝓁}) _ _ known.clone.ensures.value in
+    known.range.ensures.all
+    ∙ rw (derived-is g.T-Ord.cmp, copy)
+        (ap keys (range-is g.T-Ord.cmp known.args.value.now known.args.entries.now))
+
+pub or_set-impl-OrSet-T-contains-returns-else-next {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-impl-OrSet-T-contains-returns-else-next-goal {𝓁}
+or_set-impl-OrSet-T-contains-returns-else-next g known =
+    let tells =
+      first-tells g.T-Ord.total known.args.value.now known.fields_of-self.entries
+        known.from_value.ensures.rises in
+    grind (auto, tells)
+
+pub or_set-impl-OrSet-T-contains-returns {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-impl-OrSet-T-contains-returns-goal {𝓁}
+or_set-impl-OrSet-T-contains-returns g known =
+    let tells =
+      first-tells g.T-Ord.total known.args.value.now known.fields_of-self.entries
+        known.from_value.ensures.rises in
+    grind (auto, tells)
+
+pub or_set-impl-OrSet-T-add-invariant_of-self {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-impl-OrSet-T-add-invariant_of-self-goal {𝓁}
+or_set-impl-OrSet-T-add-invariant_of-self g known =
+    let old = known.args.self.old in
+    let after = added g.T-Ord.cmp known.args.site known.args.value old in
+    let context : known.fields_of-self.context ≡ old.context =
+      ap (λ it. it.context) (sym known.fields_of-self.is) in
+    let context_too : known.fields_of-self-2.context ≡ old.context =
+      ap (λ it. it.context) (sym known.fields_of-self-2.is ∙ known.remove.ensures.removes) in
+    let fine : IsValid g.T-Ord.cmp old =
+      are-valid g.T-Ord.total g.T-Element.exact old known.fields_of-self.entries
+        known.fields_of-self.context known.fields_of-self.is
+        (subst (λ it. Ascends (entry_cmp g.T-Ord.cmp) it.entries) known.fields_of-self.is
+          known.remove.ensures.rises)
+        (rw (context, sym context_too) known.insert-2.ensures.value.1.0.0.ascends)
+        known.invariant_of-self.covered in
+    let fine_after =
+      (added-at-most g.T-Ord.total g.T-Element.exact known.args.site known.args.value old fine).0 in
+    let entries_are : known.borrow-insert.new ≡ after.entries =
+      grind (auto, known.remove.ensures.removes) in
+    let context_is : known.borrow-insert-2.new ≡ after.context =
+      grind (auto, known.remove.ensures.removes) in
+    record {
+      covered =
+          rw (entries_are, context_is)
+            (each-covered g.T-Ord.total g.T-Element.exact after fine_after);
+    }
+
+pub or_set-impl-OrSet-T-remove-invariant_of-self {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-impl-OrSet-T-remove-invariant_of-self-goal {𝓁}
+or_set-impl-OrSet-T-remove-invariant_of-self g known = record {
+  covered =
+      rw (known.remove_all.ensures.value, known.entries_of-gone.ensures.value,
+          taken-by-value g.T-Ord.total g.T-Element.exact known.args.value.now
+            known.fields_of-self.entries known.entries_of-gone.ensures.rises)
+        (each-kept _ known.fields_of-self.entries known.invariant_of-self.covered);
+}
+
+pub or_set-impl-OrSet-T-remove-returns-clause-was {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-impl-OrSet-T-remove-returns-clause-was-goal {𝓁}
+or_set-impl-OrSet-T-remove-returns-clause-was g known =
+    rw (known.is_empty.ensures.value, known.entries_of-gone.ensures.value, known.fields_of-self.is)
+      (finds-value g.T-Ord.cmp known.args.value.now known.fields_of-self.entries)
+
+pub or_set-impl-OrSet-T-remove-returns-clause-removes {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-impl-OrSet-T-remove-returns-clause-removes-goal {𝓁}
+or_set-impl-OrSet-T-remove-returns-clause-removes g known =
+    let taken =
+      taken-by-value g.T-Ord.total g.T-Element.exact known.args.value.now
+        known.fields_of-self.entries known.entries_of-gone.ensures.rises in
+    rw (known.end-self, known.fields_of-self.is, known.remove_all.ensures.value,
+        known.entries_of-gone.ensures.value, taken)
+      refl
+
+pub or_set-impl-Merge-for-OrSet-T-merge-invariant_of-self {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-impl-Merge-for-OrSet-T-merge-invariant_of-self-goal {𝓁}
+or_set-impl-Merge-for-OrSet-T-merge-invariant_of-self g known =
+    let (fine, fine_too, is) =
+      merges g.T-Ord.total g.T-Element.exact known.args.self.old known.args.other.now
+        known.fields_of-self.entries known.fields_of-other.entries known.fields_of-self.context
+        known.fields_of-other.context known.fields_of-self.is known.fields_of-other.is
+        known.removed_there-gone.ensures.rises known.insert_unseen.ensures.rises
+        known.merge_counts.ensures.are_valid.0 known.merge_counts.ensures.are_valid.1
+        known.invariant_of-self.covered known.invariant_of-other.covered
+        known.removed_there-gone.result known.borrow-remove_all.new known.borrow-insert_unseen.new
+        known.borrow-merge_counts.new known.removed_there-gone.ensures.value
+        known.remove_all.ensures.value known.insert_unseen.ensures.value
+        known.merge_counts.ensures.joins in
+    let after = joined g.T-Ord.cmp known.args.self.old known.args.other.now in
+    record {
+      covered =
+          subst (λ it. AreCovered it.context it.entries) (sym is)
+            (each-covered g.T-Ord.total g.T-Element.exact after
+              ((laws g.T-Ord.total g.T-Element.exact).closed _ _ fine fine_too));
+    }
+
+pub or_set-impl-Merge-for-OrSet-T-merge-returns {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-impl-Merge-for-OrSet-T-merge-returns-goal {𝓁}
+or_set-impl-Merge-for-OrSet-T-merge-returns g known =
+    let (fine, fine_too, is) =
+      merges g.T-Ord.total g.T-Element.exact known.args.self.old known.args.other.now
+        known.fields_of-self.entries known.fields_of-other.entries known.fields_of-self.context
+        known.fields_of-other.context known.fields_of-self.is known.fields_of-other.is
+        known.removed_there-gone.ensures.rises known.insert_unseen.ensures.rises
+        known.merge_counts.ensures.are_valid.0 known.merge_counts.ensures.are_valid.1
+        known.invariant_of-self.covered known.invariant_of-other.covered
+        known.removed_there-gone.result known.borrow-remove_all.new known.borrow-insert_unseen.new
+        known.borrow-merge_counts.new known.removed_there-gone.ensures.value
+        known.remove_all.ensures.value known.insert_unseen.ensures.value
+        known.merge_counts.ensures.joins in
+    let joins = known.end-self ∙ is in
+    record {
+      joins = joins;
+      are_valid = (fine, fine_too,
+          subst (IsValid g.T-Ord.cmp) (sym joins)
+            ((laws g.T-Ord.total g.T-Element.exact).closed _ _ fine fine_too));
+    }
+
+pub or_set-removed_there-loop-entry-preserved {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-removed_there-loop-entry-preserved-goal {𝓁}
+or_set-removed_there-loop-entry-preserved g known =
+    let entry = known.in-Some.field-0.now in
+    let in_other : has (derived_cmp g.T-Ord.cmp entry) known.fields_of-other.entries
+        ≡ holds g.T-Ord.cmp known.args.other.now entry =
+      rw (derived-is g.T-Ord.cmp, known.fields_of-other.is) refl in
+    elim known.after-if-covers.branch [
+      | inl way ↦
+          let copy = way.clone.ensures.value.1 (g.T-Clone-exact (Unit {𝓁}), same) in
+          let found : way.contains.result ≡ holds g.T-Ord.cmp known.args.other.now entry =
+            way.contains.ensures.value ∙ in_other in
+          grind (auto, append_assoc, copy, found)
+      | inr way ↦ elim way.not-then-covers.branch [
+        | inl unseen ↦ grind (auto, append_assoc)
+        | inr held ↦
+            let found : held.contains.result ≡ holds g.T-Ord.cmp known.args.other.now entry =
+              held.contains.ensures.value ∙ in_other in
+            grind (auto, append_assoc, found)
+      ]
+    ]
+
+pub or_set-entries_of-loop-entry-init {𝓁} :
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-entries_of-loop-entry-init-goal {𝓁}
+or_set-entries_of-loop-entry-init g known =
+    let all =
+      run-is-all g.T-Ord.total known.args.value.now known.args.entries.now
+        known.from_value.ensures.rises in
+    grind (auto, all)
+
+pub or_set-entries_of-loop-entry-preserved {𝓁} :
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-entries_of-loop-entry-preserved-goal {𝓁}
+or_set-entries_of-loop-entry-preserved g known =
+    let copy = known.clone.ensures.value.1 (g.T-Clone-exact (Unit {𝓁}), same) in
+    grind (auto, append_assoc, copy)
+
+pub or_set-impl-OrSet-T-from_parts-returns-clause-is_valid {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-impl-OrSet-T-from_parts-returns-clause-is_valid-goal {𝓁}
+or_set-impl-OrSet-T-from_parts-returns-clause-is_valid g known =
+    are-valid g.T-Ord.total g.T-Element.exact _ known.args.entries known.args.context refl
+      known.are_covered.ensures.rises known.keys_ascend.ensures.value
+      (known.are_covered.ensures.value.0 known.if-not-are_covered.is)

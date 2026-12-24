@@ -1,0 +1,49 @@
+//! A site's own state, and the only way to increment, write, add or remove. A bare state can still be merged.
+
+use std::marker::Model;
+
+use crate::merge::Merge;
+
+/// The state that one site edits. It has no `Clone`, so one site's edits can't fork by accident.
+#[derive(Drop)]
+pub struct Replica<S> {
+    pub(crate) id: u64,
+    pub(crate) state: S,
+}
+
+impl<S> Model for Replica<S> {
+    ghost Value = { specs.replica.Replica S };
+    ghost Replica = { λ id state. record { id = id; state = state } };
+}
+
+/// The update would take a number of this site past 2^64 - 1. The state is as it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Overflow;
+
+impl<S> Replica<S> {
+    /// No other site may ever use this id. After a restart, `state` has to be the last one that this site sent.
+    pub fn claim(id: u64, state: S) -> Replica<S>
+        ensures { result ≡ record { id = id; state = state } }
+    {
+        Replica { id, state }
+    }
+
+    pub fn state(&self) -> &S
+        ensures { result.now ≡ self.now.state }
+    {
+        &self.state
+    }
+}
+
+impl<S: Merge> Replica<S> {
+    pub fn merge(&mut self, other: &S)
+        ensures joins {
+            self.new ≡ record { id = self.old.id; state = S-Merge.join self.old.state other.now }
+        }
+        ensures are_valid {
+            S-Merge.valid self.old.state × S-Merge.valid other.now × S-Merge.valid self.new.state
+        }
+    {
+        self.state.merge(other);
+    }
+}

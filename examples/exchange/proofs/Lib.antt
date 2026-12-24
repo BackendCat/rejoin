@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.exchange.crate.needs use exchange-returns-goal
+from Rattle.rejoin.specs.Lemmas.Convergence use exchanged
+from std.Path use ap, sym, ◌∙◌
+
+pub exchange-returns {𝓁} : exchange-returns-goal {𝓁}
+exchange-returns g known =
+    let one = known.merge.ensures in
+    let other = known.merge-2.ensures in
+    known.end-one
+    ∙ one.joins
+    ∙ sym (exchanged g.S-Merge.laws _ _ one.are_valid.0 one.are_valid.1)
+    ∙ ap (g.S-Merge.join known.args.other.old) (sym one.joins)
+    ∙ sym other.joins

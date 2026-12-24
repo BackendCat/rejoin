@@ -1,0 +1,50 @@
+-- A count for each site, as the sorted entries of a map. `GCounter` is one, and `OrSet` keeps one as its context.
+from Prim.Native.Nat use max, ℕ, ◌+◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Traits.Cmp use nat_cmp
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, lookup
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub Counts : Type 0
+Counts = List (ℕ × ℕ)
+
+abbrev pub valid : Counts → Type 0
+valid counts = Ascends nat_cmp counts
+
+abbrev pub or_zero : Option ℕ → ℕ
+or_zero none = 0
+or_zero (some count) = count
+
+abbrev pub count_of : ℕ → Counts → ℕ
+count_of site counts = or_zero (lookup (nat_cmp site) counts)
+
+abbrev pub stored : ℕ → ℕ → Counts → Counts
+stored site count counts = altered (nat_cmp site) (some (site, count)) (some count) counts
+
+-- The other site's entries go in one at a time, as in the loop of `merge`.
+abbrev pub joined : Counts → Counts → Counts
+joined counts [] = counts
+joined counts (entry ∷ rest) =
+    joined (stored entry.0 (max (count_of entry.0 counts) entry.1) counts) rest
+
+abbrev pub total : Counts → ℕ
+total [] = 0
+total (entry ∷ rest) = entry.1 + total rest
+
+-- What an increment does if the new count fits in a `u64`.
+abbrev pub Increments : (site by : ℕ) (old new : Counts) → Type 0
+Increments site by old new =
+    let count = count_of site old + by in
+    (count < 2 ^ 64) × (new ≡ stored site count old) × (total new ≡ total old + by)
+
+-- The state after some increments, each given by its site and its amount. `total` of the list is what they add.
+abbrev pub incremented : (steps : List (ℕ × ℕ)) → Counts → Counts
+incremented [] counts = counts
+incremented (step ∷ rest) counts =
+    incremented rest (stored step.0 (count_of step.0 counts + step.1) counts)
+
+-- No site made increments of both lists.
+abbrev pub AreApart : (ones others : List (ℕ × ℕ)) → Type 0
+AreApart ones others = Each (λ one. Each (λ other. one.0 ≢ other.0) others) ones

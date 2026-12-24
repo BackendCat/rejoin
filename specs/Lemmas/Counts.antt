@@ -1,0 +1,217 @@
+-- Merging counts is a semilattice, and what storing and merging do to the total.
+from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, nat_total
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, greatest, is_eq, nat_cmp
+from Rattle.rejoin.specs.Counts use
+    Counts, Increments, count_of, joined, or_zero, stored, total, valid
+from Rattle.rejoin.specs.Lemmas.Convergence use reached-valid
+from Rattle.rejoin.specs.Lemmas.Entries use ascends-ext, inserted-ascends, none-above
+from Rattle.rejoin.specs.Lemmas.Exact use nat_exact
+from Rattle.rejoin.specs.Semilattice use IsSemilattice, Reached, updates
+from Rattle.std.specs.Collections.BTree use lookup, pick
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from native.Nat use max-eq_right
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub find : ℕ → Counts → Option ℕ
+find site counts = lookup (nat_cmp site) counts
+
+abbrev pub greater : Option ℕ → Option ℕ → Option ℕ
+greater none other = other
+greater (some count) none = some count
+greater (some count) (some other) = some (max count other)
+
+pub stored-valid :
+    (site count : ℕ) (counts : Counts) → valid counts → valid (stored site count counts)
+stored-valid site count counts rises = inserted-ascends nat_total site count counts rises
+
+pub joined-valid : (one other : Counts) → valid one → valid (joined one other)
+joined-valid one [] rises = rises
+joined-valid one (entry ∷ rest) rises =
+    joined-valid (stored entry.0 (max (count_of entry.0 one) entry.1) one) rest
+      (stored-valid entry.0 (max (count_of entry.0 one) entry.1) one rises)
+
+greater-none : (x : Option ℕ) → greater x none ≡ x
+greater-none none = refl
+greater-none (some _) = refl
+
+pub lookup-joined : (site : ℕ) (one other : Counts)
+    → valid one
+    → valid other
+    → lookup (nat_cmp site) (joined one other)
+      ≡ greater (lookup (nat_cmp site) one) (lookup (nat_cmp site) other)
+lookup-joined site one [] _ _ = sym (greater-none (find site one))
+lookup-joined site one (entry ∷ rest) rises rises_too =
+    lookup-joined site (stored entry.0 count one) rest (stored-valid entry.0 count one rises)
+      rises_too.1
+    ∙ ap (λ it. greater it (find site rest))
+        (lookup-inserted nat_total entry.0 count site one rises)
+    ∙ by_place (nat_cmp site entry.0) refl
+  where
+    count : ℕ
+    count = max (count_of entry.0 one) entry.1
+
+    larger : (found : Option ℕ) → some (max (or_zero found) entry.1) ≡ greater found (some entry.1)
+    larger none = grind
+    larger (some _) = refl
+
+    by_place : (place : Ordering)
+        → nat_cmp site entry.0 ≡ place
+        → greater (cond (is_eq place) (some count) (find site one)) (find site rest)
+          ≡ greater (find site one) (pick place none (some entry.1) (find site rest))
+    by_place Less is =
+        ap (greater (find site one)) (none-above nat_total site entry.0 rest (inl is) rises_too.0)
+    by_place Equal is =
+        ap (greater (some count)) (none-above nat_total site entry.0 rest (inr is) rises_too.0)
+        ∙ larger (find entry.0 one)
+        ∙ ap (λ it. greater (find it one) (some entry.1)) (sym (nat_exact site entry.0 is))
+    by_place Greater _ = refl
+
+pub greater-commutes : (x y : Option ℕ) → greater x y ≡ greater y x
+greater-commutes none none = refl
+greater-commutes none (some _) = refl
+greater-commutes (some _) none = refl
+greater-commutes (some x) (some y) = grind
+
+pub greater-associates : (x y z : Option ℕ) → greater (greater x y) z ≡ greater x (greater y z)
+greater-associates none _ _ = refl
+greater-associates (some _) none _ = refl
+greater-associates (some _) (some _) none = refl
+greater-associates (some x) (some y) (some z) = grind
+
+pub greater-repeats : (x : Option ℕ) → greater x x ≡ x
+greater-repeats none = refl
+greater-repeats (some x) = grind
+
+pub laws : IsSemilattice valid joined
+laws = record {
+  closed = λ x y vx _. joined-valid x y vx;
+  commutes = λ x y vx vy.
+      ascends-ext nat_total nat_exact _ _ (joined-valid x y vx) (joined-valid y x vy) λ site.
+        lookup-joined site x y vx vy
+        ∙ greater-commutes (find site x) (find site y)
+        ∙ sym (lookup-joined site y x vy vx);
+  associates = λ x y z vx vy vz.
+      let xy = joined-valid x y vx in
+      let yz = joined-valid y z vy in
+      ascends-ext nat_total nat_exact _ _ (joined-valid (joined x y) z xy)
+        (joined-valid x (joined y z) vx)
+        λ site.
+          lookup-joined site (joined x y) z xy vz
+          ∙ ap (λ it. greater it (lookup (nat_cmp site) z)) (lookup-joined site x y vx vy)
+          ∙ greater-associates (find site x) (find site y) (find site z)
+          ∙ ap (greater (lookup (nat_cmp site) x)) (sym (lookup-joined site y z vy vz))
+          ∙ sym (lookup-joined site x (joined y z) vx yz);
+  repeats = λ x vx.
+      ascends-ext nat_total nat_exact _ _ (joined-valid x x vx) vx
+        λ site. lookup-joined site x x vx vx ∙ greater-repeats (find site x);
+}
+
+-- The state after an increment is above the one before.
+pub stored-at-most : (site count : ℕ) (counts : Counts)
+    → valid counts
+    → count_of site counts ≤ count
+    → joined counts (stored site count counts) ≡ stored site count counts
+stored-at-most site count counts rises above =
+    ascends-ext nat_total nat_exact _ _ (joined-valid counts (stored site count counts) rises) after
+      λ sought.
+        lookup-joined sought counts (stored site count counts) rises after
+        ∙ ap (greater (find sought counts))
+            (lookup-inserted nat_total site count sought counts rises)
+        ∙ by_place sought (nat_cmp sought site) refl
+        ∙ sym (lookup-inserted nat_total site count sought counts rises)
+  where
+    after : valid (stored site count counts)
+    after = stored-valid site count counts rises
+
+    larger : (found : Option ℕ) → or_zero found ≤ count → greater found (some count) ≡ some count
+    larger none _ = refl
+    larger (some it) below = ap some (max-eq_right below)
+
+    by_place : (sought : ℕ) (place : Ordering)
+        → nat_cmp sought site ≡ place
+        → greater (find sought counts) (cond (is_eq place) (some count) (find sought counts))
+          ≡ cond (is_eq place) (some count) (find sought counts)
+    by_place sought Less _ = greater-repeats (find sought counts)
+    by_place sought Equal is =
+        larger (find sought counts)
+          (subst (λ it. count_of it counts ≤ count) (sym (nat_exact sought site is)) above)
+    by_place sought Greater _ = greater-repeats (find sought counts)
+
+pub count-stored : (site count : ℕ) (counts : Counts)
+    → valid counts
+    → count_of site (stored site count counts) ≡ count
+count-stored site count counts rises =
+    ap or_zero (lookup-inserted nat_total site count site counts rises)
+    ∙ ap (λ it. or_zero (cond (is_eq it) (some count) (find site counts)))
+        (equals_itself nat_total site)
+
+-- What the counter's own operations mean.
+pub total-stored : (site by : ℕ) (counts : Counts)
+    → total (stored site (count_of site counts + by) counts) ≡ total counts + by
+total-stored _ _ [] = omega
+total-stored site by (first ∷ rest) = by_place (nat_cmp site first.0) (total-stored site by rest)
+  where
+    by_place : (place : Ordering)
+        → total (stored site (count_of site rest + by) rest) ≡ total rest + by
+        → let count = or_zero (pick place none (some first.1) (find site rest)) + by in
+          total (
+            pick place
+              ((site, count) ∷ first ∷ rest)
+              ((first.0, count) ∷ rest)
+              (first ∷ stored site count rest))
+          ≡ first.1 + total rest + by
+    by_place Less _ = omega
+    by_place Equal _ = omega
+    by_place Greater later = omega later
+
+pub total-joined : (one other : Counts)
+    → (total one ≤ total (joined one other)) × (total (joined one other) ≤ total one + total other)
+total-joined one [] = (omega, omega)
+total-joined one (entry ∷ rest) =
+    let before = count_of entry.0 one in
+    let gain = max before entry.1 - before in
+    let exact : before + gain ≡ max before entry.1 = grind in
+    let small : gain ≤ entry.1 = grind in
+    let after = stored entry.0 (max before entry.1) one in
+    let grown : total after ≡ total one + gain =
+      ap (λ it. total (stored entry.0 it one)) (sym exact) ∙ total-stored entry.0 gain one in
+    let (above, below) = total-joined after rest in
+    (omega (grown, above), omega (grown, small, below))
+
+pub total-joined-other :
+    (one other : Counts) → valid one → valid other → total other ≤ total (joined one other)
+total-joined-other one other rises rises_too =
+    let swapped : total (joined one other) ≡ total (joined other one) =
+      ap total (laws.commutes one other rises rises_too) in
+    omega (swapped, (total-joined other one).0)
+
+-- What the code of an increment shows once the sum fits.
+pub increments : (site by : ℕ) (counts : Counts)
+    → count_of site counts + by < 2 ^ 64
+    → Increments site by counts (stored site (count_of site counts + by) counts)
+increments site by counts fits = (fits, refl, total-stored site by counts)
+
+-- `max` in code is the greater by the order. The specs use the numbers' own.
+pub greatest-is-max : (x y : ℕ) → greatest nat_cmp x y ≡ max x y
+greatest-is-max x y = grind
+
+-- The sum of `len` more counts still leaves room for a sign, if there are fewer than 2^63 entries in all.
+pub total-fits : (sum len : ℕ) → len < 2 ^ 63 → sum ≤ len * (2 ^ 64 - 1) → sum < 2 ^ 127
+total-fits sum len few small = omega (few, small)
+
+-- An increment continues a history. The premise is what its contract promises.
+pub increment-reaches : {seen : List Counts} (site by : ℕ) (old new : Counts)
+    → Reached valid joined seen old
+    → Increments site by old new
+    → Reached valid joined (new ∷ seen) new
+increment-reaches site by old new reached (_, is_stored, _) =
+    let count = count_of site old + by in
+    let is_valid = reached-valid laws reached in
+    subst (λ it. Reached valid joined (it ∷ _) it) (sym is_stored)
+      (updates (stored site count old) reached (stored-valid site count old is_valid)
+        (stored-at-most site count old is_valid omega))

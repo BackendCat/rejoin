@@ -1,0 +1,32 @@
+-- The laws that each type's `join` obeys, and what a site can hold after a history of updates and merges.
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+pub record IsSemilattice {A : Type 0} (valid : A → Type 0) (join : A → A → A) : Type 0 where
+  pub closed : (x y : A) → valid x → valid y → valid (join x y)
+  pub commutes : (x y : A) → valid x → valid y → join x y ≡ join y x
+  pub associates : (x y z : A) → valid x → valid y → valid z → join (join x y) z ≡ join x (join y z)
+  pub repeats : (x : A) → valid x → join x x ≡ x
+
+abbrev pub Among : {A : Type 0} → A → List A → Type 0
+Among _ [] = ⊥
+Among x (y ∷ rest) = (x ≡ y) ⊎ Among x rest
+
+mod _ {A : Type 0} (valid : A → Type 0) (join : A → A → A) where
+  abbrev pub IsAtMost : A → A → Type 0
+  IsAtMost x y = join x y ≡ y
+
+  -- A site's state after some events, with the state that each update it has seen gave where it was made.
+  -- A merge takes over all that the other site had seen.
+  pub data Reached : List A → A → Type 0 where
+    starts : {state : A} → valid state → Reached (state ∷ []) state
+    updates : {seen : List A} {state : A} (next : A)
+        → Reached seen state
+        → valid next
+        → join state next ≡ next
+        → Reached (next ∷ seen) next
+    merges : {seen others : List A} {state other : A}
+        → Reached seen state
+        → Reached others other
+        → Reached (seen ++ others) (join state other)

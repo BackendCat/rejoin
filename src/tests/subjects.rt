@@ -1,0 +1,151 @@
+//! What each type's value has to be, read off the updates that were seen.
+
+use std::vec::Vec;
+
+use super::model::{Logged, Random, Seen, Subject};
+use crate::{GCounter, LwwRegister, OrSet, PnCounter, Replica, Written};
+
+impl Subject for GCounter {
+    type Update = u64;
+
+    fn start() -> GCounter {
+        GCounter::new()
+    }
+
+    fn update(site: &mut Replica<GCounter>, _: &Vec<Logged<u64>>, _: &Seen, random: &mut Random) -> u64 {
+        let by = random.below(3);
+        assert!(site.increment(by).is_ok());
+        by
+    }
+
+    fn agrees(&self, log: &Vec<Logged<u64>>, seen: &Seen) -> bool {
+        let mut sum = 0;
+        for at in seen.iter() {
+            sum += log[*at].update as u128;
+        }
+        self.value() == sum
+    }
+}
+
+impl Subject for PnCounter {
+    type Update = i128;
+
+    fn start() -> PnCounter {
+        PnCounter::new()
+    }
+
+    fn update(site: &mut Replica<PnCounter>, _: &Vec<Logged<i128>>, _: &Seen, random: &mut Random) -> i128 {
+        let by = random.below(5);
+        if random.below(2) == 0 {
+            assert!(site.increment(by).is_ok());
+            by as i128
+        } else {
+            assert!(site.decrement(by).is_ok());
+            -(by as i128)
+        }
+    }
+
+    fn agrees(&self, log: &Vec<Logged<i128>>, seen: &Seen) -> bool {
+        let mut sum = 0;
+        for at in seen.iter() {
+            sum += log[*at].update;
+        }
+        self.value() == sum
+    }
+}
+
+/// The time, site and value of the greatest write.
+type Write = (u64, u64, u8);
+
+fn greatest(log: &Vec<Logged<Write>>, seen: &Seen) -> Option<Write> {
+    let mut greatest = None;
+    for at in seen.iter() {
+        greatest = greatest.max(Some(log[*at].update));
+    }
+    greatest
+}
+
+impl Subject for LwwRegister<u8> {
+    type Update = Write;
+
+    fn start() -> LwwRegister<u8> {
+        LwwRegister::new()
+    }
+
+    fn update(site: &mut Replica<LwwRegister<u8>>, log: &Vec<Logged<Write>>, seen: &Seen, random: &mut Random) -> Write {
+        let (now, value) = (random.below(100), random.below(4) as u8);
+        assert!(site.write(value, now).is_ok());
+        let time = match greatest(log, seen) {
+            Some((last, _, _)) => now.max(last + 1),
+            None => now,
+        };
+        (time, site.id, value)
+    }
+
+    fn agrees(&self, log: &Vec<Logged<Write>>, seen: &Seen) -> bool {
+        match (self.written(), greatest(log, seen)) {
+            (Some(Written { time, site, value }), Some(write)) => (*time, *site, *value) == write,
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Drop)]
+pub enum SetUpdate {
+    Add(u8),
+    Remove(u8),
+}
+
+const VALUES: u8 = 4;
+
+/// Some seen add of the value was observed by no seen removal.
+fn is_in(value: u8, log: &Vec<Logged<SetUpdate>>, seen: &Seen) -> bool {
+    for add in seen.iter() {
+        if !matches!(log[*add].update, SetUpdate::Add(added) if added == value) {
+            continue;
+        }
+        let mut is_removed = false;
+        for removal in seen.iter() {
+            let removal = &log[*removal];
+            if matches!(removal.update, SetUpdate::Remove(gone) if gone == value) && removal.before.contains(add) {
+                is_removed = true;
+            }
+        }
+        if !is_removed {
+            return true;
+        }
+    }
+    false
+}
+
+impl Subject for OrSet<u8> {
+    type Update = SetUpdate;
+
+    fn start() -> OrSet<u8> {
+        OrSet::new()
+    }
+
+    fn update(site: &mut Replica<OrSet<u8>>, _: &Vec<Logged<SetUpdate>>, _: &Seen, random: &mut Random) -> SetUpdate {
+        let value = random.below(VALUES as u64) as u8;
+        if random.below(2) == 0 {
+            assert!(site.add(value).is_ok());
+            assert!(site.state().contains(&value));
+            SetUpdate::Add(value)
+        } else {
+            let was_in = site.state().contains(&value);
+            assert!(site.remove(&value) == was_in);
+            assert!(!site.state().contains(&value));
+            SetUpdate::Remove(value)
+        }
+    }
+
+    fn agrees(&self, log: &Vec<Logged<SetUpdate>>, seen: &Seen) -> bool {
+        for value in 0..VALUES {
+            if self.contains(&value) != is_in(value, log, seen) {
+                return false;
+            }
+        }
+        true
+    }
+}

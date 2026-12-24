@@ -1,0 +1,55 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The part of upstream's file of this name that the specs use. The whole file needs the compiler's generated modules.
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub data Ordering : Type 0 where
+  Less : Ordering
+  Equal : Ordering
+  Greater : Ordering
+
+abbrev pub is_eq : Ordering → Bool
+is_eq Less = false
+is_eq Equal = true
+is_eq Greater = false
+
+abbrev pub reversed : Ordering → Ordering
+reversed Less = Greater
+reversed Equal = Equal
+reversed Greater = Less
+
+abbrev pub and_then : Ordering → Ordering → Ordering
+and_then Less _ = Less
+and_then Equal next = next
+and_then Greater _ = Greater
+
+abbrev pub is_lt : Option Ordering → Bool
+is_lt none = false
+is_lt (some Less) = true
+is_lt (some Equal) = false
+is_lt (some Greater) = false
+
+abbrev pub by_tests : (is_less is_greater : Bool) → Ordering
+by_tests is_less is_greater = cond is_less Less (cond is_greater Greater Equal)
+
+abbrev pub nat_cmp : ℕ → ℕ → Ordering
+nat_cmp x y = by_tests (ltb x y) (ltb y x)
+
+mod _ {A : Type 0} where
+  -- Different values may be `Equal`.
+  pub record IsTotalOrder (cmp : A → A → Ordering) : Type 0 where
+    pub antisymm : (x y : A) → cmp x y ≡ reversed (cmp y x)
+    pub trans : (x y z : A) → cmp x y ≡ Less → cmp y z ≡ Less → cmp x z ≡ Less
+    pub congr : (x y z : A) → cmp x y ≡ Equal → cmp x z ≡ cmp y z
+
+  abbrev pub IsAtMost : (cmp : A → A → Ordering) → A → A → Type 0
+  IsAtMost cmp x y = cmp x y ≢ Greater
+
+  abbrev pub greatest : (cmp : A → A → Ordering) → A → A → A
+  greatest cmp x y = cond (is_lt (some (cmp y x))) x y

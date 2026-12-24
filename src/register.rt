@@ -1,0 +1,90 @@
+//! A register that keeps the last write.
+
+use std::cmp::Ordering;
+use std::marker::Model;
+
+use crate::merge::{Element, Merge};
+use crate::replica::{Overflow, Replica};
+
+/// One write. Writes compare by time, then by site, and then by value, so that no two different ones tie.
+#[derive(Clone, Drop, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Written<T> {
+    pub time: u64,
+    pub site: u64,
+    pub value: T,
+}
+
+impl<T> Model for Written<T> {
+    ghost Value = { specs.register.Written T };
+    ghost Written = { λ time site value. record { time = time; site = site; value = value } };
+}
+
+/// Holds the last write that it has seen, or nothing if there was none.
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub struct LwwRegister<T> {
+    written: Option<Written<T>>,
+}
+
+impl<T> Model for LwwRegister<T> {
+    ghost Value = { Option (specs.register.Written T) };
+    ghost LwwRegister = { λ written. written };
+}
+
+impl<T> LwwRegister<T> {
+    pub fn new() -> LwwRegister<T>
+        ensures { result ≡ None }
+    {
+        LwwRegister { written: None }
+    }
+
+    pub fn from_written(written: Option<Written<T>>) -> LwwRegister<T>
+        ensures { result ≡ written }
+    {
+        LwwRegister { written }
+    }
+
+    pub fn written(&self) -> &Option<Written<T>>
+        ensures { result.now ≡ self.now }
+    {
+        &self.written
+    }
+}
+
+impl<T: Element + Drop> Merge for LwwRegister<T> {
+    ghost valid = { specs.register.valid };
+    ghost join = { specs.register.joined T-Ord.cmp };
+
+    fn merge(&mut self, other: &LwwRegister<T>) {
+        let Some(theirs) = &other.written else { return };
+        if let Some(ours) = &self.written
+            && theirs.cmp(ours) == Ordering::Less
+        {
+            return;
+        }
+        self.written = Some(theirs.clone());
+    }
+}
+
+impl<T: Element + Drop> Replica<LwwRegister<T>> {
+    /// `now` is this site's clock. The write is later than every one that this site has seen, also if the clock
+    /// went back. If no later time fits, the value is dropped.
+    pub fn write(&mut self, value: T, now: u64) -> Result<(), Overflow>
+        ensures outcome {
+            elim result [
+                | Ok _ ↦ self.new.state ≡ Some (specs.register.next self.old.id value now self.old.state)
+                | Err _ ↦ (specs.register.is_last self.old.state ≡ true) × (self.new ≡ self.old)
+            ]
+        }
+        ensures id { self.new.id ≡ self.old.id }
+    {
+        let time = match &self.state.written {
+            Some(last) => {
+                let Some(next) = last.time.checked_add(1) else { return Err(Overflow) };
+                now.max(next)
+            }
+            None => now,
+        };
+        self.state.written = Some(Written { time, site: self.id, value });
+        Ok(())
+    }
+}

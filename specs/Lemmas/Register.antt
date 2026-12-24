@@ -1,0 +1,98 @@
+-- Merging registers is a semilattice, and a write moves its register up.
+from Prim.Native.Nat use max, suc, ℕ
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total, then_total, total_on
+from Rattle.core.specs.Traits.Cmp use
+    Equal, Greater, IsTotalOrder, Less, Ordering, and_then, greatest, nat_cmp
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact, both-tie, nat_exact
+from Rattle.rejoin.specs.Register use Written, joined, next, valid, written_cmp
+from Rattle.rejoin.specs.Semilattice use IsSemilattice, Reached, updates
+from std.List use List, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌≡◌
+
+pub greatest-laws : {A : Type 0} {cmp : A → A → Ordering}
+    → IsTotalOrder cmp
+    → IsExact cmp
+    → IsSemilattice (λ (_ : A). Unit {0}) (greatest cmp)
+greatest-laws {cmp = cmp} order exact = record {
+  closed = λ _ _ _ _. tt;
+  commutes = λ x y _ _. by_place x y (cmp x y) refl;
+  associates = λ x y z _ _ _. grind (order.antisymm, order.trans, order.congr, exact);
+  repeats = λ x _. grind;
+}
+  where
+    by_place : (x y : _) (place : Ordering) → cmp x y ≡ place → greatest cmp x y ≡ greatest cmp y x
+    by_place x y Less is = grind (is, order.antisymm y x)
+    by_place x y Equal is = grind (is, order.antisymm y x, exact x y is)
+    by_place x y Greater is = grind (is, order.antisymm y x)
+
+pub written-total : {T : Type 0} {value_cmp : T → T → Ordering}
+    → IsTotalOrder value_cmp
+    → IsTotalOrder (written_cmp value_cmp)
+written-total order =
+    then_total (total_on (λ it. it.time) nat_total)
+      (then_total (total_on (λ it. it.site) nat_total) (total_on (λ it. it.value) order))
+
+pub written-exact : {T : Type 0} {value_cmp : T → T → Ordering}
+    → IsExact value_cmp
+    → IsExact (written_cmp value_cmp)
+written-exact {value_cmp = value_cmp} exact x y tie =
+    let (time, rest) =
+      both-tie (nat_cmp x.time y.time)
+        (and_then (nat_cmp x.site y.site) (value_cmp x.value y.value)) tie in
+    let (site, value) = both-tie (nat_cmp x.site y.site) (value_cmp x.value y.value) rest in
+    λ i. record {
+      time = nat_exact x.time y.time time i;
+      site = nat_exact x.site y.site site i;
+      value = exact x.value y.value value i;
+    }
+
+pub laws : {T : Type 0} {value_cmp : T → T → Ordering}
+    → IsTotalOrder value_cmp
+    → IsExact value_cmp
+    → IsSemilattice valid (joined value_cmp)
+laws {value_cmp = value_cmp} order exact = record {
+  closed = λ _ _ _ _. tt;
+  commutes = λ x y _ _. commute x y;
+  associates = λ x y z _ _ _. associate x y z;
+  repeats = λ x _. repeat_it x;
+}
+  where
+    known : IsSemilattice (λ _. Unit {0}) (greatest (written_cmp value_cmp))
+    known = greatest-laws (written-total order) (written-exact exact)
+
+    commute : (x y : _) → joined value_cmp x y ≡ joined value_cmp y x
+    commute none none = refl
+    commute none (some _) = refl
+    commute (some _) none = refl
+    commute (some x) (some y) = ap some (known.commutes x y tt tt)
+
+    associate : (x y z : _)
+        → joined value_cmp (joined value_cmp x y) z ≡ joined value_cmp x (joined value_cmp y z)
+    associate none _ _ = refl
+    associate (some _) none _ = refl
+    associate (some _) (some _) none = refl
+    associate (some x) (some y) (some z) = ap some (known.associates x y z tt tt tt)
+
+    repeat_it : (x : _) → joined value_cmp x x ≡ x
+    repeat_it none = refl
+    repeat_it (some x) = ap some (known.repeats x tt)
+
+pub write-at-most :
+    {T : Type 0} (value_cmp : T → T → Ordering) (site : ℕ) (value : T) (now : ℕ)
+    (state : Option (Written T))
+    → joined value_cmp state (some (next site value now state)) ≡ some (next site value now state)
+write-at-most _ _ _ _ none = refl
+write-at-most value_cmp site value now (some last) =
+    let later : nat_cmp (max now (suc last.time)) last.time ≡ Greater = grind in rw later
+
+-- A write continues a history.
+pub write-reaches :
+    {T : Type 0} (value_cmp : T → T → Ordering) {seen : List (Option (Written T))} (site : ℕ)
+    (value : T) (now : ℕ) (state : Option (Written T))
+    → Reached valid (joined value_cmp) seen state
+    → let after = some (next site value now state) in
+      Reached valid (joined value_cmp) (after ∷ seen) after
+write-reaches value_cmp site value now state reached =
+    updates (some (next site value now state)) reached tt
+      (write-at-most value_cmp site value now state)

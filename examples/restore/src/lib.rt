@@ -1,0 +1,41 @@
+//! What a caller may conclude from states that it rebuilt or compared.
+
+#![total]
+#![targets("x86_64-linux")]
+
+ghost { from Rattle.rejoin.specs.OrSet use IsValid };
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use rejoin::{Element, Entry, GCounter, LwwRegister, OrSet, PnCounter};
+
+/// A set that was rebuilt from its saved parts is one that the laws speak of, before any merge.
+pub fn restore<T: Element + Drop>(entries: BTreeSet<Entry<T>>, context: BTreeMap<u64, u64>) -> Option<OrSet<T>>
+    ensures { elim result [ Some set ↦ IsValid T-Ord.cmp set | None ↦ ⊤ ] }
+{
+    OrSet::from_parts(entries, context)
+}
+
+pub fn same_sets<T: Element + Drop>(one: &OrSet<T>, other: &OrSet<T>) -> bool
+    ensures { (result ≡ true) ↔ (one.now ≡ other.now) }
+{
+    one == other
+}
+
+pub fn same_registers<T: Element + Drop>(one: &LwwRegister<T>, other: &LwwRegister<T>) -> bool
+    ensures { (result ≡ true) ↔ (one.now ≡ other.now) }
+{
+    one == other
+}
+
+pub fn same_counters(one: &GCounter, other: &GCounter) -> bool
+    ensures { (result ≡ true) ↔ (one.now ≡ other.now) }
+{
+    one == other
+}
+
+pub fn same_pn_counters(one: &PnCounter, other: &PnCounter) -> bool
+    ensures { (result ≡ true) ↔ (one.now ≡ other.now) }
+{
+    one == other
+}

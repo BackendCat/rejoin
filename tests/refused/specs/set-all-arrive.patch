@@ -1,0 +1,14 @@
+A merge that takes every entry of the other, so what was removed comes back.
+Refused: has-arrived set_histories
+
+--- a/specs/OrSet.antt
++++ b/specs/OrSet.antt
+@@ -72,7 +72,7 @@
+   abbrev pub arrived : (context : Counts) → Entries T → Entries T → Entries T
+   arrived _ list [] = list
+   arrived context list (first ∷ rest) =
+-      arrived context (cond (covers context first.0.dot) list (inserted first.0 list)) rest
++      arrived context (inserted first.0 list) rest
+ 
+   abbrev pub joined : State T → State T → State T
+   joined one other = record {

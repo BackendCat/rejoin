@@ -1,0 +1,95 @@
+-- Merging part by part is a semilattice, and an update of either part moves the counter up.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.rejoin.specs.Counts use
+    AreApart, Counts, Increments, count_of, incremented, stored, total
+from Rattle.rejoin.specs.Lemmas.Convergence use reached-valid
+use Rattle.rejoin.specs.Lemmas.Counts as lemmas
+from Rattle.rejoin.specs.Lemmas.Increments use no-lost-increments
+from Rattle.rejoin.specs.PnCounter use State, joined, valid
+from Rattle.rejoin.specs.Semilattice use IsSemilattice, Reached, updates
+from std.List use List, ◌∷◌
+from std.Path use subst, sym, ◌≡◌
+
+both : {added added' taken taken' : Counts}
+    → added ≡ added'
+    → taken ≡ taken'
+    → (let one : State = record { added = added; taken = taken } in one)
+      ≡ record { added = added'; taken = taken' }
+both one other i = record { added = one i; taken = other i }
+
+pub laws : IsSemilattice valid joined
+laws = record {
+  closed = λ x y vx vy. (lemmas.laws.closed _ _ vx.0 vy.0, lemmas.laws.closed _ _ vx.1 vy.1);
+  commutes =
+      λ x y vx vy. both (lemmas.laws.commutes _ _ vx.0 vy.0) (lemmas.laws.commutes _ _ vx.1 vy.1);
+  associates = λ x y z vx vy vz.
+      both (lemmas.laws.associates _ _ _ vx.0 vy.0 vz.0)
+        (lemmas.laws.associates _ _ _ vx.1 vy.1 vz.1);
+  repeats = λ x vx. both (lemmas.laws.repeats _ vx.0) (lemmas.laws.repeats _ vx.1);
+}
+
+pub increment-at-most : (site count : ℕ) (state : State)
+    → valid state
+    → count_of site state.added ≤ count
+    → let next : State = record state { added = stored site count state.added } in
+      joined state next ≡ next
+increment-at-most site count state is_valid above =
+    both (lemmas.stored-at-most site count state.added is_valid.0 above)
+      (lemmas.laws.repeats state.taken is_valid.1)
+
+pub decrement-at-most : (site count : ℕ) (state : State)
+    → valid state
+    → count_of site state.taken ≤ count
+    → let next : State = record state { taken = stored site count state.taken } in
+      joined state next ≡ next
+decrement-at-most site count state is_valid above =
+    both (lemmas.laws.repeats state.added is_valid.0)
+      (lemmas.stored-at-most site count state.taken is_valid.1 above)
+
+-- The two updates continue a history. Each premise is what the update's contract promises.
+pub increment-reaches : {seen : List State} (site by : ℕ) (old new : State)
+    → Reached valid joined seen old
+    → Increments site by old.added new.added
+    → new.taken ≡ old.taken
+    → Reached valid joined (new ∷ seen) new
+increment-reaches site by old new reached (_, is_stored, _) same =
+    let count = count_of site old.added + by in
+    let is_valid = reached-valid laws reached in
+    let next : State = record old { added = stored site count old.added } in
+    let is_next : next ≡ new = both (sym is_stored) (sym same) in
+    subst (λ it. Reached valid joined (it ∷ _) it) is_next
+      (updates next reached (lemmas.stored-valid site count old.added is_valid.0, is_valid.1)
+        (increment-at-most site count old is_valid omega))
+
+pub decrement-reaches : {seen : List State} (site by : ℕ) (old new : State)
+    → Reached valid joined seen old
+    → Increments site by old.taken new.taken
+    → new.added ≡ old.added
+    → Reached valid joined (new ∷ seen) new
+decrement-reaches site by old new reached (_, is_stored, _) same =
+    let count = count_of site old.taken + by in
+    let is_valid = reached-valid laws reached in
+    let next : State = record old { taken = stored site count old.taken } in
+    let is_next : next ≡ new = both (sym same) (sym is_stored) in
+    subst (λ it. Reached valid joined (it ∷ _) it) is_next
+      (updates next reached (is_valid.0, lemmas.stored-valid site count old.taken is_valid.1)
+        (decrement-at-most site count old is_valid omega))
+
+-- Two sides grew from one state, and no site made increments, or decrements, on both. Their merge has them all.
+pub no-lost-updates : (state : State) (ups downs other_ups other_downs : List (ℕ × ℕ))
+    → valid state
+    → AreApart ups other_ups
+    → AreApart downs other_downs
+    → let one : State = record {
+      added = incremented ups state.added;
+      taken = incremented downs state.taken;
+    } in
+      let other : State = record {
+        added = incremented other_ups state.added;
+        taken = incremented other_downs state.taken;
+      } in
+      (total (joined one other).added ≡ total state.added + total ups + total other_ups)
+      × (total (joined one other).taken ≡ total state.taken + total downs + total other_downs)
+no-lost-updates state ups downs other_ups other_downs is_valid apart apart_too =
+    (no-lost-increments ups other_ups state.added is_valid.0 apart,
+      no-lost-increments downs other_downs state.taken is_valid.1 apart_too)

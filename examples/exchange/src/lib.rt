@@ -1,0 +1,13 @@
+//! Two sites that merge each other's state hold the same one, for every type that is `Merge`.
+
+#![total]
+#![targets("x86_64-linux")]
+
+use rejoin::Merge;
+
+pub fn exchange<S: Merge>(one: &mut S, other: &mut S)
+    ensures { one.new ≡ other.new }
+{
+    one.merge(other);
+    other.merge(one);
+}

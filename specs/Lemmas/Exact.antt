@@ -1,0 +1,16 @@
+-- Orders whose ties are equal values. The laws of a merge need them: where keys tie and differ, each side would keep its own.
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, nat_cmp
+from std.Path use refl, ◌≡◌
+
+abbrev pub IsExact : {A : Type 0} → (A → A → Ordering) → Type 0
+IsExact {A} cmp = (x y : A) → cmp x y ≡ Equal → x ≡ y
+
+pub nat_exact : IsExact nat_cmp
+nat_exact x y same = grind
+
+pub both-tie :
+    (first second : Ordering) → and_then first second ≡ Equal → (first ≡ Equal) × (second ≡ Equal)
+both-tie Less _ tie = absurd (grind only tie)
+both-tie Equal _ tie = (refl, tie)
+both-tie Greater _ tie = absurd (grind only tie)

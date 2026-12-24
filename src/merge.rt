@@ -1,0 +1,32 @@
+//! What a state must obey so that merging converges, and what a value must obey to be held in one.
+
+use std::clone::ExactClone;
+
+ghost { from Rattle.core.specs.Traits.Cmp use Equal };
+
+/// A state that sites can merge in any order and any number of times.
+pub trait Merge {
+    ghost valid: { Self → Type 0 };
+    ghost join: { Self → Self → Self };
+    ghost laws: { specs.IsSemilattice valid join };
+
+    fn merge(&mut self, other: &Self)
+        ensures joins { self.new ≡ join self.old other.now }
+        ensures are_valid { valid self.old × valid other.now × valid self.new };
+}
+
+/// A value that a register or a set can hold: values that tie in its order are equal, and a clone equals its original.
+/// Without the first, two sites could each keep their own of two values that tie.
+pub trait Element: Ord + Clone + ExactClone {
+    ghost exact: { (x y : Self) → Self-Ord.cmp x y ≡ Equal → x ≡ y };
+}
+
+macro_rules! numbers_are_elements {
+    ($($ty:ty),*) => {$(
+        impl Element for $ty {}
+    )*};
+}
+
+numbers_are_elements!(u8, u16, u32, u64);
+
+impl Element for String {}
