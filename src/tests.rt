@@ -204,3 +204,26 @@ fn a_replica_gives_the_id_it_claimed() {
     assert!(Replica::claim(4, GCounter::new()).id() == 4);
     assert!(Replica::claim(0, OrSet::<u8>::new()).id() == 0);
 }
+
+#[test]
+fn a_set_gives_each_value_once() {
+    let mut one = Replica::claim(1, OrSet::new());
+    let mut other = Replica::claim(2, OrSet::new());
+    assert!(one.state().values().is_empty());
+    assert!(one.add(7u8).is_ok());
+    assert!(other.add(7).is_ok());
+    assert!(other.add(3).is_ok());
+    one.merge(other.state());
+    assert!(one.state().entries().len() == 3);
+    assert!(one.state().values() == [&3, &7]);
+}
+
+#[test]
+fn a_set_read_back_through_its_parts_is_accepted() {
+    let mut site = Replica::claim(1, OrSet::new());
+    assert!(site.add(7u8).is_ok());
+    assert!(site.add(9).is_ok());
+    let saved = OrSet::from_parts(site.state().entries().clone(), site.state().context().clone());
+    assert!(saved.as_ref() == Some(site.state()));
+}
+

@@ -16,6 +16,11 @@ pub fn restore<T: Element + Drop>(entries: BTreeSet<Entry<T>>, context: BTreeMap
     OrSet::from_parts(entries, context)
 }
 
+/// The parts of a set go out as they are read, and come back through `from_parts`.
+pub fn save_and_load<T: Element + Drop>(set: &OrSet<T>) -> Option<OrSet<T>> {
+    OrSet::from_parts(set.entries().clone(), set.context().clone())
+}
+
 pub fn same_sets<T: Element + Drop>(one: &OrSet<T>, other: &OrSet<T>) -> bool
     ensures { (result ≡ true) ↔ (one.now ≡ other.now) }
 {

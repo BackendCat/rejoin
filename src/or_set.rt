@@ -68,14 +68,35 @@ impl<T: Element + Drop> OrSet<T> {
     /// In order of value. A value that was added at several sites at once appears once for each.
     pub fn entries(&self) -> &BTreeSet<Entry<T>>
         ensures { result.now ≡ self.now.entries }
+        ensures is_valid { specs.or_set.IsValid T-Ord.cmp self.now }
     {
+        entries_ascend(&self.entries);
+        counts::keys_ascend(&self.context);
         &self.entries
+    }
+
+    /// Each value once, in order, though several sites may have added it at once.
+    pub fn values(&self) -> Vec<&T> {
+        let mut found: Vec<&T> = Vec::new();
+        for entry in self.entries.iter() {
+            let is_new = match found.last() {
+                Some(last) => (*last).cmp(&entry.value) != Ordering::Equal,
+                None => true,
+            };
+            if is_new {
+                found.push(&entry.value);
+            }
+        }
+        found
     }
 
     /// How many adds of each site this set has seen.
     pub fn context(&self) -> &BTreeMap<u64, u64>
         ensures { result.now ≡ self.now.context }
+        ensures is_valid { specs.or_set.IsValid T-Ord.cmp self.now }
     {
+        entries_ascend(&self.entries);
+        counts::keys_ascend(&self.context);
         &self.context
     }
 
@@ -160,6 +181,13 @@ impl<T: Element + Drop> Replica<OrSet<T>> {
     {
         self.state.remove(value)
     }
+}
+
+/// The entries of every set ascend, but a proof learns that only from a call.
+fn entries_ascend<T: Element + Drop>(entries: &BTreeSet<Entry<T>>)
+    ensures rises { Ascends (specs.or_set.entry_cmp T-Ord.cmp) entries.now }
+{
+    entries.len();
 }
 
 fn covers(context: &BTreeMap<u64, u64>, dot: Dot) -> bool

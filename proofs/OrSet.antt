@@ -13,6 +13,8 @@ from Rattle.rejoin.crate.needs use
     or_set-impl-OrSet-T-add-invariant_of-self-goal,
     or_set-impl-OrSet-T-contains-returns-else-next-goal,
     or_set-impl-OrSet-T-contains-returns-goal,
+    or_set-impl-OrSet-T-context-returns-clause-is_valid-goal,
+    or_set-impl-OrSet-T-entries-returns-clause-is_valid-goal,
     or_set-impl-OrSet-T-from_parts-returns-clause-is_valid-goal,
     or_set-impl-OrSet-T-remove-invariant_of-self-goal,
     or_set-impl-OrSet-T-remove-returns-clause-removes-goal,
@@ -238,6 +240,28 @@ pub or_set-entries_of-loop-entry-preserved {𝓁} :
 or_set-entries_of-loop-entry-preserved g known =
     let copy = known.clone.ensures.value.1 (g.T-Clone-exact (Unit {𝓁}), same) in
     grind (auto, append_assoc, copy)
+
+-- A set that a caller was given is valid: its code keeps the entries covered, and a call tells that the keys ascend.
+pub or_set-impl-OrSet-T-entries-returns-clause-is_valid {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-impl-OrSet-T-entries-returns-clause-is_valid-goal {𝓁}
+or_set-impl-OrSet-T-entries-returns-clause-is_valid g known =
+    are-valid g.T-Ord.total g.T-Element.exact _ known.fields_of-self.entries known.fields_of-self.context
+      known.fields_of-self.is known.entries_ascend.ensures.rises known.keys_ascend.ensures.value
+      known.invariant_of-self.covered
+
+pub or_set-impl-OrSet-T-context-returns-clause-is_valid {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
+    ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄
+    → or_set-impl-OrSet-T-context-returns-clause-is_valid-goal {𝓁}
+or_set-impl-OrSet-T-context-returns-clause-is_valid g known =
+    are-valid g.T-Ord.total g.T-Element.exact _ known.fields_of-self.entries known.fields_of-self.context
+      known.fields_of-self.is known.entries_ascend.ensures.rises known.keys_ascend.ensures.value
+      known.invariant_of-self.covered
 
 pub or_set-impl-OrSet-T-from_parts-returns-clause-is_valid {𝓁} :
     ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
