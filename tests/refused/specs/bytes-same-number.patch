@@ -1,4 +1,4 @@
-Two counters with one number, so an empty one of either type reads as the other.
+Two types of counter with one number, so the first byte no longer says which of them it is.
 Refused: taken_after_added
 
 --- a/specs/Stored.antt

@@ -11,7 +11,7 @@ use Rattle.rejoin.specs.OrSet as set
 from Rattle.rejoin.specs.OrSet use IsValid, State, added, has_value, removed
 use Rattle.rejoin.specs.Register as register
 from Rattle.rejoin.specs.Semilattice use Reached, merges, starts
-from Rattle.rejoin.specs.Stored use g_counter_bytes, lww_map_bytes, or_set_bytes, pn_counter_bytes
+from Rattle.rejoin.specs.Stored use g_counter_bytes, lww_map_bytes, lww_register_bytes, or_set_bytes, pn_counter_bytes
 from std.Bool use false, true
 from std.List use [], ◌∷◌
 from std.Option use none, some
@@ -122,6 +122,23 @@ latest_of_all : map.newest_time (before_removal) ≡ some 10
 unfolding before_removal
 latest_of_all = refl
 
+latest_in_the_middle :
+    map.newest_time {K = ℕ} {V = ℕ}
+      ((5, record { time = 3; site = 2; value = some 1 })
+        ∷ (7, record { time = 20; site = 2; value = none })
+        ∷ (9, record { time = 1; site = 2; value = some 4 })
+        ∷ [])
+    ≡ some 20
+latest_in_the_middle = refl
+
+-- Two adds of one value, and one of another.
+each_value_once :
+    set.distinct nat_cmp none
+      (set.joined nat_cmp (added nat_cmp 1 8 shared) (added nat_cmp 2 7 empty)).entries
+    ≡ 7 ∷ 8 ∷ []
+unfolding shared empty
+each_value_once = refl
+
 -- Bytes as `docs/format.md` lays them out: what they are, how many, and then each key with what it has.
 map_as_bytes :
     lww_map_bytes (little_endian 1) (little_endian 2) ((7, record { time = 300; site = 1; value = some 513 }) ∷ [])
@@ -138,7 +155,12 @@ set_as_bytes :
 unfolding empty
 set_as_bytes = refl
 
--- What was added and what was taken stay apart, and an empty counter of one kind isn't one of the other.
+register_as_bytes :
+    lww_register_bytes (little_endian 1) (some (record { time = 300; site = 1; value = 9 }))
+    ≡ 3 ∷ 1 ∷ 44 ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 9 ∷ []
+register_as_bytes = refl
+
+-- What was added and what was taken stay apart, and the two kinds of counter have different numbers.
 empty_counters : g_counter_bytes [] ≡ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ []
 empty_counters = refl
 

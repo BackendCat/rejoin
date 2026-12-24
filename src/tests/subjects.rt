@@ -155,6 +155,8 @@ impl Subject for OrSet<u8> {
 pub struct KeyWrite {
     pub key: u8,
     pub write: (u64, u64, Option<u8>),
+    /// What the site would send. The model doesn't read it.
+    pub change: LwwMap<u8, u8>,
 }
 
 pub const KEYS: u8 = 3;
@@ -191,16 +193,14 @@ impl Subject for LwwMap<u8, u8> {
             Some((last, _, _)) => now.max(last + 1),
             None => now,
         };
-        KeyWrite { key, write: (time, site.id, value) }
+        KeyWrite { key, write: (time, site.id, value), change }
     }
 
     fn agrees(&self, log: &Vec<Logged<KeyWrite>>, seen: &Seen) -> bool {
         for key in 0..KEYS {
-            let expected = match greatest_of(key, log, seen) {
-                Some((_, _, value)) => value,
-                None => None,
-            };
-            if self.get(&key).copied() != expected {
+            let held = self.entries().get(&key).map(|written| (written.time, written.site, written.value));
+            let greatest = greatest_of(key, log, seen);
+            if held != greatest || self.get(&key).copied() != greatest.and_then(|(_, _, value)| value) {
                 return false;
             }
         }

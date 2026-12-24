@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::string::String;
 use std::vec::Vec;
 
-use self::model::{Random, Subject, merged, obeys_the_laws, run};
-use self::subjects::KEYS;
+use self::model::{Logged, Random, Seen, Subject, merged, obeys_the_laws, run};
+use self::subjects::{KEYS, KeyWrite};
 use crate::{Dot, Entry, GCounter, LwwMap, LwwRegister, OrSet, Overflow, PnCounter, Replica};
 
 const SEEDS: u64 = 40;
@@ -146,41 +146,82 @@ fn changed_by_lists_the_keys_that_then_read_differently() {
     }
 }
 
-/// The sites send only their changes, and each arrives late, twice, out of order or not at all until the end.
+/// In an order of its own, with some of them twice.
+fn hear_all(site: &mut Replica<LwwMap<u8, u8>>, log: &Vec<Logged<KeyWrite>>, random: &mut Random) {
+    let mut left: Vec<usize> = (0..log.len()).collect();
+    while !left.is_empty() {
+        let at = random.below(left.len() as u64) as usize;
+        site.merge(&log[left[at]].update.change);
+        if random.below(4) != 0 {
+            left.swap_remove(at);
+        }
+    }
+}
+
+/// The sites send only their changes. Each arrives late, twice, out of order or not at all until the end, and one site
+/// hears nothing else from the empty map on.
 #[test]
 fn changes_of_a_map_are_enough() {
     for seed in 0..SEEDS {
         let mut random = Random(seed);
+        let mut log = Vec::new();
         let mut sites = Vec::new();
         for id in 0..3 {
-            sites.push(Replica::claim(id, LwwMap::<u8, u8>::new()));
+            sites.push((Replica::claim(id, LwwMap::<u8, u8>::new()), BTreeSet::new()));
         }
-        let mut sent = Vec::new();
         for _ in 0..100 {
-            let at = random.below(3) as usize;
-            if sent.is_empty() || random.below(2) == 0 {
-                let (key, now) = (random.below(5) as u8, random.below(50));
-                let made = if random.below(3) == 0 {
-                    sites[at].remove(key, now)
-                } else {
-                    sites[at].set(key, random.below(4) as u8, now)
-                };
-                let Ok(change) = made else { panic!() };
-                sent.push(change);
+            let (site, seen) = &mut sites[random.below(3) as usize];
+            if log.is_empty() || random.below(2) == 0 {
+                let update = LwwMap::update(site, &log, seen, &mut random);
+                assert!(update.change.entries().len() == 1);
+                log.push(Logged { update, before: seen.clone() });
+                seen.insert(log.len() - 1);
             } else {
-                sites[at].merge(&sent[random.below(sent.len() as u64) as usize]);
+                let at = random.below(log.len() as u64) as usize;
+                site.merge(&log[at].update.change);
+                seen.insert(at);
             }
+            assert!(site.state().agrees(&log, seen));
         }
-        for at in 0..3 {
-            for step in 0..sent.len() {
-                sites[at].merge(&sent[(step * (at + 1) + at) % sent.len()]);
-            }
-            for change in &sent {
-                sites[at].merge(change);
-            }
+        let mut whole = LwwMap::new();
+        for (site, _) in &sites {
+            whole = merged(&whole, site.state());
         }
-        assert!(sites[0].state() == sites[1].state());
-        assert!(sites[1].state() == sites[2].state());
+        let everything: Seen = (0..log.len()).collect();
+        assert!(whole.agrees(&log, &everything));
+        for (site, _) in &mut sites {
+            hear_all(site, &log, &mut random);
+            assert!(site.state() == &whole);
+        }
+        let mut listener = Replica::claim(9, LwwMap::new());
+        hear_all(&mut listener, &log, &mut random);
+        assert!(listener.state() == &whole);
+    }
+}
+
+#[test]
+fn a_site_restored_from_its_last_change_forgets_a_removal() {
+    let mut site = Replica::claim(1, LwwMap::new());
+    let Ok(old) = site.set(1u8, 8u8, 10) else { panic!() };
+    assert!(site.remove(1, 11).is_ok());
+    let Ok(last) = site.set(2, 9, 12) else { panic!() };
+    let mut from_change = Replica::claim(1, last);
+    let mut from_state = Replica::claim(1, site.state().clone());
+    from_change.merge(&old);
+    from_state.merge(&old);
+    assert!(from_change.state().get(&1) == Some(&8));
+    assert!(from_state.state().get(&1) == None);
+}
+
+#[test]
+fn the_newest_time_may_be_at_any_key() {
+    for newest in 0..3 {
+        let mut site = Replica::claim(1, LwwMap::new());
+        for key in 0..3 {
+            assert!(site.set(key, 1u8, 10 + key).is_ok());
+        }
+        assert!(site.remove(newest, 300).is_ok());
+        assert!(site.state().newest_time() == Some(300));
     }
 }
 
@@ -303,6 +344,22 @@ fn an_entry_that_no_add_covers_is_refused() {
     assert!(OrSet::from_parts(entries.clone(), one_count(2)).is_none());
     assert!(OrSet::from_parts(entries.clone(), BTreeMap::new()).is_none());
     assert!(OrSet::from_parts(entries, one_count(3)).is_some());
+}
+
+#[test]
+fn a_dot_that_no_add_makes_is_accepted_if_it_is_covered() {
+    // No add has the count 0, which every context covers. A merge takes such an entry for a removed one.
+    let mut entries = BTreeSet::new();
+    entries.insert(Entry { value: 7u8, dot: Dot { site: 1, count: 0 } });
+    let Some(set) = OrSet::from_parts(entries, BTreeMap::new()) else { panic!() };
+    assert!(set.contains(&7));
+    assert!(!merged(&set, &OrSet::new()).contains(&7));
+
+    let mut entries = BTreeSet::new();
+    entries.insert(Entry { value: 7u8, dot: Dot { site: 1, count: 1 } });
+    entries.insert(Entry { value: 8u8, dot: Dot { site: 1, count: 1 } });
+    let Some(set) = OrSet::from_parts(entries, one_count(1)) else { panic!() };
+    assert!(set.values() == [&7, &8]);
 }
 
 #[test]

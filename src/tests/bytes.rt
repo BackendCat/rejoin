@@ -1,10 +1,11 @@
 //! States as bytes: read back, and read after damage.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::string::String;
 use std::vec::Vec;
 
 use super::model::{Random, Subject, run};
-use crate::{Dot, GCounter, LwwMap, LwwRegister, OrSet, Pack, PnCounter, Replica, Stored};
+use crate::{Dot, Entry, GCounter, LwwMap, LwwRegister, OrSet, Pack, PnCounter, Replica, Stored};
 
 // `docs/format.md` shows this map: "dark" was set to true, and "wide" was removed.
 const TWO_KEYS: [u8; 68] = [
@@ -75,34 +76,59 @@ fn cut_and_altered_bytes_are_refused_or_read_as_what_they_say() {
     all_survive_damage::<LwwMap<u8, u8>>(&mut random);
 }
 
-#[test]
-fn random_bytes_are_refused_or_read_as_what_they_say() {
-    let mut random = Random(11);
-    let mut accepted = 0;
-    for _ in 0..20000 {
-        let mut bytes: Vec<u8> = Vec::new();
-        for _ in 0..random.below(40) {
-            // Mostly zeros, as in real states, so that some inputs get past the first length.
-            let byte = if random.below(4) == 0 { random.below(256) } else { random.below(6) / 5 };
-            bytes.push(byte as u8);
+/// One to four times: another byte, one more, one less, or two that change places.
+fn mangled(bytes: &[u8], random: &mut Random) -> Vec<u8> {
+    let mut mangled = Vec::from(bytes);
+    for _ in 0..random.below(4) + 1 {
+        if mangled.is_empty() {
+            break;
         }
-        if !bytes.is_empty() {
-            bytes[0] = random.below(7) as u8;
-        }
-        let read = [
-            reads_or_refuses::<GCounter>(&bytes),
-            reads_or_refuses::<PnCounter>(&bytes),
-            reads_or_refuses::<LwwRegister<u8>>(&bytes),
-            reads_or_refuses::<OrSet<u8>>(&bytes),
-            reads_or_refuses::<LwwMap<u8, u8>>(&bytes),
-        ];
-        for one in read {
-            if one {
-                accepted += 1;
-            }
+        let len = mangled.len() as u64;
+        let at = random.below(len) as usize;
+        let byte = if random.below(2) == 0 { random.below(256) } else { random.below(3) };
+        match random.below(4) {
+            0 => mangled[at] = byte as u8,
+            1 => mangled.insert(at, byte as u8),
+            2 => { mangled.remove(at); }
+            _ => mangled.swap(at, random.below(len) as usize),
         }
     }
-    assert!(accepted > 0);
+    mangled
+}
+
+fn mangled_bytes_say_what_they_are<S: Stored + Drop>(seeds: &[Vec<u8>], empty: &S, random: &mut Random) {
+    let empty = empty.to_bytes();
+    let mut others = 0;
+    for _ in 0..4000 {
+        let seed = &seeds[random.below(seeds.len() as u64) as usize];
+        assert!(!is_refused::<S>(seed));
+        let bytes = mangled(seed, random);
+        if reads_or_refuses::<S>(&bytes) && &bytes != seed && bytes != empty {
+            others += 1;
+        }
+    }
+    // Otherwise only the refusals would have been tried.
+    assert!(others > 20);
+}
+
+fn mangled_runs_say_what_they_are<S: Subject + Stored>(random: &mut Random) {
+    let mut seeds = Vec::new();
+    for seed in 0..10 {
+        seeds.push(run::<S>(seed, &[1, 2, 300], true).to_bytes());
+    }
+    mangled_bytes_say_what_they_are(&seeds, &S::start(), random);
+}
+
+#[test]
+fn mangled_bytes_are_refused_or_read_as_what_they_say() {
+    let mut random = Random(11);
+    mangled_runs_say_what_they_are::<GCounter>(&mut random);
+    mangled_runs_say_what_they_are::<PnCounter>(&mut random);
+    mangled_runs_say_what_they_are::<LwwRegister<u8>>(&mut random);
+    mangled_runs_say_what_they_are::<OrSet<u8>>(&mut random);
+    mangled_runs_say_what_they_are::<LwwMap<u8, u8>>(&mut random);
+    mangled_bytes_say_what_they_are(&[two_texts()], &OrSet::<String>::new(), &mut random);
+    mangled_bytes_say_what_they_are(&[Vec::from(TWO_KEYS)], &LwwMap::<String, bool>::new(), &mut random);
 }
 
 #[test]
@@ -113,6 +139,160 @@ fn the_example_of_the_format_is_what_to_bytes_gives() {
     assert!(wide.remove(String::from("wide"), 300).is_ok());
     assert!(wide.state().to_bytes() == TWO_KEYS);
     assert!(LwwMap::from_bytes(&TWO_KEYS) == Some(wide.state().clone()));
+}
+
+/// Numbers of eight bytes, lowest byte first. They are written here without `Pack`, which is what the tests check.
+fn put(to: &mut Vec<u8>, numbers: &[u64]) {
+    for number in numbers {
+        for place in 0..8 {
+            to.push((number >> (8 * place)) as u8);
+        }
+    }
+}
+
+fn put_text(to: &mut Vec<u8>, text: &str) {
+    put(to, &[text.len() as u64]);
+    to.extend_from_copies(text.as_bytes());
+}
+
+/// These bytes and no others, and with any other first byte they are no state of the type.
+fn is_written_as<S: Stored + PartialEq + Drop>(state: S, bytes: &[u8]) {
+    assert!(state.to_bytes() == bytes);
+    assert!(S::from_bytes(bytes) == Some(state));
+    for first in 0..=255 {
+        let mut other = Vec::from(bytes);
+        other[0] = first;
+        assert!(is_refused::<S>(&other) == (first != bytes[0]));
+    }
+}
+
+const TOP: u64 = u64::MAX;
+
+#[test]
+fn the_bytes_of_counters_stay() {
+    let mut counts = BTreeMap::new();
+    counts.insert(0, 0);
+    counts.insert(1, 256);
+    counts.insert(TOP, TOP);
+    let mut bytes = Vec::new();
+    bytes.push(1);
+    put(&mut bytes, &[3, 0, 0, 1, 256, TOP, TOP]);
+    is_written_as(GCounter::from_counts(counts), &bytes);
+
+    let mut site = Replica::claim(7, PnCounter::new());
+    assert!(site.increment(256).is_ok());
+    let mut other = Replica::claim(TOP, PnCounter::new());
+    assert!(other.decrement(TOP).is_ok());
+    site.merge(other.state());
+    // `decrement` of one site leaves no entry among what was added.
+    let mut bytes = Vec::new();
+    bytes.push(2);
+    put(&mut bytes, &[1, 7, 256, 1, TOP, TOP]);
+    is_written_as(site.state().clone(), &bytes);
+}
+
+#[test]
+fn the_bytes_of_a_register_stay() {
+    is_written_as(LwwRegister::<u8>::new(), &[3, 0]);
+    let mut site = Replica::claim(TOP, LwwRegister::new());
+    assert!(site.write((i64::MIN, '\u{10ffff}'), 256).is_ok());
+    let mut bytes = Vec::new();
+    bytes.push(3);
+    bytes.push(1);
+    put(&mut bytes, &[256, TOP, 1 << 63]);
+    bytes.extend_from_copies(&[0xff, 0xff, 0x10, 0]);
+    is_written_as(site.state().clone(), &bytes);
+}
+
+/// "z" from site 2 and then the longer "\u{e9}", which two adds of site 1 brought: a text's bytes decide its place.
+fn two_texts() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.push(4);
+    put(&mut bytes, &[3]);
+    put_text(&mut bytes, "z");
+    put(&mut bytes, &[2, 1]);
+    put_text(&mut bytes, "\u{e9}");
+    put(&mut bytes, &[1, 1]);
+    put_text(&mut bytes, "\u{e9}");
+    put(&mut bytes, &[1, 2]);
+    put(&mut bytes, &[2, 1, 2, 2, 1]);
+    bytes
+}
+
+#[test]
+fn the_bytes_of_a_set_stay() {
+    let mut entries = BTreeSet::new();
+    entries.insert(Entry { value: String::from("\u{e9}"), dot: Dot { site: 1, count: 2 } });
+    entries.insert(Entry { value: String::from("\u{e9}"), dot: Dot { site: 1, count: 1 } });
+    entries.insert(Entry { value: String::from("z"), dot: Dot { site: 2, count: 1 } });
+    let mut context = BTreeMap::new();
+    context.insert(1, 2);
+    context.insert(2, 1);
+    let Some(set) = OrSet::from_parts(entries, context) else { panic!() };
+    is_written_as(set, &two_texts());
+}
+
+/// As numbers -1 comes before 1, and as bytes after it. The order is a part of the format.
+#[test]
+fn the_bytes_of_a_map_and_the_order_of_its_keys_stay() {
+    let mut minus_one = Vec::new();
+    put(&mut minus_one, &[TOP, 1, TOP]);
+    minus_one.push(1);
+    put_text(&mut minus_one, "a\0b");
+    minus_one.push(0);
+    let mut one = Vec::new();
+    put(&mut one, &[1, TOP, 1]);
+    one.push(0);
+
+    let mut site = Replica::claim(TOP, LwwMap::new());
+    assert!(site.set(-1i64, (String::from("a\0b"), false), 1).is_ok());
+    let mut other = Replica::claim(1, site.state().clone());
+    assert!(other.remove(1, TOP).is_ok());
+
+    let two_keys = |first: &[u8], second: &[u8]| {
+        let mut bytes = Vec::new();
+        bytes.push(5);
+        put(&mut bytes, &[2]);
+        bytes.extend_from_copies(first);
+        bytes.extend_from_copies(second);
+        bytes
+    };
+    is_written_as(other.state().clone(), &two_keys(&minus_one, &one));
+    assert!(is_refused::<LwwMap<i64, (String, bool)>>(&two_keys(&one, &minus_one)));
+}
+
+/// A set of these two is read with `low` first and refused with `high` first.
+fn is_below<T: Pack + Ord + Drop>(low: T, high: T) {
+    let pair = |first: &T, second: &T| {
+        let mut bytes = Vec::new();
+        put(&mut bytes, &[2]);
+        first.pack(&mut bytes);
+        second.pack(&mut bytes);
+        BTreeSet::<T>::unpack(&bytes).is_some()
+    };
+    assert!(pair(&low, &high));
+    assert!(!pair(&high, &low));
+}
+
+#[test]
+fn the_order_of_each_key_type_stays() {
+    is_below(1u8, 255u8);
+    is_below(1u16, 256u16);
+    is_below(1u32, 256u32);
+    is_below(1u64, 256u64);
+    is_below(-1i64, 1i64);
+    is_below(i64::MIN, -1i64);
+    is_below(false, true);
+    is_below('z', '\u{e9}');
+    is_below('a', '\u{100}');
+    is_below(String::from("b"), String::from("ba"));
+    is_below(String::from("ba"), String::from("c"));
+    is_below(String::from("B"), String::from("a"));
+    is_below(Dot { site: 1, count: 9 }, Dot { site: 2, count: 0 });
+    is_below(Dot { site: 1, count: 1 }, Dot { site: 1, count: 256 });
+    is_below((1u8, 9u8), (2u8, 0u8));
+    is_below((1u8, 1u16), (1u8, 256u16));
+    is_below(Entry { value: 1u8, dot: Dot { site: 9, count: 9 } }, Entry { value: 2u8, dot: Dot { site: 1, count: 1 } });
 }
 
 /// The counts of a counter: a length, and then a site and a count for each.
@@ -143,6 +323,10 @@ fn a_length_beyond_the_input_is_refused() {
     u64::MAX.pack(&mut text);
     text.push(0x61);
     assert!(is_refused::<LwwRegister<String>>(&text));
+    let length = text.len() - 9;
+    text[length..length + 8].fill(0);
+    text[length] = 1;
+    assert!(!is_refused::<LwwRegister<String>>(&text));
 }
 
 #[test]
@@ -156,20 +340,14 @@ fn an_entry_that_the_context_lacks_is_refused() {
     assert!(is_refused::<OrSet<u8>>(&bytes));
 }
 
-#[test]
-fn one_type_does_not_read_another() {
-    let bytes = GCounter::new().to_bytes();
-    assert!(is_refused::<PnCounter>(&bytes));
-    assert!(is_refused::<LwwMap<u64, u64>>(&bytes));
-}
-
-fn reads_back<T: Pack + PartialEq + Drop>(value: T, len: usize) {
-    let mut bytes = Vec::new();
-    bytes.push(9);
-    value.pack(&mut bytes);
-    assert!(bytes.len() == len + 1);
-    bytes.push(8);
-    let Some((read, rest)) = T::unpack(&bytes[1..]) else { panic!() };
+/// It is written as these bytes, and they are read as it, whatever follows them.
+fn is_packed_as<T: Pack + PartialEq + Drop>(value: T, bytes: &[u8]) {
+    let mut packed = Vec::new();
+    packed.push(9);
+    value.pack(&mut packed);
+    assert!(packed[0] == 9 && &packed[1..] == bytes);
+    packed.push(8);
+    let Some((read, rest)) = T::unpack(&packed[1..]) else { panic!() };
     assert!(read == value);
     assert!(rest == &[8]);
 }
@@ -179,20 +357,22 @@ fn no_value<T: Pack + Drop>(bytes: &[u8]) -> bool {
 }
 
 #[test]
-fn values_read_back_and_leave_what_follows() {
-    reads_back(200u8, 1);
-    reads_back(60000u16, 2);
-    reads_back(4000000000u32, 4);
-    reads_back(u64::MAX, 8);
-    reads_back(i64::MIN, 8);
-    reads_back(-1i64, 8);
-    reads_back(true, 1);
-    reads_back('\u{1f600}', 4);
-    reads_back(String::from(""), 8);
-    reads_back(String::from("\u{e9}t\u{e9}"), 13);
-    reads_back(Dot { site: 3, count: 4 }, 16);
-    reads_back(Some(5u16), 3);
-    reads_back((None::<u8>, (1u8, false)), 3);
+fn the_bytes_of_each_value_stay() {
+    is_packed_as(200u8, &[200]);
+    is_packed_as(0x1234u16, &[0x34, 0x12]);
+    is_packed_as(0x12345678u32, &[0x78, 0x56, 0x34, 0x12]);
+    is_packed_as(0x8000000000000102u64, &[2, 1, 0, 0, 0, 0, 0, 0x80]);
+    is_packed_as(-2i64, &[0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+    is_packed_as(i64::MIN, &[0, 0, 0, 0, 0, 0, 0, 0x80]);
+    is_packed_as(false, &[0]);
+    is_packed_as(true, &[1]);
+    is_packed_as('\u{1f600}', &[0, 0xf6, 1, 0]);
+    is_packed_as(String::from(""), &[0, 0, 0, 0, 0, 0, 0, 0]);
+    is_packed_as(String::from("\u{e9}t"), &[3, 0, 0, 0, 0, 0, 0, 0, 0xc3, 0xa9, 0x74]);
+    is_packed_as(Dot { site: 3, count: 256 }, &[3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+    is_packed_as(None::<u16>, &[0]);
+    is_packed_as(Some(5u16), &[1, 5, 0]);
+    is_packed_as((7u8, false), &[7, 0]);
 }
 
 #[test]
