@@ -1,0 +1,206 @@
+//! States as bytes, to save in a file or to send. `docs/format.md` has the format.
+
+use std::string::String;
+use std::vec::Vec;
+
+use crate::merge::Merge;
+
+ghost { from Rattle.core.specs.Numbers.Bits use little_endian };
+ghost { from Rattle.core.specs.Numbers.Int use Fits, unsigned };
+ghost { from Rattle.core.specs.Text.Utf8 use IsScalar, IsUtf8 };
+ghost { from std.List use List };
+
+/// A value that has a place in the bytes of a state. An impl may trust nothing about the bytes that it reads.
+pub trait Pack {
+    /// What each value of the type obeys. It says what the model of the type leaves open, as that a `u64` is below
+    /// 2^64.
+    ghost fits: { Self → Type 0 };
+    ghost bytes: { Self → List ℕ };
+
+    /// Appends the value.
+    fn pack(&self, to: &mut Vec<u8>)
+        ensures appends { to.new ≡ to.old ++ bytes self.now }
+        ensures fitting { fits self.now };
+
+    /// Reads a value off the front, and gives what follows it. It is `None` if no value starts there.
+    fn unpack(from: &[u8]) -> Option<(Self, &[u8])>
+        ensures accepts {
+            elim result [ Some it ↦ fits it.0 × (from.now ≡ bytes it.0 ++ it.1.now) | None ↦ ⊤ ]
+        }
+        ensures back {
+            (value : Self) (rest : List ℕ) → fits value → from.now ≡ bytes value ++ rest →
+            elim result [ Some it ↦ (it.0 ≡ value) × (it.1.now ≡ rest) | None ↦ ⊥ ]
+        };
+}
+
+/// A state that can be saved and read back.
+pub trait Stored: Merge {
+    ghost fits: { Self → Type 0 };
+    ghost bytes: { Self → List ℕ };
+
+    fn to_bytes(&self) -> Vec<u8>
+        ensures { result ≡ bytes self.now }
+        ensures fitting { fits self.now };
+
+    /// `None` unless these are the bytes that `to_bytes` gives for some state, all of them and no more. They don't say
+    /// what type the state holds: read them as the type that wrote them.
+    fn from_bytes(from: &[u8]) -> Option<Self>
+        ensures accepts {
+            elim result [ Some state ↦ Self-Merge.valid state × fits state × (from.now ≡ bytes state) | None ↦ ⊤ ]
+        }
+        ensures back { (state : Self) → fits state → from.now ≡ bytes state → result ≡ Some state };
+}
+
+macro_rules! numbers_are_packed {
+    ($($ty:ty, $bits:literal, $bytes:literal;)*) => {$(
+        impl Pack for $ty {
+            ghost fits = { λ it. it < 2 ^ $bits };
+            ghost bytes = { little_endian $bytes };
+
+            fn pack(&self, to: &mut Vec<u8>) {
+                to.extend_from_copies(&self.to_le_bytes());
+            }
+
+            fn unpack(from: &[u8]) -> Option<($ty, &[u8])> {
+                let (front, rest) = from.split_first_chunk::<$bytes>()?;
+                Some((<$ty>::from_le_bytes(*front), rest))
+            }
+        }
+    )*};
+}
+
+numbers_are_packed! {
+    u8, 8, 1;
+    u16, 16, 2;
+    u32, 32, 4;
+    u64, 64, 8;
+}
+
+impl Pack for i64 {
+    ghost fits = { Fits 64 };
+    ghost bytes = { λ it. little_endian 8 (unsigned 64 it) };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        self.cast_unsigned().pack(to);
+    }
+
+    fn unpack(from: &[u8]) -> Option<(i64, &[u8])> {
+        let (bits, rest) = u64::unpack(from)?;
+        Some((bits.cast_signed(), rest))
+    }
+}
+
+impl Pack for char {
+    ghost fits = { IsScalar };
+    ghost bytes = { little_endian 4 };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        (*self as u32).pack(to);
+    }
+
+    fn unpack(from: &[u8]) -> Option<(char, &[u8])> {
+        let (code, rest) = u32::unpack(from)?;
+        let value = char::from_u32(code)?;
+        Some((value, rest))
+    }
+}
+
+impl Pack for String {
+    ghost fits = { λ it. IsUtf8 it × (length it < 2 ^ 64) };
+    ghost bytes = { λ it. little_endian 8 (length it) ++ it };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        let text = self.as_bytes();
+        (text.len() as u64).pack(to);
+        to.extend_from_copies(text);
+    }
+
+    fn unpack(from: &[u8]) -> Option<(String, &[u8])> {
+        let (len, rest) = u64::unpack(from)?;
+        let (text, rest) = rest.split_at_checked(len as usize)?;
+        let mut copy = Vec::new();
+        copy.extend_from_copies(text);
+        let Ok(value) = String::from_utf8(copy) else { return None };
+        Some((value, rest))
+    }
+}
+
+impl Pack for bool {
+    ghost fits = { λ _. ⊤ };
+    ghost bytes = { λ it. cond it [ 1 ] [ 0 ] };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        to.push(if *self { 1 } else { 0 });
+    }
+
+    fn unpack(from: &[u8]) -> Option<(bool, &[u8])> {
+        let (first, rest) = from.split_first()?;
+        match *first {
+            0 => Some((false, rest)),
+            1 => Some((true, rest)),
+            _ => None,
+        }
+    }
+}
+
+impl<T: Pack + Drop> Pack for Option<T> {
+    ghost fits = { specs.stored.option_fits T-Pack.fits };
+    ghost bytes = { specs.stored.option_bytes T-Pack.bytes };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        self.is_some().pack(to);
+        if let Some(value) = self {
+            value.pack(to);
+        }
+    }
+
+    fn unpack(from: &[u8]) -> Option<(Option<T>, &[u8])> {
+        let (is_some, rest) = bool::unpack(from)?;
+        if !is_some {
+            return Some((None, rest));
+        }
+        let (value, rest) = T::unpack(rest)?;
+        Some((Some(value), rest))
+    }
+}
+
+impl<A: Pack + Drop, B: Pack + Drop> Pack for (A, B) {
+    ghost fits = { λ it. A-Pack.fits it.0 × B-Pack.fits it.1 };
+    ghost bytes = { λ it. A-Pack.bytes it.0 ++ B-Pack.bytes it.1 };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        self.0.pack(to);
+        self.1.pack(to);
+    }
+
+    fn unpack(from: &[u8]) -> Option<((A, B), &[u8])> {
+        let (first, rest) = A::unpack(from)?;
+        let (second, rest) = B::unpack(rest)?;
+        Some(((first, second), rest))
+    }
+}
+
+/// `tag` names the type of the state and the format of the rest, so a new format takes a new number.
+pub(crate) fn tagged<T: Pack>(tag: u8, state: &T) -> Vec<u8>
+    ensures { result ≡ tag ∷ T-Pack.bytes state.now }
+    ensures fitting { T-Pack.fits state.now }
+{
+    let mut to = Vec::new();
+    to.push(tag);
+    state.pack(&mut to);
+    to
+}
+
+pub(crate) fn untagged<T: Pack + Drop>(tag: u8, from: &[u8]) -> Option<T>
+    ensures accepts {
+        elim result [ Some state ↦ T-Pack.fits state × (from.now ≡ tag ∷ T-Pack.bytes state) | None ↦ ⊤ ]
+    }
+    ensures back { (state : T) → T-Pack.fits state → from.now ≡ tag ∷ T-Pack.bytes state → result ≡ Some state }
+{
+    let (first, rest) = from.split_first()?;
+    if *first != tag {
+        return None;
+    }
+    let (state, left) = T::unpack(rest)?;
+    if left.is_empty() { Some(state) } else { None }
+}

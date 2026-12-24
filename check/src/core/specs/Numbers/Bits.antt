@@ -1,0 +1,15 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Stands in for the part of upstream's file that the specs use. `stand_ins.sh` compares each declaration.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+from std.List use List, [], ◌∷◌
+
+-- The low `count` bytes, the lowest first.
+abbrev pub little_endian : (count n : ℕ) → List ℕ
+little_endian zero _ = []
+little_endian (suc count) n = n % 256 ∷ little_endian count (n / 256)
+
+abbrev pub of_little_endian : List ℕ → ℕ
+of_little_endian [] = 0
+of_little_endian (byte ∷ rest) = byte + 256 * of_little_endian rest

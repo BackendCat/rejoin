@@ -9,6 +9,7 @@ use std::marker::Model;
 use crate::counts;
 use crate::merge::{Element, Merge};
 use crate::replica::{Overflow, Replica};
+use crate::stored::{Pack, Stored, tagged, untagged};
 
 ghost { from Rattle.std.specs.Collections.BTree use Ascends, keys };
 
@@ -26,6 +27,22 @@ impl Model for Dot {
 
 impl Element for Dot {}
 
+impl Pack for Dot {
+    ghost fits = { specs.stored.dot_fits };
+    ghost bytes = { specs.stored.dot_bytes };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        self.site.pack(to);
+        self.count.pack(to);
+    }
+
+    fn unpack(from: &[u8]) -> Option<(Dot, &[u8])> {
+        let (site, rest) = u64::unpack(from)?;
+        let (count, rest) = u64::unpack(rest)?;
+        Some((Dot { site, count }, rest))
+    }
+}
+
 /// One add of a value that no seen removal took.
 #[derive(Clone, Drop, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Entry<T> {
@@ -36,6 +53,22 @@ pub struct Entry<T> {
 impl<T> Model for Entry<T> {
     ghost Value = { specs.or_set.Entry T };
     ghost Entry = { λ value dot. record { value = value; dot = dot } };
+}
+
+impl<T: Pack + Drop> Pack for Entry<T> {
+    ghost fits = { specs.stored.entry_fits T-Pack.fits };
+    ghost bytes = { specs.stored.entry_bytes T-Pack.bytes };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        self.value.pack(to);
+        self.dot.pack(to);
+    }
+
+    fn unpack(from: &[u8]) -> Option<(Entry<T>, &[u8])> {
+        let (value, rest) = T::unpack(from)?;
+        let (dot, rest) = Dot::unpack(rest)?;
+        Some((Entry { value, dot }, rest))
+    }
 }
 
 /// A set that keeps, beside its entries, how many adds of each site it has seen. An entry that is absent though its

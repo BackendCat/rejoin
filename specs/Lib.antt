@@ -6,6 +6,7 @@ pub mod PnCounter
 pub mod Register
 pub mod OrSet
 pub mod LwwMap
+pub mod Stored
 pub mod Examples
 pub mod Lemmas
 pub use Rattle.rejoin.specs.Counts as counts
@@ -15,3 +16,4 @@ pub use Rattle.rejoin.specs.PnCounter as pn_counter
 pub use Rattle.rejoin.specs.Register as register
 pub use Rattle.rejoin.specs.Replica as replica
 pub from Rattle.rejoin.specs.Semilattice use IsSemilattice
+pub use Rattle.rejoin.specs.Stored as stored

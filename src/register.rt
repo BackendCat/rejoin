@@ -2,9 +2,11 @@
 
 use std::cmp::Ordering;
 use std::marker::Model;
+use std::vec::Vec;
 
 use crate::merge::{Element, Merge};
 use crate::replica::{Overflow, Replica};
+use crate::stored::{Pack, Stored, tagged, untagged};
 
 /// One write. Writes compare by time, then by site, and then by value, so that no two different ones tie.
 #[derive(Clone, Drop, PartialEq, Eq, PartialOrd, Ord)]
@@ -101,5 +103,36 @@ impl<T: Element + Drop> Replica<LwwRegister<T>> {
         };
         self.state.written = Some(Written { time, site: self.id, value });
         Ok(())
+    }
+}
+
+impl<T: Pack + Drop> Pack for Written<T> {
+    ghost fits = { specs.stored.written_fits T-Pack.fits };
+    ghost bytes = { specs.stored.written_bytes T-Pack.bytes };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        self.time.pack(to);
+        self.site.pack(to);
+        self.value.pack(to);
+    }
+
+    fn unpack(from: &[u8]) -> Option<(Written<T>, &[u8])> {
+        let (time, rest) = u64::unpack(from)?;
+        let (site, rest) = u64::unpack(rest)?;
+        let (value, rest) = T::unpack(rest)?;
+        Some((Written { time, site, value }, rest))
+    }
+}
+
+impl<T: Element + Pack + Drop> Stored for LwwRegister<T> {
+    ghost fits = { specs.stored.option_fits (specs.stored.written_fits T-Pack.fits) };
+    ghost bytes = { λ it. 3 ∷ specs.stored.option_bytes (specs.stored.written_bytes T-Pack.bytes) it };
+
+    fn to_bytes(&self) -> Vec<u8> {
+        tagged(3, &self.written)
+    }
+
+    fn from_bytes(from: &[u8]) -> Option<LwwRegister<T>> {
+        Some(LwwRegister { written: untagged(3, from)? })
     }
 }

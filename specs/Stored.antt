@@ -1,0 +1,34 @@
+-- What the bytes of a compound value are, from those of its parts. `docs/format.md` says the same in words.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.rejoin.specs.OrSet use Dot, Entry
+from Rattle.rejoin.specs.Register use Written
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub dot_fits : Dot → Type 0
+dot_fits it = (it.site < 2 ^ 64) × (it.count < 2 ^ 64)
+
+abbrev pub dot_bytes : Dot → List ℕ
+dot_bytes it = little_endian 8 it.site ++ little_endian 8 it.count
+
+mod _ {T : Type 0} where
+  abbrev pub option_fits : (T → Type 0) → Option T → Type 0
+  option_fits _ none = Unit {0}
+  option_fits fits (some value) = fits value
+
+  abbrev pub option_bytes : (T → List ℕ) → Option T → List ℕ
+  option_bytes _ none = [ 0 ]
+  option_bytes bytes (some value) = 1 ∷ bytes value
+
+  abbrev pub written_fits : (T → Type 0) → Written T → Type 0
+  written_fits fits it = (it.time < 2 ^ 64) × (it.site < 2 ^ 64) × fits it.value
+
+  abbrev pub written_bytes : (T → List ℕ) → Written T → List ℕ
+  written_bytes bytes it = little_endian 8 it.time ++ little_endian 8 it.site ++ bytes it.value
+
+  abbrev pub entry_fits : (T → Type 0) → Entry T → Type 0
+  entry_fits fits it = fits it.value × dot_fits it.dot
+
+  abbrev pub entry_bytes : (T → List ℕ) → Entry T → List ℕ
+  entry_bytes bytes it = bytes it.value ++ dot_bytes it.dot

@@ -10,6 +10,7 @@ mod merge;
 mod or_set;
 mod register;
 mod replica;
+mod stored;
 #[cfg(test)]
 mod tests;
 
@@ -19,3 +20,4 @@ pub use merge::{Element, Merge};
 pub use or_set::{Dot, Entry, OrSet};
 pub use register::{LwwRegister, Written};
 pub use replica::{Overflow, Replica};
+pub use stored::{Pack, Stored};

@@ -8,6 +8,7 @@ from std.List use append-nil, append_assoc
 pub mod Sets
 pub mod LwwMap
 pub mod OrSet
+pub mod Stored
 
 pub ruleset default_tactic =
     (auto, increments, greatest-is-max, share-brings, share-valid, total-fits, unkeyed-keys, append_assoc, append-nil)
