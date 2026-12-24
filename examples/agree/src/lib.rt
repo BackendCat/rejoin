@@ -5,7 +5,7 @@
 
 use std::string::String;
 
-use rejoin::{GCounter, LwwRegister, OrSet, PnCounter, Replica};
+use rejoin::{GCounter, LwwMap, LwwRegister, OrSet, PnCounter, Replica};
 
 pub fn agree_counters(one: &mut Replica<GCounter>, other: &mut Replica<GCounter>)
     ensures { one.new.state ≡ other.new.state }
@@ -43,6 +43,21 @@ pub fn agree_text_sets(one: &mut Replica<OrSet<String>>, other: &mut Replica<OrS
 }
 
 pub fn agree_text_registers(one: &mut Replica<LwwRegister<String>>, other: &mut Replica<LwwRegister<String>>)
+    ensures { one.new.state ≡ other.new.state }
+{
+    one.merge(other.state());
+    other.merge(one.state());
+}
+
+pub fn agree_maps(one: &mut Replica<LwwMap<u64, u64>>, other: &mut Replica<LwwMap<u64, u64>>)
+    ensures { one.new.state ≡ other.new.state }
+{
+    one.merge(other.state());
+    other.merge(one.state());
+}
+
+/// The usual shape of settings: a name and a text.
+pub fn agree_text_maps(one: &mut Replica<LwwMap<String, String>>, other: &mut Replica<LwwMap<String, String>>)
     ensures { one.new.state ≡ other.new.state }
 {
     one.merge(other.state());

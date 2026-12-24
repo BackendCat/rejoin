@@ -7,7 +7,7 @@ use crate::{Merge, Replica};
 
 /// SplitMix64, by Sebastiano Vigna (public domain).
 #[derive(Drop)]
-pub struct Random(u64);
+pub struct Random(pub u64);
 
 impl Random {
     pub fn below(&mut self, bound: u64) -> u64 {

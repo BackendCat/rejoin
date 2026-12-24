@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::string::String;
 use std::vec::Vec;
 
-use self::model::{Subject, merged, obeys_the_laws, run};
-use crate::{Dot, Entry, GCounter, LwwRegister, OrSet, Overflow, PnCounter, Replica};
+use self::model::{Random, Subject, merged, obeys_the_laws, run};
+use self::subjects::KEYS;
+use crate::{Dot, Entry, GCounter, LwwMap, LwwRegister, OrSet, Overflow, PnCounter, Replica};
 
 const SEEDS: u64 = 40;
 
@@ -34,11 +35,18 @@ fn sets_agree_with_the_log() {
 }
 
 #[test]
+fn maps_agree_with_the_log() {
+    run_all::<LwwMap<u8, u8>>(&[3, 1, 2], true);
+    run_all::<LwwMap<u8, u8>>(&[5, 4, 3, 2, 1], true);
+}
+
+#[test]
 fn sites_that_share_an_id_still_converge() {
     run_all::<GCounter>(&[1, 1, 2], false);
     run_all::<PnCounter>(&[1, 1, 2], false);
     run_all::<LwwRegister<u8>>(&[1, 1, 2], false);
     run_all::<OrSet<u8>>(&[1, 1, 2], false);
+    run_all::<LwwMap<u8, u8>>(&[1, 1, 2], false);
 }
 
 fn updated<S: Subject>(state: &S, id: u64, update: fn(&mut Replica<S>)) -> S {
@@ -98,6 +106,120 @@ fn small_sets_obey_the_laws() {
     ]);
     assert!(states.len() > 50);
     obeys_the_laws(&states);
+}
+
+fn small_maps() -> Vec<LwwMap<u8, u8>> {
+    grow::<LwwMap<u8, u8>>(2, &[
+        |site| assert!(site.set(1, 1, 0).is_ok()),
+        |site| assert!(site.set(1, 2, 0).is_ok()),
+        |site| assert!(site.set(2, 1, 5).is_ok()),
+        |site| assert!(site.remove(1, 0).is_ok()),
+    ])
+}
+
+#[test]
+fn small_maps_obey_the_laws() {
+    let states = small_maps();
+    assert!(states.len() == 29);
+    obeys_the_laws(&states);
+}
+
+#[test]
+fn changed_by_lists_the_keys_that_then_read_differently() {
+    let states = small_maps();
+    for state in &states {
+        for other in &states {
+            let after = merged(state, other);
+            let mut differ = Vec::new();
+            for key in 0..KEYS {
+                if state.get(&key) != after.get(&key) {
+                    differ.push(key);
+                }
+            }
+            let changed = state.changed_by(other);
+            assert!(changed.len() == differ.len());
+            for at in 0..differ.len() {
+                assert!(*changed[at] == differ[at]);
+            }
+        }
+    }
+}
+
+/// The sites send only their changes, and each arrives late, twice, out of order or not at all until the end.
+#[test]
+fn changes_of_a_map_are_enough() {
+    for seed in 0..SEEDS {
+        let mut random = Random(seed);
+        let mut sites = Vec::new();
+        for id in 0..3 {
+            sites.push(Replica::claim(id, LwwMap::<u8, u8>::new()));
+        }
+        let mut sent = Vec::new();
+        for _ in 0..100 {
+            let at = random.below(3) as usize;
+            if sent.is_empty() || random.below(2) == 0 {
+                let (key, now) = (random.below(5) as u8, random.below(50));
+                let made = if random.below(3) == 0 {
+                    sites[at].remove(key, now)
+                } else {
+                    sites[at].set(key, random.below(4) as u8, now)
+                };
+                let Ok(change) = made else { panic!() };
+                sent.push(change);
+            } else {
+                sites[at].merge(&sent[random.below(sent.len() as u64) as usize]);
+            }
+        }
+        for at in 0..3 {
+            for step in 0..sent.len() {
+                sites[at].merge(&sent[(step * (at + 1) + at) % sent.len()]);
+            }
+            for change in &sent {
+                sites[at].merge(change);
+            }
+        }
+        assert!(sites[0].state() == sites[1].state());
+        assert!(sites[1].state() == sites[2].state());
+    }
+}
+
+#[test]
+fn an_older_write_does_not_bring_a_removed_key_back() {
+    let mut one = Replica::claim(1, LwwMap::new());
+    let Ok(old) = one.set(7u8, 1u8, 10) else { panic!() };
+    let Ok(removal) = one.remove(7, 3) else { panic!() };
+    one.merge(&old);
+    assert!(one.state().get(&7) == None);
+    assert!(one.state().entries().len() == 1);
+    assert!(one.state().newest_time() == Some(11));
+    let mut other = Replica::claim(2, LwwMap::new());
+    other.merge(&removal);
+    other.merge(&old);
+    assert!(other.state() == one.state());
+}
+
+#[test]
+fn a_newer_write_of_an_equal_value_changes_no_key() {
+    let mut one = Replica::claim(1, LwwMap::new());
+    let mut other = Replica::claim(2, LwwMap::new());
+    assert!(one.set(7u8, 1u8, 10).is_ok());
+    assert!(other.set(7, 1, 20).is_ok());
+    assert!(other.remove(8, 20).is_ok());
+    assert!(one.state().changed_by(other.state()).is_empty());
+    assert!(other.set(9, 1, 20).is_ok());
+    assert!(one.state().changed_by(other.state()) == [&9]);
+}
+
+#[test]
+fn a_last_time_of_a_key_stops_that_key_alone() {
+    let mut site = Replica::claim(1, LwwMap::new());
+    assert!(site.state().newest_time() == None);
+    assert!(site.set(7u8, 1u8, u64::MAX).is_ok());
+    let before = site.state().clone();
+    assert!(site.set(7, 2, 0) == Err(Overflow));
+    assert!(site.remove(7, 0) == Err(Overflow));
+    assert!(site.state() == &before);
+    assert!(site.set(8, 2, 0).is_ok());
 }
 
 #[test]

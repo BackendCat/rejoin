@@ -5,13 +5,14 @@ from Rattle.core.specs.Traits.Cmp use nat_cmp
 from Rattle.rejoin.specs.Counts use joined, total
 from Rattle.rejoin.specs.Lemmas.Exact use nat_exact
 use Rattle.rejoin.specs.Lemmas.OrSet as set_lemmas
+use Rattle.rejoin.specs.LwwMap as map
 use Rattle.rejoin.specs.OrSet as set
 from Rattle.rejoin.specs.OrSet use IsValid, State, added, has_value, removed
 use Rattle.rejoin.specs.Register as register
 from Rattle.rejoin.specs.Semilattice use Reached, merges, starts
 from std.Bool use false, true
 from std.List use [], ◌∷◌
-from std.Option use some
+from std.Option use none, some
 from std.Path use refl, ◌≡◌
 
 merges_counts : joined ((1, 5) ∷ (2, 1) ∷ []) ((2, 4) ∷ (3, 7) ∷ []) ≡ (1, 5) ∷ (2, 4) ∷ (3, 7) ∷ []
@@ -92,3 +93,29 @@ older_add = refl
 set_back : has_value nat_cmp 9 (set.joined nat_cmp (added nat_cmp 1 9 empty) shared).entries ≡ false
 unfolding shared empty
 set_back = refl
+
+-- A map whose key 7 was set at the time 10, and then removed by a site whose clock is behind.
+before_removal : map.State ℕ ℕ
+before_removal = [ (7, record { time = 10; site = 1; value = some 1 }) ]
+
+removal : map.State ℕ ℕ
+removal = [ (7, record { time = 11; site = 1; value = none }) ]
+
+older_write_loses : map.get nat_cmp 7 (map.joined nat_cmp nat_cmp removal before_removal) ≡ none
+unfolding removal before_removal
+older_write_loses = refl
+
+-- A later write of an equal value, a removal of an absent key and an older write change nothing that a reader sees.
+only_what_reads_differently :
+    map.changed nat_cmp nat_cmp before_removal
+      ((5, record { time = 3; site = 2; value = none })
+        ∷ (7, record { time = 20; site = 2; value = some 1 })
+        ∷ (9, record { time = 1; site = 2; value = some 4 })
+        ∷ [])
+    ≡ [ 9 ]
+unfolding before_removal
+only_what_reads_differently = refl
+
+latest_of_all : map.newest_time (before_removal) ≡ some 10
+unfolding before_removal
+latest_of_all = refl

@@ -3,7 +3,7 @@
 use std::vec::Vec;
 
 use super::model::{Logged, Random, Seen, Subject};
-use crate::{GCounter, LwwRegister, OrSet, PnCounter, Replica, Written};
+use crate::{GCounter, LwwMap, LwwRegister, OrSet, PnCounter, Replica, Written};
 
 impl Subject for GCounter {
     type Update = u64;
@@ -143,6 +143,64 @@ impl Subject for OrSet<u8> {
     fn agrees(&self, log: &Vec<Logged<SetUpdate>>, seen: &Seen) -> bool {
         for value in 0..VALUES {
             if self.contains(&value) != is_in(value, log, seen) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// The time, site and value of a write of a key. A removal has no value.
+#[derive(Drop)]
+pub struct KeyWrite {
+    pub key: u8,
+    pub write: (u64, u64, Option<u8>),
+}
+
+pub const KEYS: u8 = 3;
+
+fn greatest_of(key: u8, log: &Vec<Logged<KeyWrite>>, seen: &Seen) -> Option<(u64, u64, Option<u8>)> {
+    let mut greatest = None;
+    for at in seen.iter() {
+        if log[*at].update.key == key {
+            greatest = greatest.max(Some(log[*at].update.write));
+        }
+    }
+    greatest
+}
+
+impl Subject for LwwMap<u8, u8> {
+    type Update = KeyWrite;
+
+    fn start() -> LwwMap<u8, u8> {
+        LwwMap::new()
+    }
+
+    fn update(site: &mut Replica<LwwMap<u8, u8>>, log: &Vec<Logged<KeyWrite>>, seen: &Seen, random: &mut Random) -> KeyWrite {
+        let (key, now) = (random.below(KEYS as u64) as u8, random.below(100));
+        let value = if random.below(3) == 0 { None } else { Some(random.below(3) as u8) };
+        let before = site.state().clone();
+        let change = match value {
+            Some(value) => site.set(key, value, now),
+            None => site.remove(key, now),
+        };
+        let Ok(change) = change else { panic!() };
+        assert!(change.entries().len() == 1);
+        assert!(&super::model::merged(&before, &change) == site.state());
+        let time = match greatest_of(key, log, seen) {
+            Some((last, _, _)) => now.max(last + 1),
+            None => now,
+        };
+        KeyWrite { key, write: (time, site.id, value) }
+    }
+
+    fn agrees(&self, log: &Vec<Logged<KeyWrite>>, seen: &Seen) -> bool {
+        for key in 0..KEYS {
+            let expected = match greatest_of(key, log, seen) {
+                Some((_, _, value)) => value,
+                None => None,
+            };
+            if self.get(&key).copied() != expected {
                 return false;
             }
         }
