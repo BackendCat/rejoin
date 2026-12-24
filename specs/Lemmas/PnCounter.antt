@@ -5,7 +5,7 @@ from Rattle.rejoin.specs.Counts use
 from Rattle.rejoin.specs.Lemmas.Convergence use reached-valid
 use Rattle.rejoin.specs.Lemmas.Counts as lemmas
 from Rattle.rejoin.specs.Lemmas.Increments use no-lost-increments
-from Rattle.rejoin.specs.PnCounter use State, joined, valid
+from Rattle.rejoin.specs.PnCounter use State, joined, share_of, valid
 from Rattle.rejoin.specs.Semilattice use IsSemilattice, Reached, updates
 from std.List use List, ◌∷◌
 from std.Path use subst, sym, ◌≡◌
@@ -93,3 +93,22 @@ pub no-lost-updates : (state : State) (ups downs other_ups other_downs : List (�
 no-lost-updates state ups downs other_ups other_downs is_valid apart apart_too =
     (no-lost-increments ups other_ups state.added is_valid.0 apart,
       no-lost-increments downs other_downs state.taken is_valid.1 apart_too)
+
+-- The site's own entries are all that an update of either part changed.
+pub increment-suffices : (site by : ℕ) (old new : State)
+    → Increments site by old.added new.added
+    → new.taken ≡ old.taken
+    → valid old
+    → joined old (share_of site new) ≡ new
+increment-suffices site by old new increments same is_valid =
+    both (lemmas.share-suffices site by old.added new.added increments is_valid.0)
+      (rw same (lemmas.share-at-most site old.taken))
+
+pub decrement-suffices : (site by : ℕ) (old new : State)
+    → Increments site by old.taken new.taken
+    → new.added ≡ old.added
+    → valid old
+    → joined old (share_of site new) ≡ new
+decrement-suffices site by old new increments same is_valid =
+    both (rw same (lemmas.share-at-most site old.added))
+      (lemmas.share-suffices site by old.taken new.taken increments is_valid.1)

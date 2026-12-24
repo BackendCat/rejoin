@@ -227,3 +227,35 @@ fn a_set_read_back_through_its_parts_is_accepted() {
     assert!(saved.as_ref() == Some(site.state()));
 }
 
+#[test]
+fn a_change_of_a_counter_brings_that_site_alone() {
+    let mut one = Replica::claim(1, PnCounter::new());
+    let mut other = Replica::claim(2, PnCounter::new());
+    assert!(one.change() == PnCounter::new());
+    assert!(one.increment(5).is_ok());
+    assert!(one.decrement(2).is_ok());
+    assert!(other.increment(7).is_ok());
+    let lost = one.change();
+    assert!(one.increment(1).is_ok());
+    other.merge(&one.change());
+    other.merge(&one.change());
+    other.merge(&lost);
+    assert!(other.state().value() == 11);
+    assert!(other.state().added().counts().len() == 2);
+    assert!(other.change().value() == 7);
+
+    let mut counter = Replica::claim(3, GCounter::from_counts(one_count(4)));
+    assert!(counter.increment(6).is_ok());
+    assert!(counter.change().value() == 6);
+}
+
+#[test]
+fn sets_hold_flags_characters_dots_and_pairs() {
+    let mut site = Replica::claim(1, OrSet::new());
+    assert!(site.add((true, 'b')).is_ok());
+    assert!(site.add((false, 'z')).is_ok());
+    assert!(site.state().values() == [&(false, 'z'), &(true, 'b')]);
+    let mut keyed = Replica::claim(1, OrSet::new());
+    assert!(keyed.add((Dot { site: 2, count: 1 }, -3i64)).is_ok());
+    assert!(keyed.state().contains(&(Dot { site: 2, count: 1 }, -3)));
+}

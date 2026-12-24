@@ -113,3 +113,11 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A} (laws : IsSemil
       ap (join other) (laws.commutes one other valid_one valid_other)
       ∙ at-most-join other one valid_other valid_one
       ∙ laws.commutes other one valid_other valid_one
+
+-- A site that hears a change alone, in place of the whole state that it was made in, has it among what it has seen.
+pub change-reaches : {A : Type 0} {valid : A → Type 0} {join : A → A → A} {seen : List A} {state : A}
+    (change : A)
+    → Reached valid join seen state
+    → valid change
+    → Reached valid join (seen ++ [ change ]) (join state change)
+change-reaches _ reached is_valid = merges reached (starts is_valid)

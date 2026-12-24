@@ -39,6 +39,21 @@ Increments site by old new =
     let count = count_of site old + by in
     (count < 2 ^ 64) × (new ≡ stored site count old) × (total new ≡ total old + by)
 
+-- One site's entry alone. It is a state too, and a site that has none gives the empty one.
+abbrev pub entry_at : (site : ℕ) → Option ℕ → Counts
+entry_at _ none = []
+entry_at site (some count) = [ (site, count) ]
+
+abbrev pub share_of : (site : ℕ) → Counts → Counts
+share_of site counts = entry_at site (lookup (nat_cmp site) counts)
+
+-- Merged anywhere, `change` brings all that the site had counted in `counts`, and leaves every other count.
+abbrev pub Brings : (site : ℕ) (counts change : Counts) → Type 0
+Brings site counts change =
+    (other : Counts) → valid other
+    → (count_of site (joined other change) ≡ max (count_of site other) (count_of site counts))
+      × ((sought : ℕ) → sought ≢ site → count_of sought (joined other change) ≡ count_of sought other)
+
 -- The state after some increments, each given by its site and its amount. `total` of the list is what they add.
 abbrev pub incremented : (steps : List (ℕ × ℕ)) → Counts → Counts
 incremented [] counts = counts

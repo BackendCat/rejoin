@@ -3,17 +3,17 @@ from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, 
 from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, nat_total
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, greatest, is_eq, nat_cmp
 from Rattle.rejoin.specs.Counts use
-    Counts, Increments, count_of, joined, or_zero, stored, total, valid
+    Brings, Counts, Increments, count_of, entry_at, joined, or_zero, share_of, stored, total, valid
 from Rattle.rejoin.specs.Lemmas.Convergence use reached-valid
-from Rattle.rejoin.specs.Lemmas.Entries use ascends-ext, inserted-ascends, none-above
+from Rattle.rejoin.specs.Lemmas.Entries use ascends-ext, inserted-ascends, none-above, stored-again
 from Rattle.rejoin.specs.Lemmas.Exact use nat_exact
 from Rattle.rejoin.specs.Semilattice use IsSemilattice, Reached, updates
 from Rattle.std.specs.Collections.BTree use lookup, pick
 from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
 from native.Nat use max-eq_right
-from std.Bool use cond
+from std.Bool use cond, false
 from std.List use List, [], ◌∷◌
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌≢◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -149,6 +149,51 @@ count-stored site count counts rises =
     ap or_zero (lookup-inserted nat_total site count site counts rises)
     ∙ ap (λ it. or_zero (cond (is_eq it) (some count) (find site counts)))
         (equals_itself nat_total site)
+
+pub share-valid : (site : ℕ) (counts : Counts) → valid (share_of site counts)
+share-valid site counts = by_entry (find site counts)
+  where
+    by_entry : (found : Option ℕ) → valid (entry_at site found)
+    by_entry none = tt
+    by_entry (some _) = (tt, tt)
+
+pub share-brings : (site : ℕ) (counts : Counts) → Brings site counts (share_of site counts)
+share-brings site counts other rises = by_entry (find site counts)
+  where
+    by_entry : (found : Option ℕ)
+        → (count_of site (joined other (entry_at site found)) ≡ max (count_of site other) (or_zero found))
+          × ((sought : ℕ) → sought ≢ site
+              → count_of sought (joined other (entry_at site found)) ≡ count_of sought other)
+    by_entry none = (grind, λ _ _. refl)
+    by_entry (some count) =
+        let after = max (count_of site other) count in
+        (count-stored site after other rises, λ sought differs.
+          let apart : is_eq (nat_cmp sought site) ≡ false = grind only differs in
+          ap or_zero (lookup-inserted nat_total site after sought other rises)
+          ∙ ap (λ it. or_zero (cond it (some after) (find sought other))) apart)
+
+-- A site has nothing to learn from its own entry.
+pub share-at-most : (site : ℕ) (counts : Counts) → joined counts (share_of site counts) ≡ counts
+share-at-most site counts = by_entry (find site counts) refl
+  where
+    by_entry : (found : Option ℕ) → find site counts ≡ found → joined counts (entry_at site found) ≡ counts
+    by_entry none _ = refl
+    by_entry (some count) is =
+        let most : max (count_of site counts) count ≡ count = rw is grind in
+        rw most (stored-again (nat_cmp site) (some (site, count)) count counts is)
+
+-- The entry of a site that made an increment is all that the increment changed.
+pub share-suffices : (site by : ℕ) (old new : Counts)
+    → Increments site by old new
+    → valid old
+    → joined old (share_of site new) ≡ new
+share-suffices site by old new (_, is_stored, _) rises =
+    let count = count_of site old + by in
+    let found : find site (stored site count old) ≡ some count =
+      lookup-inserted nat_total site count site old rises
+      ∙ ap (λ it. cond (is_eq it) (some count) (find site old)) (equals_itself nat_total site) in
+    let most : max (count_of site old) count ≡ count = omega in
+    rw (is_stored, found, most) refl
 
 -- What the counter's own operations mean.
 pub total-stored : (site by : ℕ) (counts : Counts)

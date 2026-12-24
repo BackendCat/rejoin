@@ -59,6 +59,16 @@ impl GCounter {
         self.counts.insert(site, count);
         Ok(())
     }
+
+    fn share_of(&self, site: u64) -> GCounter
+        ensures { result ≡ specs.counts.share_of site self.now }
+    {
+        let mut counts = BTreeMap::new();
+        if let Some(count) = self.counts.get(&site) {
+            counts.insert(site, *count);
+        }
+        GCounter { counts }
+    }
 }
 
 impl Merge for GCounter {
@@ -83,6 +93,15 @@ impl Replica<GCounter> {
         ensures id { self.new.id ≡ self.old.id }
     {
         self.state.increment(self.id, by)
+    }
+
+    /// This site's own count, as a state. It is all that a site has to send that hears of the others' counts from them.
+    pub fn change(&self) -> GCounter
+        ensures { result ≡ specs.counts.share_of self.now.id self.now.state }
+        ensures is_valid { specs.counts.valid result }
+        ensures brings { specs.counts.Brings self.now.id self.now.state result }
+    {
+        self.state.share_of(self.id)
     }
 }
 
@@ -168,5 +187,16 @@ impl Replica<PnCounter> {
         ensures rest { (self.new.id ≡ self.old.id) × (self.new.state.added ≡ self.old.state.added) }
     {
         self.state.taken.increment(self.id, by)
+    }
+    /// This site's own counts, up and down, as a state.
+    pub fn change(&self) -> PnCounter
+        ensures { result ≡ specs.pn_counter.share_of self.now.id self.now.state }
+        ensures is_valid { specs.pn_counter.valid result }
+        ensures brings {
+            specs.counts.Brings self.now.id self.now.state.added result.added
+            × specs.counts.Brings self.now.id self.now.state.taken result.taken
+        }
+    {
+        PnCounter { added: self.state.added.share_of(self.id), taken: self.state.taken.share_of(self.id) }
     }
 }

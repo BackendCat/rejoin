@@ -3,11 +3,11 @@ from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering
 from Rattle.rejoin.specs.Lemmas.Exact use IsExact
 from Rattle.rejoin.specs.OrSet use kept, taken_out
-from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, keys, lookup, pick
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, keys, lookup, pick, put
 from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use none, some
+from std.Option use Option, none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- Valid lists with equal look-ups are equal, if keys that tie are equal.
@@ -78,6 +78,25 @@ ascends-ext {cmp = cmp} order exact (one ∷ ones) (other ∷ others) rises rise
         let keys : one.0 ≡ other.0 = exact _ _ is in
         let values : one.1 ≡ other.1 = grind only (same one.0, here, is) in
         λ i. (keys i, values i) ∷ later (λ key. tails is key (cmp key one.0) refl) i
+
+-- Storing the value that a key has changes nothing.
+pub stored-again : {K V : Type 0} (query : K → Ordering) (added : Option (K × V)) (value : V) (list : List (K × V))
+    → lookup query list ≡ some value
+    → altered query added (some value) list ≡ list
+stored-again _ _ _ [] found = absurd (grind only found)
+stored-again {K = K} {V = V} query added value (first ∷ rest) found =
+    by_place (query first.0) (stored-again query added value rest) found
+  where
+    by_place : (place : Ordering)
+        → (lookup query rest ≡ some value → altered query added (some value) rest ≡ rest)
+        → pick place none (some first.1) (lookup query rest) ≡ some value
+        → pick place (put added (first ∷ rest)) ((first.0, value) ∷ rest)
+            (first ∷ altered query added (some value) rest)
+          ≡ first ∷ rest
+    by_place Less _ is = absurd (grind only is)
+    by_place Equal _ is =
+        let same : value ≡ first.1 = grind only is in ap (λ it. (first.0, it) ∷ rest) same
+    by_place Greater later is = ap (λ it. first ∷ it) (later is)
 
 each-inserted :
     {K V : Type 0} {cmp : K → K → Ordering} (Holds : K → Type 0) (key : K) (value : V)

@@ -2,10 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.rejoin.crate.proofs.Sets use unkeyed-keys
-from Rattle.rejoin.specs.Lemmas.Counts use greatest-is-max, increments, total-fits
+from Rattle.rejoin.specs.Lemmas.Counts use
+    greatest-is-max, increments, share-brings, share-valid, total-fits
 from std.List use append-nil, append_assoc
 pub mod Sets
 pub mod OrSet
 
 pub ruleset default_tactic =
-    (auto, increments, greatest-is-max, total-fits, unkeyed-keys, append_assoc, append-nil)
+    (auto, increments, greatest-is-max, share-brings, share-valid, total-fits, unkeyed-keys, append_assoc, append-nil)
