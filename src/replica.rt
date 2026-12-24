@@ -21,7 +21,9 @@ impl<S> Model for Replica<S> {
 pub struct Overflow;
 
 impl<S> Replica<S> {
-    /// No other site may ever use this id. After a restart, `state` has to be the last one that this site sent.
+    /// No other site may ever use this id. After a restart, `state` has to be the whole state as it was after this site's
+    /// last edit. A change that it sent has the same type and is not enough. If all you have is older, claim a new id, and
+    /// merge what the others hold before you edit.
     pub fn claim(id: u64, state: S) -> Replica<S>
         ensures { result ≡ record { id = id; state = state } }
     {

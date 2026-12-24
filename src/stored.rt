@@ -13,6 +13,9 @@ ghost { from Rattle.core.specs.Text.Utf8 use IsScalar, IsUtf8 };
 ghost { from std.List use List };
 
 /// A value that has a place in the bytes of a state. An impl may trust nothing about the bytes that it reads.
+///
+/// The `Ord` of the type is a part of the format, as these bytes are: keys and the values of a set are written
+/// ascending, and a tie between two writes goes to the greater value. A type with saved states keeps both.
 pub trait Pack {
     /// What each value of the type obeys. It says what the model of the type leaves open, as that a `u64` is below
     /// 2^64.
@@ -35,7 +38,9 @@ pub trait Pack {
         };
 }
 
-/// A state that can be saved and read back.
+/// A state that can be saved and read back. A format never changes under its number, the first byte, and `from_bytes`
+/// reads the one format of its type. If a type ever needs another, that gets a number of its own, and the old bytes a call
+/// of their own.
 pub trait Stored: Merge {
     ghost fits: { Self → Type 0 };
     ghost bytes: { Self → List ℕ };
@@ -241,7 +246,7 @@ impl<T: Pack + Ord + Drop> Pack for BTreeSet<T> {
     }
 }
 
-/// `tag` names the type of the state and the format of the rest, so a new format takes a new number.
+/// `tag` names the type of the state and the format of the rest.
 pub(crate) fn tagged<T: Pack>(tag: u8, state: &T) -> Vec<u8>
     ensures { result ≡ tag ∷ T-Pack.bytes state.now }
     ensures fitting { T-Pack.fits state.now }

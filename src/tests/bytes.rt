@@ -9,7 +9,7 @@ use crate::{Dot, Entry, GCounter, LwwMap, LwwRegister, OrSet, Pack, PnCounter, R
 
 // `docs/format.md` shows this map: "dark" was set to true, and "wide" was removed.
 const TWO_KEYS: [u8; 68] = [
-    0x05, // an LwwMap, in the first version of its format
+    0x05, // an LwwMap
     0x02, 0, 0, 0, 0, 0, 0, 0, // two entries
     0x04, 0, 0, 0, 0, 0, 0, 0, 0x64, 0x61, 0x72, 0x6b, // a key of four bytes, "dark"
     0x0a, 0, 0, 0, 0, 0, 0, 0, // written at time 10
