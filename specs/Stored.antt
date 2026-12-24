@@ -1,10 +1,12 @@
 -- What the bytes of a compound value are, from those of its parts. `docs/format.md` says the same in words.
 from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.rejoin.specs.OrSet use Dot, Entry
+from Rattle.rejoin.specs.Counts use Counts
+from Rattle.rejoin.specs.OrSet use AreCovered, Dot, Entry, State, entry_cmp
+use Rattle.rejoin.specs.PnCounter as pn_counter
 from Rattle.rejoin.specs.Register use Written
 from native.List use length
-from Rattle.core.specs.Traits.Cmp use Ordering
+from Rattle.core.specs.Traits.Cmp use Ordering, nat_cmp
 from Rattle.std.specs.Collections.BTree use Ascends, Each
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -55,3 +57,43 @@ mod _ {K V : Type 0} where
 
   abbrev pub map_bytes : (K × V → List ℕ) → List (K × V) → List ℕ
   map_bytes bytes it = little_endian 8 (length it) ++ all_bytes bytes it
+
+-- ---- The states. The number in front of each says which type it is, and which version of its format.
+
+abbrev pub counts_fits : Counts → Type 0
+counts_fits = map_fits nat_cmp (pair_fits (λ it. it < 2 ^ 64) (λ it. it < 2 ^ 64))
+
+abbrev pub counts_bytes : Counts → List ℕ
+counts_bytes = map_bytes (pair_bytes (little_endian 8) (little_endian 8))
+
+abbrev pub g_counter_bytes : Counts → List ℕ
+g_counter_bytes it = 1 ∷ counts_bytes it
+
+abbrev pub pn_counter_fits : pn_counter.State → Type 0
+pn_counter_fits it = counts_fits it.added × counts_fits it.taken
+
+abbrev pub pn_counter_bytes : pn_counter.State → List ℕ
+pn_counter_bytes it = 2 ∷ (counts_bytes it.added ++ counts_bytes it.taken)
+
+mod _ {T : Type 0} where
+  abbrev pub lww_register_fits : (T → Type 0) → Option (Written T) → Type 0
+  lww_register_fits fits = option_fits (written_fits fits)
+
+  abbrev pub lww_register_bytes : (T → List ℕ) → Option (Written T) → List ℕ
+  lww_register_bytes bytes it = 3 ∷ option_bytes (written_bytes bytes) it
+
+  abbrev pub or_set_fits : (T → T → Ordering) → (T → Type 0) → State T → Type 0
+  or_set_fits cmp fits it =
+      map_fits (entry_cmp cmp) (λ entry. entry_fits fits entry.0) it.entries
+      × counts_fits it.context
+      × AreCovered it.context it.entries
+
+  abbrev pub or_set_bytes : (T → List ℕ) → State T → List ℕ
+  or_set_bytes bytes it = 4 ∷ (map_bytes (λ entry. entry_bytes bytes entry.0) it.entries ++ counts_bytes it.context)
+
+mod _ {K V : Type 0} where
+  abbrev pub lww_map_fits : (K → K → Ordering) → (K → Type 0) → (V → Type 0) → List (K × Written (Option V)) → Type 0
+  lww_map_fits cmp key value = map_fits cmp (pair_fits key (written_fits (option_fits value)))
+
+  abbrev pub lww_map_bytes : (K → List ℕ) → (V → List ℕ) → List (K × Written (Option V)) → List ℕ
+  lww_map_bytes key value it = 5 ∷ map_bytes (pair_bytes key (written_bytes (option_bytes value))) it

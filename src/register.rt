@@ -125,8 +125,8 @@ impl<T: Pack + Drop> Pack for Written<T> {
 }
 
 impl<T: Element + Pack + Drop> Stored for LwwRegister<T> {
-    ghost fits = { specs.stored.option_fits (specs.stored.written_fits T-Pack.fits) };
-    ghost bytes = { λ it. 3 ∷ specs.stored.option_bytes (specs.stored.written_bytes T-Pack.bytes) it };
+    ghost fits = { specs.stored.lww_register_fits T-Pack.fits };
+    ghost bytes = { specs.stored.lww_register_bytes T-Pack.bytes };
 
     fn to_bytes(&self) -> Vec<u8> {
         tagged(3, &self.written)

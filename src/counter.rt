@@ -2,10 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::marker::Model;
+use std::vec::Vec;
 
 use crate::counts;
 use crate::merge::Merge;
 use crate::replica::{Overflow, Replica};
+use crate::stored::{Pack, Stored, tagged, untagged};
 
 /// A counter that only grows. A merge keeps the larger count of each site, so a repeated delivery adds nothing.
 #[derive(Clone, Drop, PartialEq, Eq)]
@@ -188,6 +190,7 @@ impl Replica<PnCounter> {
     {
         self.state.taken.increment(self.id, by)
     }
+
     /// This site's own counts, up and down, as a state.
     pub fn change(&self) -> PnCounter
         ensures { result ≡ specs.pn_counter.share_of self.now.id self.now.state }
@@ -198,5 +201,34 @@ impl Replica<PnCounter> {
         }
     {
         PnCounter { added: self.state.added.share_of(self.id), taken: self.state.taken.share_of(self.id) }
+    }
+}
+
+impl Stored for GCounter {
+    ghost fits = { specs.stored.counts_fits };
+    ghost bytes = { specs.stored.g_counter_bytes };
+
+    fn to_bytes(&self) -> Vec<u8> {
+        tagged(1, &self.counts)
+    }
+
+    fn from_bytes(from: &[u8]) -> Option<GCounter> {
+        Some(GCounter::from_counts(untagged(1, from)?))
+    }
+}
+
+impl Stored for PnCounter {
+    ghost fits = { specs.stored.pn_counter_fits };
+    ghost bytes = { specs.stored.pn_counter_bytes };
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut to = tagged(2, &self.added.counts);
+        self.taken.counts.pack(&mut to);
+        to
+    }
+
+    fn from_bytes(from: &[u8]) -> Option<PnCounter> {
+        let (added, taken) = untagged(2, from)?;
+        Some(PnCounter::from_parts(GCounter::from_counts(added), GCounter::from_counts(taken)))
     }
 }

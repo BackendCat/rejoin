@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use std::collections::btree_set::Range;
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::Model;
+use std::vec::Vec;
 
 use crate::counts;
 use crate::merge::{Element, Merge};
@@ -215,6 +216,22 @@ impl<T: Element + Drop> Replica<OrSet<T>> {
         }
     {
         self.state.remove(value)
+    }
+}
+
+impl<T: Element + Pack + Drop> Stored for OrSet<T> {
+    ghost fits = { specs.stored.or_set_fits T-Ord.cmp T-Pack.fits };
+    ghost bytes = { specs.stored.or_set_bytes T-Pack.bytes };
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut to = tagged(4, &self.entries);
+        self.context.pack(&mut to);
+        to
+    }
+
+    fn from_bytes(from: &[u8]) -> Option<OrSet<T>> {
+        let (entries, context) = untagged(4, from)?;
+        OrSet::from_parts(entries, context)
     }
 }
 

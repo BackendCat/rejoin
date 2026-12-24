@@ -4,10 +4,12 @@ use std::clone::ExactClone;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::marker::Model;
+use std::vec::Vec;
 
 use crate::merge::{Element, Merge};
 use crate::register::Written;
 use crate::replica::{Overflow, Replica};
+use crate::stored::{Pack, Stored, tagged, untagged};
 
 ghost { from std.List use map };
 
@@ -156,6 +158,19 @@ impl<K: Element + Drop, V: Element + Drop> Replica<LwwMap<K, V>> {
         change.entries.insert(key.clone(), written.clone());
         self.state.entries.insert(key, written);
         Ok(change)
+    }
+}
+
+impl<K: Element + Pack + Drop, V: Element + Pack + Drop> Stored for LwwMap<K, V> {
+    ghost fits = { specs.stored.lww_map_fits K-Ord.cmp K-Pack.fits V-Pack.fits };
+    ghost bytes = { specs.stored.lww_map_bytes K-Pack.bytes V-Pack.bytes };
+
+    fn to_bytes(&self) -> Vec<u8> {
+        tagged(5, &self.entries)
+    }
+
+    fn from_bytes(from: &[u8]) -> Option<LwwMap<K, V>> {
+        Some(LwwMap { entries: untagged(5, from)? })
     }
 }
 
