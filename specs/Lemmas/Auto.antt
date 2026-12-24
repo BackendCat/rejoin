@@ -1,0 +1,44 @@
+-- A rule set for proofs of code that merges states: `auto` plus what `exchanged` says for each type of this crate.
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
+from Rattle.core.specs.Traits.Cmp use is_eq, nat_cmp
+from Rattle.rejoin.specs.Lemmas.Convergence use exchanged
+from Rattle.rejoin.specs.Lemmas.Exact use nat_exact
+use Rattle.rejoin.specs.Counts as counts
+use Rattle.rejoin.specs.Lemmas.Counts as count_lemmas
+use Rattle.rejoin.specs.Lemmas.OrSet as set_lemmas
+use Rattle.rejoin.specs.Lemmas.PnCounter as pn_lemmas
+use Rattle.rejoin.specs.Lemmas.Register as register_lemmas
+use Rattle.rejoin.specs.Lemmas.Values as value_lemmas
+use Rattle.rejoin.specs.OrSet as or_set
+use Rattle.rejoin.specs.PnCounter as pn_counter
+use Rattle.rejoin.specs.Register as register
+from Prim.Native.Nat use ℕ
+from std.Bool use ◌||◌
+from std.Option use Option
+from std.Path use ◌≡◌
+
+-- A merge that is repeated after the other direction changes nothing more: this is what makes two sites agree.
+pub counts_exchange : (one other : counts.Counts) → counts.valid one → counts.valid other
+    → counts.joined other (counts.joined one other) ≡ counts.joined one other
+counts_exchange = exchanged count_lemmas.laws
+
+pub pn_exchange : (one other : pn_counter.State) → pn_counter.valid one → pn_counter.valid other
+    → pn_counter.joined other (pn_counter.joined one other) ≡ pn_counter.joined one other
+pn_exchange = exchanged pn_lemmas.laws
+
+pub register_exchange : (one other : Option (register.Written ℕ)) → register.valid one → register.valid other
+    → register.joined nat_cmp other (register.joined nat_cmp one other) ≡ register.joined nat_cmp one other
+register_exchange = exchanged (register_lemmas.laws nat_total nat_exact)
+
+pub set_exchange : (one other : or_set.State ℕ) → or_set.IsValid nat_cmp one → or_set.IsValid nat_cmp other
+    → or_set.joined nat_cmp other (or_set.joined nat_cmp one other) ≡ or_set.joined nat_cmp one other
+set_exchange = exchanged (set_lemmas.laws nat_total nat_exact)
+
+-- A value that was added is among the values of the set that follows.
+pub value_added : (site value other : ℕ) (state : or_set.State ℕ)
+    → or_set.has_value nat_cmp other (or_set.added nat_cmp site value state).entries
+      ≡ (is_eq (nat_cmp value other) || or_set.has_value nat_cmp other state.entries)
+value_added = value_lemmas.values-added nat_total
+
+pub ruleset with_states = (auto, counts_exchange, pn_exchange, register_exchange, set_exchange, value_added)

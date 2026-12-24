@@ -11,6 +11,10 @@ rm -rf src/rejoin
 mkdir src/rejoin
 cp -rs "$(cd .. && pwd)/specs" src/rejoin/specs
 mv src/rejoin/specs/Lib.antt src/rejoin/specs.antt
+# The rule set names `auto`, which only the compiler's own library has; the proved build checks it.
+rm src/rejoin/specs/Lemmas/Auto.antt
+rm src/rejoin/specs/Lemmas.antt
+grep -v '^pub mod Auto$' ../specs/Lemmas.antt > src/rejoin/specs/Lemmas.antt
 ${ANTT_CHECK:-$upstream/antt/target/release/antt check} src "$@"
 
 ./stand_ins.sh

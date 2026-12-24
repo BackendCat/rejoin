@@ -1,0 +1,34 @@
+//! Two sites of a concrete type send each other their states, and the proof needs only the rule set of the crate.
+
+#![total]
+#![targets("x86_64-linux")]
+
+use rejoin::{GCounter, LwwRegister, OrSet, PnCounter, Replica};
+
+pub fn agree_counters(one: &mut Replica<GCounter>, other: &mut Replica<GCounter>)
+    ensures { one.new.state ≡ other.new.state }
+{
+    one.merge(other.state());
+    other.merge(one.state());
+}
+
+pub fn agree_pn_counters(one: &mut Replica<PnCounter>, other: &mut Replica<PnCounter>)
+    ensures { one.new.state ≡ other.new.state }
+{
+    one.merge(other.state());
+    other.merge(one.state());
+}
+
+pub fn agree_registers(one: &mut Replica<LwwRegister<u64>>, other: &mut Replica<LwwRegister<u64>>)
+    ensures { one.new.state ≡ other.new.state }
+{
+    one.merge(other.state());
+    other.merge(one.state());
+}
+
+pub fn agree_sets(one: &mut Replica<OrSet<u64>>, other: &mut Replica<OrSet<u64>>)
+    ensures { one.new.state ≡ other.new.state }
+{
+    one.merge(other.state());
+    other.merge(one.state());
+}
