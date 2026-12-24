@@ -1,0 +1,14 @@
+A decoder that reads each byte but 0 as true.
+Refused: `stored-impl-Pack-for-bool-unpack` has goals
+
+--- a/src/stored.rt
++++ b/src/stored.rt
+@@ -140,7 +140,7 @@
+         match *first {
+             0 => Some((false, rest)),
+             1 => Some((true, rest)),
+-            _ => None,
++            _ => Some((true, rest)),
+         }
+     }
+ }

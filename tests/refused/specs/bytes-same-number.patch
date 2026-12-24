@@ -1,0 +1,14 @@
+Two counters with one number, so an empty one of either type reads as the other.
+Refused: taken_after_added
+
+--- a/specs/Stored.antt
++++ b/specs/Stored.antt
+@@ -73,7 +73,7 @@
+ pn_counter_fits it = counts_fits it.added × counts_fits it.taken
+ 
+ abbrev pub pn_counter_bytes : pn_counter.State → List ℕ
+-pn_counter_bytes it = 2 ∷ (counts_bytes it.added ++ counts_bytes it.taken)
++pn_counter_bytes it = 1 ∷ (counts_bytes it.added ++ counts_bytes it.taken)
+ 
+ mod _ {T : Type 0} where
+   abbrev pub lww_register_fits : (T → Type 0) → Option (Written T) → Type 0

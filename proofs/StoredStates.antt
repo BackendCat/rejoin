@@ -4,8 +4,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod StoredStates ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.rejoin.crate.needs use
-    counter-impl-Stored-for-PnCounter-from_bytes-returns-goal, counter-impl-Stored-for-PnCounter-from_bytes-returns-in_err-added-goal,
-    or_set-impl-Stored-for-OrSet-T-from_bytes-returns-goal, or_set-impl-Stored-for-OrSet-T-from_bytes-returns-in_err-entries-goal
+    counter-impl-Stored-for-PnCounter-from_bytes-returns-goal,
+      counter-impl-Stored-for-PnCounter-from_bytes-returns-in_err-added-goal,
+    or_set-impl-Stored-for-OrSet-T-from_bytes-returns-goal,
+      or_set-impl-Stored-for-OrSet-T-from_bytes-returns-in_err-entries-goal
 from Rattle.rejoin.crate.proofs.Sets use derived-is, derived_cmp, each-covered
 from Rattle.rejoin.specs.Lemmas.Exact use IsExact
 from Rattle.rejoin.specs.Counts use Counts
@@ -38,20 +40,28 @@ pub counter-impl-Stored-for-PnCounter-from_bytes-returns-in_err-added {𝓁} :
 counter-impl-Stored-for-PnCounter-from_bytes-returns-in_err-added known = record {
   accepts = tt;
   back = λ state fits is.
-      absurd (some-none (sym known.in_err-added.is ∙ known.untagged-added.ensures.back (state.added, state.taken) fits is));
+      absurd (some-none (sym known.in_err-added.is
+        ∙ known.untagged-added.ensures.back (state.added, state.taken) fits is));
 }
 
-pub counter-impl-Stored-for-PnCounter-from_bytes-returns {𝓁} : counter-impl-Stored-for-PnCounter-from_bytes-returns-goal {𝓁}
+pub counter-impl-Stored-for-PnCounter-from_bytes-returns {𝓁} :
+  counter-impl-Stored-for-PnCounter-from_bytes-returns-goal {𝓁}
 counter-impl-Stored-for-PnCounter-from_bytes-returns known =
-    let read = subst (Holds (λ it. counts_fits it.0 × counts_fits it.1) (λ it. 2 ∷ (counts_bytes it.0 ++ counts_bytes it.1)) known.args.from.now)
+    let read =
+      subst (Holds (λ it. counts_fits it.0 × counts_fits it.1) (λ it. 2 ∷ (counts_bytes it.0 ++ counts_bytes it.1))
+        known.args.from.now)
       known.in_ok-added.is known.untagged-added.ensures.accepts in
-    let whole : known.from_parts.result ≡ record { added = known.in_ok-added.field-0.0; taken = known.in_ok-added.field-0.1 } =
-      grind (auto, known.from_parts.ensures.value, known.from_counts.ensures.value, known.from_counts-2.ensures.value) in
+    let whole : known.from_parts.result
+        ≡ record { added = known.in_ok-added.field-0.0; taken = known.in_ok-added.field-0.1 } =
+      grind (auto, known.from_parts.ensures.value, known.from_counts.ensures.value,
+        known.from_counts-2.ensures.value) in
     record {
       accepts = (known.from_parts.ensures.is_valid, subst pn_counter_fits (sym whole) read.0,
         read.1 ∙ ap pn_counter_bytes (sym whole));
       back = λ state fits is.
-          let same = some-same (sym known.in_ok-added.is ∙ known.untagged-added.ensures.back (state.added, state.taken) fits is) in
+          let same =
+            some-same (sym known.in_ok-added.is
+              ∙ known.untagged-added.ensures.back (state.added, state.taken) fits is) in
           ap some (whole ∙ (λ i. record { added = (same i).0; taken = (same i).1 }));
     }
 
@@ -70,14 +80,18 @@ mod _ {T : Type 0} {cmp : T → T → Ordering} {fits : T → Type 0} {bytes : T
       → map_fits (or_set.entry_cmp cmp) (λ entry. entry_fits fits entry.0) entries
       → counts_fits context
       → from ≡ 4 ∷ (map_bytes (λ entry. entry_bytes bytes entry.0) entries ++ counts_bytes context)
-      → elim result [ some set ↦ or_set.IsValid cmp set × or_set_fits cmp fits set × (from ≡ or_set_bytes bytes set) | none ↦ Unit {0} ]
+      → elim result [ some set ↦ or_set.IsValid cmp set × or_set_fits cmp fits set × (from ≡ or_set_bytes bytes set)
+        | none ↦ Unit {0} ]
   accepted _ _ _ _ none _ _ _ _ _ = tt
   accepted order exact entries context (some set) joins valid entries_fit counts_fit is =
-      let both = subst (λ it. map_fits (or_set.entry_cmp cmp) (λ entry. entry_fits fits entry.0) it.entries × counts_fits it.context) (sym joins)
+      let both =
+        subst (λ it. map_fits (or_set.entry_cmp cmp) (λ entry. entry_fits fits entry.0) it.entries
+          × counts_fits it.context) (sym joins)
         (entries_fit, counts_fit) in
       (valid, (both.0, both.1, each-covered order exact set valid), is ∙ ap (or_set_bytes bytes) (sym joins))
 
-whole : {T : Type 0} (state : or_set.State T) (entries : or_set.Entries T) (context : Counts) (result : Option (or_set.State T))
+whole : {T : Type 0} (state : or_set.State T) (entries : or_set.Entries T) (context : Counts)
+    (result : Option (or_set.State T))
     → Joins entries context result
     → ◌≡◌ {A = or_set.Entries T × Counts} (entries, context) (state.entries, state.context)
     → or_set.AreCovered state.context state.entries
@@ -97,7 +111,8 @@ or_set-impl-Stored-for-OrSet-T-from_bytes-returns-in_err-entries g known = recor
   back = λ state fits is.
       absurd (some-none (sym known.in_err-entries.is
         ∙ known.untagged-entries.ensures.back (state.entries, state.context)
-          ((subst (λ cmp. Ascends cmp state.entries) (sym (derived-is g.T-Ord.cmp)) fits.0.0, fits.0.1, fits.0.2), fits.1) is));
+          ((subst (λ cmp. Ascends cmp state.entries) (sym (derived-is g.T-Ord.cmp)) fits.0.0, fits.0.1, fits.0.2),
+            fits.1) is));
 }
 
 pub or_set-impl-Stored-for-OrSet-T-from_bytes-returns {𝓁} :
@@ -108,15 +123,21 @@ pub or_set-impl-Stored-for-OrSet-T-from_bytes-returns {𝓁} :
 or_set-impl-Stored-for-OrSet-T-from_bytes-returns g known =
     let entries = known.in_ok-entries.field-0.0 in
     let context = known.in_ok-entries.field-0.1 in
-    let read = subst (Holds (λ it. map_fits (derived_cmp g.T-Ord.cmp) (λ entry. entry_fits g.T-Pack.fits entry.0) it.0 × counts_fits it.1)
-        (λ it. 4 ∷ (map_bytes (λ entry. entry_bytes g.T-Pack.bytes entry.0) it.0 ++ counts_bytes it.1)) known.args.from.now)
+    let read =
+      subst (Holds
+        (λ it. map_fits (derived_cmp g.T-Ord.cmp) (λ entry. entry_fits g.T-Pack.fits entry.0) it.0 × counts_fits it.1)
+        (λ it. 4 ∷ (map_bytes (λ entry. entry_bytes g.T-Pack.bytes entry.0) it.0 ++ counts_bytes it.1))
+          known.args.from.now)
       known.in_ok-entries.is known.untagged-entries.ensures.accepts in
     let rises = subst (λ cmp. Ascends cmp entries) (derived-is g.T-Ord.cmp) read.0.0.0 in
     record {
-      accepts = accepted g.T-Ord.total g.T-Element.exact entries context known.from_parts.result known.from_parts.ensures.value known.from_parts.ensures.is_valid
+      accepts = accepted g.T-Ord.total g.T-Element.exact entries context known.from_parts.result
+        known.from_parts.ensures.value known.from_parts.ensures.is_valid
         (rises, read.0.0.1, read.0.0.2) read.0.1 read.1;
       back = λ state fits is.
-          let same = some-same (sym known.in_ok-entries.is ∙ known.untagged-entries.ensures.back (state.entries, state.context)
-            ((subst (λ cmp. Ascends cmp state.entries) (sym (derived-is g.T-Ord.cmp)) fits.0.0, fits.0.1, fits.0.2), fits.1) is) in
+          let same =
+            some-same (sym known.in_ok-entries.is ∙ known.untagged-entries.ensures.back (state.entries, state.context)
+            ((subst (λ cmp. Ascends cmp state.entries) (sym (derived-is g.T-Ord.cmp)) fits.0.0, fits.0.1, fits.0.2),
+              fits.1) is) in
           whole state entries context known.from_parts.result known.from_parts.ensures.value same fits.2;
     }

@@ -121,8 +121,11 @@ stored-impl-Pack-for-BTreeMap-K-V-unpack-returns-then-not-eq g known =
       λ less. grind (auto, less, known.eq.ensures.value, known.cmp.ensures.value, known.if-not-eq.is) in
     record {
       accepts = tt;
-      back = λ map rest fits is. absurd (no-order _ _ _ g.K-Ord.total (known.in_ok-key.field-0.0, known.in_ok-value.field-0.0)
-        known.in-Some.field-0.0.now known.loop-left.invariant.0 more opens (only-both (only-one known.unpack-key.ensures.back known.in_ok-key.is) (only-one known.unpack-value.ensures.back known.in_ok-value.is))
+      back = λ map rest fits is. absurd (no-order _ _ _ g.K-Ord.total
+        (known.in_ok-key.field-0.0, known.in_ok-value.field-0.0)
+        known.in-Some.field-0.0.now known.loop-left.invariant.0 more opens (only-both
+          (only-one known.unpack-key.ensures.back known.in_ok-key.is) (only-one known.unpack-value.ensures.back
+            known.in_ok-value.is))
         is_last not_less map rest fits is);
     }
 
@@ -145,19 +148,30 @@ stored-impl-Pack-for-BTreeMap-K-V-unpack-loop-left-preserved g known =
             grind (auto, way.eq.ensures.value, way.cmp.ensures.value, way.if-not-eq.is) in
           ap (λ it. g.K-Ord.cmp it known.in_ok-key.field-0.0) (sym same) ∙ less
       ] in
-    let below = all-below g.K-Ord.total known.in_ok-key.field-0.0 known.loop-left.map known.loop-left.invariant.0.rises after in
+    let below =
+      all-below g.K-Ord.total known.in_ok-key.field-0.0 known.loop-left.map known.loop-left.invariant.0.rises after in
     let grown = known.insert.ensures.value.1.1
       ∙ inserted-last g.K-Ord.total known.in_ok-key.field-0.0 known.in_ok-value.field-0.0 known.loop-left.map below in
-    let key_read = subst (Takes g.K-Pack.fits g.K-Pack.bytes known.loop-left.left.now) known.in_ok-key.is known.unpack-key.ensures.accepts in
-    let value_read = subst (Takes g.V-Pack.fits g.V-Pack.bytes known.in_ok-key.field-0.1.now) known.in_ok-value.is known.unpack-value.ensures.accepts in
-    let next = reads-one _ _ _ g.K-Ord.total (known.in_ok-key.field-0.0, known.in_ok-value.field-0.0) known.loop-left.invariant.0 more
+    let key_read =
+      subst (Takes g.K-Pack.fits g.K-Pack.bytes known.loop-left.left.now) known.in_ok-key.is
+        known.unpack-key.ensures.accepts in
+    let value_read =
+      subst (Takes g.V-Pack.fits g.V-Pack.bytes known.in_ok-key.field-0.1.now) known.in_ok-value.is
+        known.unpack-value.ensures.accepts in
+    let next =
+      reads-one _ _ _ g.K-Ord.total (known.in_ok-key.field-0.0, known.in_ok-value.field-0.0)
+        known.loop-left.invariant.0 more
       (key_read.0, value_read.0)
       (key_read.1 ∙ ap (λ it. g.K-Pack.bytes known.in_ok-key.field-0.0 ++ it) value_read.1
-        ∙ sym (append_assoc (g.K-Pack.bytes known.in_ok-key.field-0.0) (g.V-Pack.bytes known.in_ok-value.field-0.0) known.in_ok-value.field-0.1.now))
-      below (only-both (only-one known.unpack-key.ensures.back known.in_ok-key.is) (only-one known.unpack-value.ensures.back known.in_ok-value.is)) in
+        ∙ sym (append_assoc (g.K-Pack.bytes known.in_ok-key.field-0.0) (g.V-Pack.bytes known.in_ok-value.field-0.0)
+          known.in_ok-value.field-0.1.now))
+      below (only-both (only-one known.unpack-key.ensures.back known.in_ok-key.is)
+        (only-one known.unpack-value.ensures.back known.in_ok-value.is)) in
     (subst (λ it. IsReading g.K-Ord.cmp (pair_fits g.K-Pack.fits g.V-Pack.fits) (pair_bytes g.K-Pack.bytes g.V-Pack.bytes)
-        known.in_ok-count.field-0.1.now known.in_ok-count.field-0.0 it known.in_ok-value.field-0.1.now) (sym grown) next,
-      one-longer known.loop-left.map (known.in_ok-key.field-0.0, known.in_ok-value.field-0.0) grown known.loop-left.invariant.1 known.loop-left-test.is
+        known.in_ok-count.field-0.1.now known.in_ok-count.field-0.0 it known.in_ok-value.field-0.1.now) (sym grown)
+          next,
+      one-longer known.loop-left.map (known.in_ok-key.field-0.0, known.in_ok-value.field-0.0) grown
+        known.loop-left.invariant.1 known.loop-left-test.is
         known.ranges-value-field-0.value-field-0)
 
 pub stored-impl-Pack-for-BTreeMap-K-V-unpack-returns {𝓁} :
@@ -169,12 +183,16 @@ stored-impl-Pack-for-BTreeMap-K-V-unpack-returns g known =
       only-one {bytes = little_endian 8} known.unpack-count.ensures.back known.in_ok-count.is in
     let done : length known.loop-left.map ≡ known.in_ok-count.field-0.0 =
       omega (known.loop-left.invariant.1, known.loop-left-test.is, known.loop-left.is-between) in
-    let count_read = subst (Takes (λ n. n < 2 ^ 64) (little_endian 8) known.args.from.now) known.in_ok-count.is known.unpack-count.ensures.accepts in
+    let count_read =
+      subst (Takes (λ n. n < 2 ^ 64) (little_endian 8) known.args.from.now) known.in_ok-count.is
+        known.unpack-count.ensures.accepts in
     let reading = known.loop-left.invariant.0 in
     record {
       accepts = ((reading.rises, reading.fitting, subst (λ n. n < 2 ^ 64) (sym done) count_read.0),
         count_read.1 ∙ ap (λ it. little_endian 8 known.in_ok-count.field-0.0 ++ it) reading.before
-        ∙ ap (λ it. little_endian 8 it ++ (all_bytes (pair_bytes g.K-Pack.bytes g.V-Pack.bytes) known.loop-left.map ++ known.loop-left.left.now)) (sym done));
+        ∙ ap (λ it. little_endian 8 it ++
+          (all_bytes (pair_bytes g.K-Pack.bytes g.V-Pack.bytes) known.loop-left.map ++ known.loop-left.left.now))
+            (sym done));
       back = whole-map _ _ _ reading done opens;
     }
 
@@ -190,7 +208,8 @@ stored-impl-Pack-for-BTreeSet-T-pack-loop-value-init g known =
     (ap (λ it. known.borrow-pack.new ++ all_bytes g.T-Pack.bytes it) walked
       ∙ ap (λ it. known.borrow-pack.new ++ it) (keys-bytes g.T-Pack.bytes known.args.self.now)
       ∙ ap (λ it. it ++ all_bytes bytes known.args.self.now) counted
-      ∙ append_assoc known.args.to.old (little_endian 8 (length known.args.self.now)) (all_bytes bytes known.args.self.now),
+      ∙ append_assoc known.args.to.old (little_endian 8 (length known.args.self.now)) (all_bytes bytes
+        known.args.self.now),
       subst (Each g.T-Pack.fits) walked,
       grind (auto, known.iter.ensures.all))
 
@@ -272,7 +291,8 @@ stored-impl-Pack-for-BTreeSet-T-unpack-loop-left-preserved g known =
             grind (auto, way.eq.ensures.value, way.cmp.ensures.value, way.if-not-eq.is) in
           ap (λ it. g.T-Ord.cmp it known.in_ok-value.field-0.0) (sym same) ∙ less
       ] in
-    let below = all-below g.T-Ord.total known.in_ok-value.field-0.0 known.loop-left.set known.loop-left.invariant.0.rises after in
+    let below =
+      all-below g.T-Ord.total known.in_ok-value.field-0.0 known.loop-left.set known.loop-left.invariant.0.rises after in
     let grown = known.insert.ensures.value.1.1
       ∙ inserted-last g.T-Ord.total known.in_ok-value.field-0.0 tt known.loop-left.set below in
     let read = subst (Takes g.T-Pack.fits g.T-Pack.bytes known.loop-left.left.now) known.in_ok-value.is
@@ -280,8 +300,10 @@ stored-impl-Pack-for-BTreeSet-T-unpack-loop-left-preserved g known =
     let next = reads-one _ _ _ g.T-Ord.total (known.in_ok-value.field-0.0, tt) known.loop-left.invariant.0 more
       read.0 read.1 below one_way in
     (subst (λ it. IsReading g.T-Ord.cmp (λ it. g.T-Pack.fits it.0) (λ it. g.T-Pack.bytes it.0)
-        known.in_ok-count.field-0.1.now known.in_ok-count.field-0.0 it known.in_ok-value.field-0.1.now) (sym grown) next,
-      one-longer known.loop-left.set (known.in_ok-value.field-0.0, tt) grown known.loop-left.invariant.1 known.loop-left-test.is
+        known.in_ok-count.field-0.1.now known.in_ok-count.field-0.0 it known.in_ok-value.field-0.1.now) (sym grown)
+          next,
+      one-longer known.loop-left.set (known.in_ok-value.field-0.0, tt) grown known.loop-left.invariant.1
+        known.loop-left-test.is
         known.ranges-value-field-0.value-field-0)
 
 pub stored-impl-Pack-for-BTreeSet-T-unpack-returns {𝓁} :
@@ -293,11 +315,14 @@ stored-impl-Pack-for-BTreeSet-T-unpack-returns g known =
       only-one {bytes = little_endian 8} known.unpack-count.ensures.back known.in_ok-count.is in
     let done : length known.loop-left.set ≡ known.in_ok-count.field-0.0 =
       omega (known.loop-left.invariant.1, known.loop-left-test.is, known.loop-left.is-between) in
-    let count_read = subst (Takes (λ n. n < 2 ^ 64) (little_endian 8) known.args.from.now) known.in_ok-count.is known.unpack-count.ensures.accepts in
+    let count_read =
+      subst (Takes (λ n. n < 2 ^ 64) (little_endian 8) known.args.from.now) known.in_ok-count.is
+        known.unpack-count.ensures.accepts in
     let reading = known.loop-left.invariant.0 in
     record {
       accepts = ((reading.rises, reading.fitting, subst (λ n. n < 2 ^ 64) (sym done) count_read.0),
         count_read.1 ∙ ap (λ it. little_endian 8 known.in_ok-count.field-0.0 ++ it) reading.before
-        ∙ ap (λ it. little_endian 8 it ++ (all_bytes (λ it. g.T-Pack.bytes it.0) known.loop-left.set ++ known.loop-left.left.now)) (sym done));
+        ∙ ap (λ it. little_endian 8 it ++
+          (all_bytes (λ it. g.T-Pack.bytes it.0) known.loop-left.set ++ known.loop-left.left.now)) (sym done));
       back = whole-map _ _ _ reading done opens;
     }

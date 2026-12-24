@@ -55,8 +55,8 @@ fn receive<S: Subject>(site: &mut Site<S>, sent: &S, seen: &Seen) {
     }
 }
 
-/// Runs random steps, and then lets every site hear from all: they have to hold equal states.
-pub fn run<S: Subject>(seed: u64, ids: &[u64], reads_right: bool) {
+/// Runs random steps, and then lets every site hear from all: they have to hold equal states. It gives that state.
+pub fn run<S: Subject>(seed: u64, ids: &[u64], reads_right: bool) -> S {
     let mut random = Random(seed);
     let mut log: Vec<Logged<S::Update>> = Vec::new();
     let mut sites: Vec<Site<S>> = Vec::new();
@@ -69,6 +69,7 @@ pub fn run<S: Subject>(seed: u64, ids: &[u64], reads_right: bool) {
         assert!(site.replica.state() == sites[0].replica.state());
         assert!(!reads_right || site.replica.state().agrees(&log, &site.seen));
     }
+    sites[0].replica.state().clone()
 }
 
 /// Each step is an update, or the delivery of any earlier state of any site: late, twice, out of order or never.

@@ -1,0 +1,14 @@
+A decoder that reads the bytes of any type as its own.
+Refused: goal returns-clause-accepts
+
+--- a/src/stored.rt
++++ b/src/stored.rt
+@@ -259,7 +259,7 @@
+     ensures back { (state : T) → T-Pack.fits state → from.now ≡ tag ∷ T-Pack.bytes state → result ≡ Some state }
+ {
+     let (first, rest) = from.split_first()?;
+-    if *first != tag {
++    if *first == 0 {
+         return None;
+     }
+     let (state, left) = T::unpack(rest)?;

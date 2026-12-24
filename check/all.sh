@@ -83,7 +83,7 @@ antt_skip=$(absent "$upstream" "$ANTT_CHECK")
 proved_skip=$(absent "$RATTLE_BUILD" "$compiler")
 tests_skip=$(absent "$test_command" "$compiler")
 
-step "examples in the README and docs/ are lines of built files" "" examples_match README.md docs/api.md docs/verification.md
+step "examples in the README and docs/ are lines of built files" "" examples_match README.md docs/api.md docs/format.md docs/verification.md
 step "AnTT check of the specs, and the stand-ins against upstream" "$antt_skip" check/check.sh --no-cache
 step "self-test: changed stand-ins are refused" "$(absent "$upstream")" tests/refused/stand_ins.sh
 step "self-test: broken specs are refused" "$antt_skip" tests/refused/specs.sh

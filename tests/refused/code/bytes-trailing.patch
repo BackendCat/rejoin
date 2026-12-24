@@ -1,0 +1,12 @@
+A decoder that ignores what follows a state.
+Refused: goal returns-clause-accepts
+
+--- a/src/stored.rt
++++ b/src/stored.rt
+@@ -263,5 +263,5 @@
+         return None;
+     }
+     let (state, left) = T::unpack(rest)?;
+-    if left.is_empty() { Some(state) } else { None }
++    if left.is_empty() { Some(state) } else { Some(state) }
+ }

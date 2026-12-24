@@ -1,0 +1,14 @@
+A decoder that never finds a key out of order, so two byte strings give one map.
+Refused: the goal fails, where it asks for `g.K-Ord.cmp way.in-Some.field-0.0.now known.in_ok-key.field-0.0 ≡ Less`
+
+--- a/src/stored.rt
++++ b/src/stored.rt
+@@ -202,7 +202,7 @@
+             let (key, after) = K::unpack(left)?;
+             let (value, after) = V::unpack(after)?;
+             if let Some((last, _)) = map.last_key_value()
+-                && last.cmp(&key) != Ordering::Less
++                && last.cmp(last) != Ordering::Equal
+             {
+                 return None;
+             }

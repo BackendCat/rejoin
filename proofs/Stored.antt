@@ -76,7 +76,8 @@ stored-impl-Pack-for-String-unpack-returns known =
     let read = subst (Takes (λ it. it < 2 ^ 64) (little_endian 8) known.args.from.now) known.in_ok-len.is
       known.unpack-len.ensures.accepts in
     let parts = subst (specs_slice.Gets _ _) known.in_ok-text.is known.split_at_checked-text.ensures.value in
-    let checked = subst (Checks known.borrow-extend_from_copies.new) known.in-Ok.is known.from_utf8-value.ensures.value in
+    let checked =
+      subst (Checks known.borrow-extend_from_copies.new) known.in-Ok.is known.from_utf8-value.ensures.value in
     let taken : known.in-Ok.field-0 ≡ take len left =
       checked.1 ∙ known.extend_from_copies.ensures.value
         ∙ ap (λ it. it ++ known.in_ok-text.field-0.0.now) known.new-copy.ensures.value

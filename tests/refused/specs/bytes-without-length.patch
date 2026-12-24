@@ -1,0 +1,14 @@
+A map without its length, so nothing says where it ends.
+Refused: map_as_bytes
+
+--- a/specs/Stored.antt
++++ b/specs/Stored.antt
+@@ -56,7 +56,7 @@
+   map_fits cmp fits it = Ascends cmp it × Each fits it × (length it < 2 ^ 64)
+ 
+   abbrev pub map_bytes : (K × V → List ℕ) → List (K × V) → List ℕ
+-  map_bytes bytes it = little_endian 8 (length it) ++ all_bytes bytes it
++  map_bytes bytes it = all_bytes bytes it
+ 
+ -- ---- The states. The number in front of each says which type it is, and which version of its format.
+ 

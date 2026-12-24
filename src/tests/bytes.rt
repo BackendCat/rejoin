@@ -1,0 +1,207 @@
+//! States as bytes: read back, and read after damage.
+
+use std::string::String;
+use std::vec::Vec;
+
+use super::model::{Random, Subject, run};
+use crate::{Dot, GCounter, LwwMap, LwwRegister, OrSet, Pack, PnCounter, Replica, Stored};
+
+// `docs/format.md` shows this map: "dark" was set to true, and "wide" was removed.
+const TWO_KEYS: [u8; 68] = [
+    0x05, // an LwwMap, in the first version of its format
+    0x02, 0, 0, 0, 0, 0, 0, 0, // two entries
+    0x04, 0, 0, 0, 0, 0, 0, 0, 0x64, 0x61, 0x72, 0x6b, // a key of four bytes, "dark"
+    0x0a, 0, 0, 0, 0, 0, 0, 0, // written at time 10
+    0x01, 0, 0, 0, 0, 0, 0, 0, // by site 1
+    0x01, 0x01, // Some, true
+    0x04, 0, 0, 0, 0, 0, 0, 0, 0x77, 0x69, 0x64, 0x65, // "wide"
+    0x2c, 0x01, 0, 0, 0, 0, 0, 0, // written at time 300
+    0x02, 0, 0, 0, 0, 0, 0, 0, // by site 2
+    0x00, // None: a removal
+];
+
+fn is_refused<S: Stored + Drop>(bytes: &[u8]) -> bool {
+    S::from_bytes(bytes).is_none()
+}
+
+/// Whatever is accepted has exactly these bytes.
+fn reads_or_refuses<S: Stored + Drop>(bytes: &[u8]) -> bool {
+    match S::from_bytes(bytes) {
+        Some(state) => {
+            assert!(state.to_bytes() == bytes);
+            true
+        }
+        None => false,
+    }
+}
+
+fn survives_damage<S: Subject + Stored>(state: &S, random: &mut Random) -> u64 {
+    let bytes = state.to_bytes();
+    assert!(S::from_bytes(&bytes) == Some(state.clone()));
+    for len in 0..bytes.len() {
+        assert!(is_refused::<S>(&bytes[..len]));
+    }
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(is_refused::<S>(&longer));
+    let mut accepted = 0;
+    for at in 0..bytes.len() {
+        let mut altered = bytes.clone();
+        altered[at] = altered[at] ^ (1 + random.below(255) as u8);
+        if reads_or_refuses::<S>(&altered) {
+            accepted += 1;
+        }
+    }
+    accepted
+}
+
+fn all_survive_damage<S: Subject + Stored>(random: &mut Random) {
+    let mut accepted = 0;
+    accepted += survives_damage(&S::start(), random);
+    for seed in 0..10 {
+        accepted += survives_damage(&run::<S>(seed, &[1, 2, 300], true), random);
+    }
+    // A changed count or time is another state. Without any, the check of what is accepted would be idle.
+    assert!(accepted > 0);
+}
+
+#[test]
+fn cut_and_altered_bytes_are_refused_or_read_as_what_they_say() {
+    let mut random = Random(7);
+    all_survive_damage::<GCounter>(&mut random);
+    all_survive_damage::<PnCounter>(&mut random);
+    all_survive_damage::<LwwRegister<u8>>(&mut random);
+    all_survive_damage::<OrSet<u8>>(&mut random);
+    all_survive_damage::<LwwMap<u8, u8>>(&mut random);
+}
+
+#[test]
+fn random_bytes_are_refused_or_read_as_what_they_say() {
+    let mut random = Random(11);
+    let mut accepted = 0;
+    for _ in 0..20000 {
+        let mut bytes: Vec<u8> = Vec::new();
+        for _ in 0..random.below(40) {
+            // Mostly zeros, as in real states, so that some inputs get past the first length.
+            let byte = if random.below(4) == 0 { random.below(256) } else { random.below(6) / 5 };
+            bytes.push(byte as u8);
+        }
+        if !bytes.is_empty() {
+            bytes[0] = random.below(7) as u8;
+        }
+        let read = [
+            reads_or_refuses::<GCounter>(&bytes),
+            reads_or_refuses::<PnCounter>(&bytes),
+            reads_or_refuses::<LwwRegister<u8>>(&bytes),
+            reads_or_refuses::<OrSet<u8>>(&bytes),
+            reads_or_refuses::<LwwMap<u8, u8>>(&bytes),
+        ];
+        for one in read {
+            if one {
+                accepted += 1;
+            }
+        }
+    }
+    assert!(accepted > 0);
+}
+
+#[test]
+fn the_example_of_the_format_is_what_to_bytes_gives() {
+    let mut dark: Replica<LwwMap<String, bool>> = Replica::claim(1, LwwMap::new());
+    assert!(dark.set(String::from("dark"), true, 10).is_ok());
+    let mut wide = Replica::claim(2, dark.state().clone());
+    assert!(wide.remove(String::from("wide"), 300).is_ok());
+    assert!(wide.state().to_bytes() == TWO_KEYS);
+    assert!(LwwMap::from_bytes(&TWO_KEYS) == Some(wide.state().clone()));
+}
+
+/// The counts of a counter: a length, and then a site and a count for each.
+fn counter_bytes(len: u64, counts: &[(u64, u64)]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    1u8.pack(&mut bytes);
+    len.pack(&mut bytes);
+    for count in counts {
+        count.pack(&mut bytes);
+    }
+    bytes
+}
+
+#[test]
+fn keys_out_of_order_or_twice_are_refused() {
+    assert!(!is_refused::<GCounter>(&counter_bytes(2, &[(1, 5), (2, 5)])));
+    assert!(is_refused::<GCounter>(&counter_bytes(2, &[(2, 5), (1, 5)])));
+    assert!(is_refused::<GCounter>(&counter_bytes(2, &[(1, 5), (1, 5)])));
+}
+
+#[test]
+fn a_length_beyond_the_input_is_refused() {
+    assert!(is_refused::<GCounter>(&counter_bytes(3, &[(1, 5), (2, 5)])));
+    assert!(is_refused::<GCounter>(&counter_bytes(u64::MAX, &[(1, 5)])));
+    let mut text = Vec::new();
+    3u8.pack(&mut text);
+    Some((1u64, 1u64)).pack(&mut text);
+    u64::MAX.pack(&mut text);
+    text.push(0x61);
+    assert!(is_refused::<LwwRegister<String>>(&text));
+}
+
+#[test]
+fn an_entry_that_the_context_lacks_is_refused() {
+    let mut set = Replica::claim(1, OrSet::new());
+    assert!(set.add(7u8).is_ok());
+    let mut bytes = set.state().to_bytes();
+    let count_of_context = bytes.len() - 8;
+    assert!(bytes[count_of_context] == 1);
+    bytes[count_of_context] = 0;
+    assert!(is_refused::<OrSet<u8>>(&bytes));
+}
+
+#[test]
+fn one_type_does_not_read_another() {
+    let bytes = GCounter::new().to_bytes();
+    assert!(is_refused::<PnCounter>(&bytes));
+    assert!(is_refused::<LwwMap<u64, u64>>(&bytes));
+}
+
+fn reads_back<T: Pack + PartialEq + Drop>(value: T, len: usize) {
+    let mut bytes = Vec::new();
+    bytes.push(9);
+    value.pack(&mut bytes);
+    assert!(bytes.len() == len + 1);
+    bytes.push(8);
+    let Some((read, rest)) = T::unpack(&bytes[1..]) else { panic!() };
+    assert!(read == value);
+    assert!(rest == &[8]);
+}
+
+fn no_value<T: Pack + Drop>(bytes: &[u8]) -> bool {
+    T::unpack(bytes).is_none()
+}
+
+#[test]
+fn values_read_back_and_leave_what_follows() {
+    reads_back(200u8, 1);
+    reads_back(60000u16, 2);
+    reads_back(4000000000u32, 4);
+    reads_back(u64::MAX, 8);
+    reads_back(i64::MIN, 8);
+    reads_back(-1i64, 8);
+    reads_back(true, 1);
+    reads_back('\u{1f600}', 4);
+    reads_back(String::from(""), 8);
+    reads_back(String::from("\u{e9}t\u{e9}"), 13);
+    reads_back(Dot { site: 3, count: 4 }, 16);
+    reads_back(Some(5u16), 3);
+    reads_back((None::<u8>, (1u8, false)), 3);
+}
+
+#[test]
+fn bytes_that_no_value_has_are_refused() {
+    assert!(no_value::<bool>(&[2]));
+    assert!(no_value::<Option<u8>>(&[2, 0]));
+    // A surrogate, and the first number after the last character.
+    assert!(no_value::<char>(&[0, 0xd8, 0, 0]));
+    assert!(no_value::<char>(&[0, 0, 0x11, 0]));
+    // Not UTF-8: a continuation byte alone.
+    assert!(no_value::<String>(&[1, 0, 0, 0, 0, 0, 0, 0, 0x80]));
+}
