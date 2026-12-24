@@ -189,3 +189,18 @@ fn an_empty_state_changes_nothing() {
     assert!(&merged(site.state(), &OrSet::new()) == site.state());
     assert!(&merged(&OrSet::new(), site.state()) == site.state());
 }
+
+#[test]
+fn a_register_gives_the_value_of_its_last_write() {
+    let mut site = Replica::claim(4, LwwRegister::new());
+    assert!(site.state().value() == None);
+    assert!(site.write(7u8, 5).is_ok());
+    assert!(site.write(8, 1).is_ok());
+    assert!(site.state().value() == Some(&8));
+}
+
+#[test]
+fn a_replica_gives_the_id_it_claimed() {
+    assert!(Replica::claim(4, GCounter::new()).id() == 4);
+    assert!(Replica::claim(0, OrSet::<u8>::new()).id() == 0);
+}

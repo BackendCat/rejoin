@@ -21,6 +21,10 @@ mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
   joined (some x) none = some x
   joined (some x) (some y) = some (greatest written_cmp x y)
 
+abbrev pub value_of : {T : Type 0} → Option (Written T) → Option T
+value_of none = none
+value_of (some written) = some written.value
+
 abbrev pub valid : {T : Type 0} → Option (Written T) → Type 0
 valid _ = Unit {0}
 

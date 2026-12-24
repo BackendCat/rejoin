@@ -28,6 +28,13 @@ impl<S> Replica<S> {
         Replica { id, state }
     }
 
+    /// The id given to `claim`.
+    pub fn id(&self) -> u64
+        ensures { result ≡ self.now.id }
+    {
+        self.id
+    }
+
     pub fn state(&self) -> &S
         ensures { result.now ≡ self.now.state }
     {

@@ -48,6 +48,21 @@ impl<T> LwwRegister<T> {
     {
         &self.written
     }
+
+    /// The value of the last write, if there was one.
+    pub fn value(&self) -> Option<&T>
+        ensures {
+            elim result [
+                | Some value ↦ specs.register.value_of self.now ≡ Some value.now
+                | None ↦ self.now ≡ None
+            ]
+        }
+    {
+        match &self.written {
+            Some(written) => Some(&written.value),
+            None => None,
+        }
+    }
 }
 
 impl<T: Element + Drop> Merge for LwwRegister<T> {
