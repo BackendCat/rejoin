@@ -1,0 +1,292 @@
+-- Answers to the goals of the map's code.
+from RattleGenerated.Prelude use ThisTarget
+mod LwwMap ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use max, suc
+use Rattle.core.contracts as core
+from Rattle.core.contracts use option-Option-impl-Ord-members
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Derive.Shapes use order_ends
+from Rattle.core.specs.Traits.Clone use same
+from Rattle.core.specs.Traits.Iterator.Counted use IsExact
+from Rattle.core.specs.Traits.Cmp use Equal, Less, Ordering, and_then, is_eq, is_lt, nat_cmp
+from Rattle.rejoin.crate.needs use
+    lww_map-impl-LwwMap-K-V-changed_by-loop-key-preserved-goal,
+    lww_map-impl-LwwMap-K-V-changed_by-returns-goal,
+    lww_map-impl-Merge-for-LwwMap-K-V-merge-loop-key-preserved-2-goal,
+    lww_map-impl-Merge-for-LwwMap-K-V-merge-loop-key-preserved-goal,
+    lww_map-impl-Replica-LwwMap-K-V-write-returns-clause-outcome-goal
+from Rattle.rejoin.specs.Lemmas.LwwMap use are-changed, stored-valid, writes
+from Rattle.rejoin.specs.Lemmas.Entries use stored-again
+from Rattle.rejoin.specs.LwwMap use
+    AreChanged, State, Writes, alters, changed, joined, newer, option_cmp, stored, valid
+from Rattle.rejoin.specs.OrSet use kept
+from Rattle.rejoin.specs.Register use Written, next, written_cmp
+from Rattle.std.contracts use
+    collections-btree_map-BTreeMap-kept_invariants-Hidden,
+    collections-btree_map-BTreeMap-read-Hidden
+from Rattle.std.specs.Collections.BTree use is_some, keys, lookup, seen
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A derived order compares one field after the other, and then says `Equal`.
+mod _ {𝓁} (V : Type 0) (V-PartialEq : core.cmp-PartialEq-Members {𝓁} V)
+    (V-Eq : core.cmp-Eq-Members {𝓁} V V-PartialEq)
+    (V-PartialOrd : core.cmp-PartialOrd-Members {𝓁} V V-PartialEq)
+    (V-Ord : core.cmp-Ord-Members {𝓁} V V-PartialEq V-Eq V-PartialOrd) where
+  abbrev derived_option : Option V → Option V → Ordering
+  derived_option = (option-Option-impl-Ord-members V V-PartialEq V-Eq V-PartialOrd V-Ord).cmp
+
+  option-is : (x y : Option V) → derived_option x y ≡ option_cmp V-Ord.cmp x y
+  option-is none none = refl
+  option-is none (some _) = refl
+  option-is (some _) none = refl
+  option-is (some x) (some y) = order_ends {0} _
+
+  abbrev derived_written : Written (Option V) → Written (Option V) → Ordering
+  derived_written x y =
+      and_then (nat_cmp x.time y.time)
+        (and_then (nat_cmp x.site y.site) (and_then (derived_option x.value y.value) Equal))
+
+  written-is : (x y : Written (Option V)) → derived_written x y ≡ written_cmp (option_cmp V-Ord.cmp) x y
+  written-is x y =
+      ap (λ it. and_then (nat_cmp x.time y.time) (and_then (nat_cmp x.site y.site) it))
+        (order_ends {0} _ ∙ option-is x.value y.value)
+
+map-pushed : {A B : Type 0} (part : A → B) (xs : List A) (x : A) → map part (xs ++ [ x ]) ≡ map part xs ++ [ part x ]
+map-pushed _ [] _ = refl
+map-pushed part (first ∷ rest) x = ap (λ it. part first ∷ it) (map-pushed part rest x)
+
+-- The loop of `changed_by` pushes the key of an entry that alters what its reader sees.
+goes-on : {K V : Type 0} (key_cmp : K → K → Ordering) (value_cmp : V → V → Ordering) (state rest : State K V)
+    (first : K × Written (Option V))
+    → changed key_cmp value_cmp state (first ∷ rest)
+      ≡ cond (alters key_cmp value_cmp (lookup (key_cmp first.0) state) first.1) [ first.0 ] []
+        ++ changed key_cmp value_cmp state rest
+goes-on {K = K} {V = V} key_cmp value_cmp state rest first =
+    by_test (alters key_cmp value_cmp (lookup (key_cmp first.0) state) first.1)
+  where
+    left : List (K × Written (Option V))
+    left = kept (λ it. alters key_cmp value_cmp (lookup (key_cmp it.0) state) it.1) rest
+
+    by_test : (passes : Bool)
+        → keys (cond passes (first ∷ left) left) ≡ cond passes [ first.0 ] [] ++ keys left
+    by_test true = refl
+    by_test false = refl
+
+pub lww_map-impl-Merge-for-LwwMap-K-V-merge-loop-key-preserved {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → lww_map-impl-Merge-for-LwwMap-K-V-merge-loop-key-preserved-goal {𝓁}
+lww_map-impl-Merge-for-LwwMap-K-V-merge-loop-key-preserved g known =
+    let order : known.cmp.result ≡ derived_written g.V.Value g.V-PartialEq g.V-Eq g.V-PartialOrd g.V-Ord
+          known.in-Some.field-0.1.now known.in-Some-get.field-0.now =
+      known.cmp.ensures.value in
+    let left : known.loop-key.key-iterator.left
+          ≡ (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) ∷ known.borrow-next.new.left =
+      grind (auto, known.next.ensures.value, known.in-Some.is) in
+    let exact : IsExact known.borrow-next.new =
+      grind (auto, known.next.ensures.value, known.in-Some.is, known.loop-key.invariant) in
+    let key = known.in-Some.field-0.0.now in
+    let theirs = known.in-Some.field-0.1.now in
+    let ours = known.in-Some-get.field-0.now in
+    let found : lookup (g.K-Ord.cmp key) known.loop-key.self-entries ≡ some ours =
+      sym known.get.ensures.value ∙ ap seen known.in-Some-get.is in
+    let loses : written_cmp (option_cmp g.V-Ord.cmp) theirs ours ≡ Less =
+      sym (written-is g.V.Value g.V-PartialEq g.V-Eq g.V-PartialOrd g.V-Ord theirs ours) ∙ sym order
+        ∙ grind (auto, known.eq.ensures.value, known.if-eq.is) in
+    let same : stored g.K-Ord.cmp key (newer g.K-Ord.cmp g.V-Ord.cmp (lookup (g.K-Ord.cmp key) known.loop-key.self-entries) theirs)
+          known.loop-key.self-entries ≡ known.loop-key.self-entries =
+      ap (λ it. stored g.K-Ord.cmp key it known.loop-key.self-entries)
+          (ap (λ it. newer g.K-Ord.cmp g.V-Ord.cmp it theirs) found ∙ ap (λ it. cond (is_lt (some it)) ours theirs) loses)
+        ∙ stored-again (g.K-Ord.cmp key) (some (key, ours)) ours known.loop-key.self-entries found in
+    (ap (λ it. joined g.K-Ord.cmp g.V-Ord.cmp it known.borrow-next.new.left) (sym same)
+        ∙ ap (joined g.K-Ord.cmp g.V-Ord.cmp known.loop-key.self-entries) (sym left)
+        ∙ known.loop-key.invariant.0,
+      known.loop-key.invariant.1, exact)
+
+pub lww_map-impl-Merge-for-LwwMap-K-V-merge-loop-key-preserved-2 {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → lww_map-impl-Merge-for-LwwMap-K-V-merge-loop-key-preserved-2-goal {𝓁}
+lww_map-impl-Merge-for-LwwMap-K-V-merge-loop-key-preserved-2 g known =
+    let left : known.loop-key.key-iterator.left
+          ≡ (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) ∷ known.borrow-next.new.left =
+      grind (auto, known.next.ensures.value, known.in-Some.is) in
+    let exact : IsExact known.borrow-next.new =
+      grind (auto, known.next.ensures.value, known.in-Some.is, known.loop-key.invariant) in
+    let key = known.in-Some.field-0.0.now in
+    let theirs = known.in-Some.field-0.1.now in
+    let key_is : known.clone.result ≡ known.in-Some.field-0.0.now =
+      g.K-Clone-exact (Unit {𝓁}) _ _ known.clone.ensures.value in
+    let written : known.clone-2.result ≡ known.in-Some.field-0.1.now =
+      known.clone-2.ensures.value.1 λ _ _ it. it.1 (g.V-Clone-exact (Unit {𝓁})) in
+    let after : known.borrow-insert.new ≡ stored g.K-Ord.cmp key theirs known.loop-key.self-entries =
+      known.insert.ensures.value.1.1
+        ∙ ap (λ it. stored g.K-Ord.cmp it known.clone-2.result known.loop-key.self-entries) key_is
+        ∙ ap (λ it. stored g.K-Ord.cmp key it known.loop-key.self-entries) written in
+    let wins : newer g.K-Ord.cmp g.V-Ord.cmp (lookup (g.K-Ord.cmp key) known.loop-key.self-entries) theirs ≡ theirs =
+      elim known.not-in-Some.branch [
+        | inl way ↦ ap (λ it. newer g.K-Ord.cmp g.V-Ord.cmp it theirs) (sym known.get.ensures.value ∙ ap seen way.in-None.is)
+        | inr way ↦
+            let ours = way.in-Some-get.field-0.now in
+            let order : way.cmp.result ≡ derived_written g.V.Value g.V-PartialEq g.V-Eq g.V-PartialOrd g.V-Ord theirs ours =
+              way.cmp.ensures.value in
+            let not_less : is_lt (some (written_cmp (option_cmp g.V-Ord.cmp) theirs ours)) ≡ false =
+              ap (λ it. is_lt (some it))
+                  (sym (written-is g.V.Value g.V-PartialEq g.V-Eq g.V-PartialOrd g.V-Ord theirs ours) ∙ sym order)
+                ∙ grind (auto, way.eq.ensures.value, way.if-eq.is) in
+            ap (λ it. newer g.K-Ord.cmp g.V-Ord.cmp it theirs) (sym known.get.ensures.value ∙ ap seen way.in-Some-get.is)
+              ∙ ap (λ it. cond it ours theirs) not_less
+      ] in
+    (ap (λ it. joined g.K-Ord.cmp g.V-Ord.cmp it known.borrow-next.new.left)
+          (after ∙ ap (λ it. stored g.K-Ord.cmp key it known.loop-key.self-entries) (sym wins))
+        ∙ ap (joined g.K-Ord.cmp g.V-Ord.cmp known.loop-key.self-entries) (sym left)
+        ∙ known.loop-key.invariant.0,
+      known.insert.ensures.value.1.0.1.ascends, exact)
+
+pub lww_map-impl-LwwMap-K-V-changed_by-returns {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → lww_map-impl-LwwMap-K-V-changed_by-returns-goal {𝓁}
+lww_map-impl-LwwMap-K-V-changed_by-returns g known =
+    let all : map (λ key. key.now) known.loop-key.changed
+          ≡ changed g.K-Ord.cmp g.V-Ord.cmp known.args.self.now known.args.other.now =
+      grind (auto, append-nil, known.loop-key.invariant, known.next.ensures.value, known.in-None-next.is) in
+    subst (AreChanged g.K-Ord.cmp g.V-Ord.cmp known.args.self.now known.args.other.now) (sym all)
+      (are-changed g.K-Ord.total g.K-Element.exact g.V-Ord.total g.V-Element.exact known.args.self.now
+        known.args.other.now (subst (valid g.K-Ord.cmp) (sym known.fields_of-self.is) known.keys_ascend.ensures.value)
+        (subst (valid g.K-Ord.cmp) (sym known.fields_of-other.is) known.iter.ensures.valid.ascends))
+
+
+pub lww_map-impl-Replica-LwwMap-K-V-write-returns-clause-outcome {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → lww_map-impl-Replica-LwwMap-K-V-write-returns-clause-outcome-goal {𝓁}
+lww_map-impl-Replica-LwwMap-K-V-write-returns-clause-outcome g known =
+    let state = known.fields_of-self-state.entries in
+    let written = next known.args.self.old.id known.args.value known.args.now
+      (lookup (g.K-Ord.cmp known.args.key) state) in
+    let done = writes g.K-Ord.total g.K-Element.exact g.V-Ord.total g.V-Element.exact known.args.key known.args.value
+      known.args.self.old.id known.args.now state known.keys_ascend.ensures.value in
+    let same_key : known.clone.result ≡ known.args.key =
+      g.K-Clone-exact (Unit {𝓁}) _ _ known.clone.ensures.value in
+    let made : Written (Option g.V.Value) =
+      record { time = known.match-get.time; site = known.fields_of-self.id; value = known.args.value } in
+    let made_is : made ≡ written =
+      elim known.match-get.branch [
+        | inl way ↦ 
+            let last = way.in-Some.field-0.now in
+            let last_is : lookup (g.K-Ord.cmp known.args.key) state ≡ some last =
+              sym known.get.ensures.value ∙ ap seen way.in-Some.is in
+            let next_is : way.in-Some-checked_add.field-0 ≡ suc last.time =
+              grind (auto, way.checked_add-next.ensures.value, way.in-Some-checked_add.is, way.fields_of-last.is) in
+            let time_is : known.match-get.time ≡ max known.args.now (suc last.time) =
+              way.time-is ∙ way.max-time.ensures.value ∙ ap (max known.args.now) next_is in
+            ap (λ it. record { time = it; site = known.fields_of-self.id; value = known.args.value }) time_is
+              ∙ ap (λ it. next known.fields_of-self.id known.args.value known.args.now it) (sym last_is)
+              ∙ ap (λ it. next it.id known.args.value known.args.now (lookup (g.K-Ord.cmp known.args.key) state))
+                  (sym known.fields_of-self.is)
+        | inr way ↦ 
+            ap (λ it. record { time = it; site = known.fields_of-self.id; value = known.args.value }) way.time-is
+              ∙ ap (λ it. next known.fields_of-self.id known.args.value known.args.now it)
+                  (sym (sym known.get.ensures.value ∙ ap seen way.in-None-get.is))
+              ∙ ap (λ it. next it.id known.args.value known.args.now (lookup (g.K-Ord.cmp known.args.key) state))
+                  (sym known.fields_of-self.is)
+      ] in
+    let same_written : known.clone-2.result ≡ written =
+      known.clone-2.ensures.value.1 (λ _ _ it. it.1 (g.V-Clone-exact (Unit {𝓁}))) ∙ made_is in
+    let state_is : known.args.self.old.state ≡ state =
+      ap (λ it. it.state) known.fields_of-self.is ∙ known.fields_of-self-state.is in
+    let change_is : known.borrow-insert.new ≡ [ (known.args.key, written) ] =
+      known.insert.ensures.value.1.1
+        ∙ ap (stored g.K-Ord.cmp known.clone.result known.clone-2.result)
+            (sym known.fields_of-change.is ∙ known.new-change.ensures.value)
+        ∙ (λ i. [ (same_key i, same_written i) ]) in
+    let new_is : known.args.self.new.state ≡ stored g.K-Ord.cmp known.args.key written state =
+      ap (λ it. it.state) known.end-self
+        ∙ known.insert-2.ensures.value.1.1
+        ∙ ap (λ it. stored g.K-Ord.cmp known.args.key it state) made_is in
+    let whole : (old change new : State g.K.Value g.V.Value)
+          → old ≡ state → change ≡ [ (known.args.key, written) ]
+          → new ≡ stored g.K-Ord.cmp known.args.key written state
+          → Writes g.K-Ord.cmp g.V-Ord.cmp known.args.key known.args.value known.args.self.old.id known.args.now old change new =
+      λ old change new p q r.
+        subst {A = State g.K.Value g.V.Value × State g.K.Value g.V.Value × State g.K.Value g.V.Value}
+          (λ it. Writes g.K-Ord.cmp g.V-Ord.cmp known.args.key known.args.value known.args.self.old.id known.args.now
+            it.0 it.1 it.2) (λ i. (sym p i, sym q i, sym r i)) done in
+    whole _ _ _ state_is change_is new_is
+
+pub lww_map-impl-LwwMap-K-V-changed_by-loop-key-preserved {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → lww_map-impl-LwwMap-K-V-changed_by-loop-key-preserved-goal {𝓁}
+lww_map-impl-LwwMap-K-V-changed_by-loop-key-preserved g known =
+    let key = known.in-Some.field-0.0.now in
+    let theirs = known.in-Some.field-0.1.now in
+    let ours = lookup (g.K-Ord.cmp key) known.args.self.now in
+    let left : known.loop-key.key-iterator.left ≡ (key, theirs) ∷ known.borrow-next.new.left =
+      grind (auto, known.next.ensures.value, known.in-Some.is) in
+    let exact : IsExact known.borrow-next.new =
+      grind (auto, known.next.ensures.value, known.in-Some.is, known.loop-key.invariant) in
+    let found : ours ≡ seen known.get.result =
+      ap (lookup (g.K-Ord.cmp key)) known.fields_of-self.is ∙ sym known.get.ensures.value in
+    let tells : known.match-get.alters ≡ alters g.K-Ord.cmp g.V-Ord.cmp ours theirs =
+      elim known.match-get.branch [
+        | inl way ↦ 
+            let mine : known.match-get.alters ≡ alters g.K-Ord.cmp g.V-Ord.cmp (some way.in-Some-get.field-0.now) theirs =
+              let mine_now = way.in-Some-get.field-0.now in
+              let order : way.cmp.result ≡ written_cmp (option_cmp g.V-Ord.cmp) mine_now theirs =
+                way.cmp.ensures.value
+                  ∙ written-is g.V.Value g.V-PartialEq g.V-Eq g.V-PartialOrd g.V-Ord mine_now theirs in
+              let values : derived_option g.V.Value g.V-PartialEq g.V-Eq g.V-PartialOrd g.V-Ord way.fields_of-ours.value
+                    known.fields_of-theirs.value ≡ option_cmp g.V-Ord.cmp mine_now.value theirs.value =
+                option-is g.V.Value g.V-PartialEq g.V-Eq g.V-PartialOrd g.V-Ord _ _
+                  ∙ (λ i. option_cmp g.V-Ord.cmp (sym way.fields_of-ours.is i).value (sym known.fields_of-theirs.is i).value) in
+              let less : way.eq.result ≡ is_lt (some (written_cmp (option_cmp g.V-Ord.cmp) mine_now theirs)) =
+                (let test : way.eq.result ≡ is_lt (some way.cmp.result) = grind (auto, way.eq.ensures.value) in test) ∙ ap (λ it. is_lt (some it)) order in
+              way.alters-is ∙ elim way.after-if-eq.branch [
+                | inl passes ↦
+                    let differs : not (is_eq passes.cmp-then-eq.result) ≡ true =
+                      grind (auto, passes.eq-then-eq.ensures.value, passes.if-not-eq.is) in
+                    passes.alters-is
+                      ∙ sym ((λ i. (sym less ∙ passes.if-eq.is) i
+                          && not (is_eq ((sym values ∙ sym passes.cmp-then-eq.ensures.value) i))) ∙ differs)
+                | inr fails ↦ fails.alters-is ∙ elim fails.not-then-eq.branch [
+                    | inl early ↦ sym (ap (λ it. it && not (is_eq (option_cmp g.V-Ord.cmp mine_now.value theirs.value)))
+                        (sym less ∙ early.if-eq.is))
+                    | inr late ↦
+                        let ties : not (is_eq late.cmp-then-eq.result) ≡ false =
+                          grind (auto, late.eq-then-eq.ensures.value, late.if-not-eq.is) in
+                        sym ((λ i. (sym less ∙ late.if-eq.is) i
+                          && not (is_eq ((sym values ∙ sym late.cmp-then-eq.ensures.value) i))) ∙ ties)
+                  ]
+              ] in
+            mine ∙ ap (λ it. alters g.K-Ord.cmp g.V-Ord.cmp it theirs) (sym (found ∙ ap seen way.in-Some-get.is))
+        | inr way ↦ 
+            let value_is : way.is_some-alters.result ≡ is_some theirs.value =
+              grind (auto, way.is_some-alters.ensures.value, known.fields_of-theirs.is) in
+            way.alters-is ∙ value_is
+              ∙ ap (λ it. alters g.K-Ord.cmp g.V-Ord.cmp it theirs) (sym (found ∙ ap seen way.in-None.is))
+      ] in
+    let rest = changed g.K-Ord.cmp g.V-Ord.cmp known.args.self.now known.borrow-next.new.left in
+    let before = map (λ key. key.now) known.loop-key.changed in
+    let grows : map (λ key. key.now) known.if-alters.changed
+          ≡ before ++ cond known.match-get.alters [ key ] [] = 
+      elim known.if-alters.branch [
+        | inl way ↦
+            ap (map λ it. it.now) (way.changed-is ∙ way.push.ensures.value)
+              ∙ map-pushed (λ it. it.now) known.loop-key.changed known.in-Some.field-0.0
+              ∙ ap (λ it. before ++ cond it [ key ] []) (sym way.if-alters.is)
+        | inr way ↦
+            ap (map λ it. it.now) way.changed-is
+              ∙ sym (append-nil before)
+              ∙ ap (λ it. before ++ cond it [ key ] []) (sym way.if-alters.is)
+      ] in
+    (ap (λ it. it ++ rest) (grows ∙ ap (λ it. before ++ cond it [ key ] []) tells)
+      ∙ append_assoc before _ rest
+      ∙ ap (λ it. before ++ it) (sym (goes-on g.K-Ord.cmp g.V-Ord.cmp known.args.self.now known.borrow-next.new.left (key, theirs)))
+      ∙ ap (λ it. before ++ changed g.K-Ord.cmp g.V-Ord.cmp known.args.self.now it) (sym left)
+      ∙ known.loop-key.invariant.0, exact)

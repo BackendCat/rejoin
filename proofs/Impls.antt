@@ -8,9 +8,11 @@ use Rattle.rejoin.specs.Counts as counts
 use Rattle.rejoin.specs.Lemmas.Counts as counts_lemmas
 from Rattle.rejoin.specs.Lemmas.Exact use
     IsExact, bool_exact, dot-exact, dot_cmp, nat_exact, pair-exact, pair_cmp
+use Rattle.rejoin.specs.Lemmas.LwwMap as map_lemmas
 use Rattle.rejoin.specs.Lemmas.OrSet as set_lemmas
 use Rattle.rejoin.specs.Lemmas.PnCounter as pn_lemmas
 use Rattle.rejoin.specs.Lemmas.Register as register_lemmas
+use Rattle.rejoin.specs.LwwMap as lww_map
 use Rattle.rejoin.specs.OrSet as or_set
 use Rattle.rejoin.specs.PnCounter as pn_counter
 use Rattle.rejoin.specs.Register as register
@@ -83,3 +85,23 @@ mod _ {𝓁} (T : Type 0) (T-PartialEq : core.cmp-PartialEq-Members {𝓁} T)
   pub or_set-impl-Merge-for-OrSet-T-laws :
       IsSemilattice (or_set.IsValid T-Ord.cmp) (or_set.joined T-Ord.cmp)
   or_set-impl-Merge-for-OrSet-T-laws = set_lemmas.laws T-Ord.total T-Element.exact
+
+mod _ {𝓁} (K V : Type 0) (K-PartialEq : core.cmp-PartialEq-Members {𝓁} K)
+    (K-Eq : core.cmp-Eq-Members {𝓁} K K-PartialEq)
+    (K-PartialOrd : core.cmp-PartialOrd-Members {𝓁} K K-PartialEq)
+    (K-Ord : core.cmp-Ord-Members {𝓁} K K-PartialEq K-Eq K-PartialOrd)
+    (K-Clone : core.clone-Clone-Members {𝓁} K) (K-ExactClone : core.clone-ExactClone-Members {𝓁} K)
+    (K-Element : declared.merge-Element-Members {𝓁} K K-PartialEq K-Eq K-PartialOrd K-Ord K-Clone
+      K-ExactClone)
+    (K-Drop : core.ops-Drop-Members {𝓁, 𝓁} K) (V-PartialEq : core.cmp-PartialEq-Members {𝓁} V)
+    (V-Eq : core.cmp-Eq-Members {𝓁} V V-PartialEq)
+    (V-PartialOrd : core.cmp-PartialOrd-Members {𝓁} V V-PartialEq)
+    (V-Ord : core.cmp-Ord-Members {𝓁} V V-PartialEq V-Eq V-PartialOrd)
+    (V-Clone : core.clone-Clone-Members {𝓁} V) (V-ExactClone : core.clone-ExactClone-Members {𝓁} V)
+    (V-Element : declared.merge-Element-Members {𝓁} V V-PartialEq V-Eq V-PartialOrd V-Ord V-Clone
+      V-ExactClone)
+    (V-Drop : core.ops-Drop-Members {𝓁, 𝓁} V) where
+  pub lww_map-impl-Merge-for-LwwMap-K-V-laws :
+      IsSemilattice (lww_map.valid K-Ord.cmp) (lww_map.joined K-Ord.cmp V-Ord.cmp)
+  lww_map-impl-Merge-for-LwwMap-K-V-laws =
+      map_lemmas.laws K-Ord.total K-Element.exact V-Ord.total V-Element.exact

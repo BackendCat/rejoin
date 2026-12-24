@@ -3,10 +3,10 @@
 from Prim.Native.Nat use max, ℕ
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, greatest, is_eq, is_lt
 from Rattle.rejoin.specs.OrSet use kept
-from Rattle.rejoin.specs.Register use Written, next, written_cmp
+from Rattle.rejoin.specs.Register use Written, is_last, next, written_cmp
 from Rattle.rejoin.specs.Semilattice use Among
 from Rattle.std.specs.Collections.BTree use Ascends, BTreeMap, Each, altered, is_some, keys, lookup
-from std.Bool use Bool, not, ◌&&◌
+from std.Bool use Bool, not, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌↔◌, ◌≢◌
 from std.Option use Option, none, some
@@ -49,6 +49,10 @@ mod _ {K V : Type 0} (key_cmp : K → K → Ordering) where
 
   abbrev pub stored : K → Written (Option V) → State K V → State K V
   stored key written = altered (key_cmp key) (some (key, written)) (some written)
+
+  -- No later time of this key fits in a `u64`.
+  abbrev pub IsLast : K → State K V → Type 0
+  IsLast key state = is_last (lookup (key_cmp key) state) ≡ true
 
 mod _ {K V : Type 0} (key_cmp : K → K → Ordering) (value_cmp : V → V → Ordering) where
   -- The later of a key's write here, if it has one, and one from elsewhere.

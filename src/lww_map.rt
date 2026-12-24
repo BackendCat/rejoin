@@ -1,0 +1,167 @@
+//! A map that keeps the last write of each key, for settings, titles and flags.
+
+use std::clone::ExactClone;
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::marker::Model;
+
+use crate::merge::{Element, Merge};
+use crate::register::Written;
+use crate::replica::{Overflow, Replica};
+
+ghost { from std.List use map };
+
+/// Holds the last write that it has seen of each key. A removal is a write of `None`, so a key that was ever used
+/// keeps an entry: without one, an older write could come back.
+#[derive(Clone, Drop, PartialEq, Eq)]
+#[keyed_by(Ord)]
+pub struct LwwMap<K: Ord + ExactClone, V> {
+    entries: BTreeMap<K, Written<Option<V>>>,
+}
+
+impl<K: Ord + ExactClone, V> Model for LwwMap<K, V> {
+    ghost Value = { specs.lww_map.State K V };
+    ghost LwwMap = { λ entries. entries };
+}
+
+impl<K: Element + Drop, V: Element + Drop> LwwMap<K, V> {
+    pub fn new() -> LwwMap<K, V>
+        ensures { result ≡ [] }
+    {
+        LwwMap { entries: BTreeMap::new() }
+    }
+
+    /// `None` for a key that was never set, and for one whose last write removed it.
+    pub fn get(&self, key: &K) -> Option<&V>
+        ensures {
+            elim result [ Some value ↦ Some value.now | None ↦ None ] ≡ specs.lww_map.get K-Ord.cmp key.now self.now
+        }
+    {
+        self.entries.get(key)?.value.as_ref()
+    }
+
+    /// The last write of every key that was ever used, in order. One whose value is `None` is a removal.
+    pub fn entries(&self) -> &BTreeMap<K, Written<Option<V>>>
+        ensures { result.now ≡ self.now }
+        ensures is_valid { specs.lww_map.valid K-Ord.cmp self.now }
+    {
+        keys_ascend(&self.entries);
+        &self.entries
+    }
+
+    /// The greatest time of all writes. One that is far ahead of your clock came from a clock that is, and wins until
+    /// then: look at a state from elsewhere before you merge it.
+    pub fn newest_time(&self) -> Option<u64>
+        ensures { result ≡ specs.lww_map.newest_time self.now }
+    {
+        let mut newest = None;
+        for (_, written) in self.entries.iter() {
+            newest = newest.max(Some(written.time));
+        }
+        newest
+    }
+
+    /// The keys that `get` answers differently once `other` is merged, in order. Ask before the merge.
+    pub fn changed_by<'a>(&self, other: &'a LwwMap<K, V>) -> Vec<&'a K>
+        ensures {
+            specs.lww_map.AreChanged K-Ord.cmp V-Ord.cmp self.now other.now (map (λ key. key.now) result)
+        }
+    {
+        keys_ascend(&self.entries);
+        let mut changed = Vec::new();
+        for (key, theirs) in other.entries.iter() {
+            let alters = match self.entries.get(key) {
+                Some(ours) => ours.cmp(theirs) == Ordering::Less && ours.value.cmp(&theirs.value) != Ordering::Equal,
+                None => theirs.value.is_some(),
+            };
+            if alters {
+                changed.push(key);
+            }
+        }
+        changed
+    }
+}
+
+impl<K: Element + Drop, V: Element + Drop> Merge for LwwMap<K, V> {
+    ghost valid = { specs.lww_map.valid K-Ord.cmp };
+    ghost join = { specs.lww_map.joined K-Ord.cmp V-Ord.cmp };
+
+    fn merge(&mut self, other: &LwwMap<K, V>) {
+        // `other` may be empty, and then the loop calls nothing on `self`.
+        keys_ascend(&self.entries);
+        for (key, theirs) in other.entries.iter() {
+            if let Some(ours) = self.entries.get(key)
+                && theirs.cmp(ours) == Ordering::Less
+            {
+                continue;
+            }
+            self.entries.insert(key.clone(), theirs.clone());
+        }
+    }
+}
+
+impl<K: Element + Drop, V: Element + Drop> Replica<LwwMap<K, V>> {
+    /// Returns the change, a map of this one write, to send in place of the whole. `now` is this site's clock. The write
+    /// is later than every one of the key that this site has seen, also if the clock went back. If no later time fits,
+    /// the key and the value are dropped.
+    pub fn set(&mut self, key: K, value: V, now: u64) -> Result<LwwMap<K, V>, Overflow>
+        ensures outcome {
+            elim result [
+                | Ok change ↦
+                    specs.lww_map.Writes K-Ord.cmp V-Ord.cmp key (Some value) self.old.id now self.old.state change
+                      self.new.state
+                | Err _ ↦ specs.lww_map.IsLast K-Ord.cmp key self.old.state × (self.new ≡ self.old)
+            ]
+        }
+        ensures id { self.new.id ≡ self.old.id }
+    {
+        self.write(key, Some(value), now)
+    }
+
+    /// As `set`, but the key then reads as absent. It is a write also if the key was never set: another site may have
+    /// set it, and the later of the two wins.
+    pub fn remove(&mut self, key: K, now: u64) -> Result<LwwMap<K, V>, Overflow>
+        ensures outcome {
+            elim result [
+                | Ok change ↦
+                    specs.lww_map.Writes K-Ord.cmp V-Ord.cmp key None self.old.id now self.old.state change self.new.state
+                | Err _ ↦ specs.lww_map.IsLast K-Ord.cmp key self.old.state × (self.new ≡ self.old)
+            ]
+        }
+        ensures id { self.new.id ≡ self.old.id }
+    {
+        self.write(key, None, now)
+    }
+
+    fn write(&mut self, key: K, value: Option<V>, now: u64) -> Result<LwwMap<K, V>, Overflow>
+        ensures outcome {
+            elim result [
+                | Ok change ↦
+                    specs.lww_map.Writes K-Ord.cmp V-Ord.cmp key value self.old.id now self.old.state change self.new.state
+                | Err _ ↦ specs.lww_map.IsLast K-Ord.cmp key self.old.state × (self.new ≡ self.old)
+            ]
+        }
+        ensures id { self.new.id ≡ self.old.id }
+    {
+        keys_ascend(&self.state.entries);
+        let time = match self.state.entries.get(&key) {
+            Some(last) => {
+                let Some(next) = last.time.checked_add(1) else { return Err(Overflow) };
+                now.max(next)
+            }
+            None => now,
+        };
+        let written = Written { time, site: self.id, value };
+        let mut change = LwwMap::new();
+        change.entries.insert(key.clone(), written.clone());
+        self.state.entries.insert(key, written);
+        Ok(change)
+    }
+}
+
+/// The keys of every map ascend, but a proof learns that only from a call.
+fn keys_ascend<K: Element + Drop, V: Element + Drop>(entries: &BTreeMap<K, Written<Option<V>>>)
+    ensures { specs.lww_map.valid K-Ord.cmp entries.now }
+{
+    entries.len();
+}

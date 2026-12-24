@@ -5,6 +5,7 @@
 
 mod counter;
 mod counts;
+mod lww_map;
 mod merge;
 mod or_set;
 mod register;
@@ -13,6 +14,7 @@ mod replica;
 mod tests;
 
 pub use counter::{GCounter, PnCounter};
+pub use lww_map::LwwMap;
 pub use merge::{Element, Merge};
 pub use or_set::{Dot, Entry, OrSet};
 pub use register::{LwwRegister, Written};

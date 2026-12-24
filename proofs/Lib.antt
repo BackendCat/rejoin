@@ -6,6 +6,7 @@ from Rattle.rejoin.specs.Lemmas.Counts use
     greatest-is-max, increments, share-brings, share-valid, total-fits
 from std.List use append-nil, append_assoc
 pub mod Sets
+pub mod LwwMap
 pub mod OrSet
 
 pub ruleset default_tactic =

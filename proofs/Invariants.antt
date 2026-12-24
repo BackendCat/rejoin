@@ -3,11 +3,13 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Traits.Iterator.Counted use IsExact
 from Rattle.rejoin.crate.given use
-    counts-merge_counts-given, counts-total-given, or_set-are_covered-given,
+    counts-merge_counts-given, counts-total-given, lww_map-impl-LwwMap-K-V-changed_by-given,
+    lww_map-impl-LwwMap-K-V-newest_time-given, lww_map-impl-Merge-for-LwwMap-K-V-merge-given, or_set-are_covered-given,
     or_set-entries_of-given, or_set-insert_unseen-given,
     or_set-remove_all-given, or_set-removed_there-given
 from Rattle.rejoin.crate.proofs.Sets use run_of, unkeyed
 from Rattle.rejoin.specs.Counts use joined, total, valid
+use Rattle.rejoin.specs.LwwMap as lww_map
 from Rattle.rejoin.specs.OrSet use
     AreCovered, arrived, entries_of, entry_cmp, removed_there, taken_out
 from Rattle.std.contracts use
@@ -15,7 +17,7 @@ from Rattle.std.contracts use
     collections-btree_map-BTreeMap-read-Hidden,
     collections-btree_set-BTreeSet-kept_invariants-Hidden,
     collections-btree_set-BTreeSet-read-Hidden
-from std.List use ◌++◌
+from std.List use map, ◌++◌
 from std.Logic use ◌↔◌
 from std.Path use ◌≡◌
 
@@ -95,4 +97,40 @@ or_set-insert_unseen g = record {
       (arrived g.T-Ord.cmp now.context.now now.entries.old (unkeyed now.entry-iterator.left)
         ≡ arrived g.T-Ord.cmp now.context.now now.args.entries.old now.others.now)
       × IsExact now.entry-iterator;
+}
+
+abbrev pub lww_map-impl-LwwMap-K-V-newest_time {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → lww_map-impl-LwwMap-K-V-newest_time-given {𝓁, _} g
+lww_map-impl-LwwMap-K-V-newest_time g = record {
+  loop-written = λ now.
+      (lww_map.later now.newest (lww_map.newest_time now.written-iterator.left)
+        ≡ lww_map.newest_time now.self.now)
+      × IsExact now.written-iterator;
+}
+
+abbrev pub lww_map-impl-LwwMap-K-V-changed_by {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → lww_map-impl-LwwMap-K-V-changed_by-given {𝓁, _} g
+lww_map-impl-LwwMap-K-V-changed_by g = record {
+  loop-key = λ now.
+      (map (λ key. key.now) now.changed
+          ++ lww_map.changed g.K-Ord.cmp g.V-Ord.cmp now.self.now now.key-iterator.left
+        ≡ lww_map.changed g.K-Ord.cmp g.V-Ord.cmp now.self.now now.other.now)
+      × IsExact now.key-iterator;
+}
+
+-- What is left to merge gives, from here, what the whole gave at the start.
+abbrev pub lww_map-impl-Merge-for-LwwMap-K-V-merge {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → lww_map-impl-Merge-for-LwwMap-K-V-merge-given {𝓁, _} g
+lww_map-impl-Merge-for-LwwMap-K-V-merge g = record {
+  loop-key = λ now.
+      (lww_map.joined g.K-Ord.cmp g.V-Ord.cmp now.self.old now.key-iterator.left
+        ≡ lww_map.joined g.K-Ord.cmp g.V-Ord.cmp now.args.self.old now.other.now)
+      × lww_map.valid g.K-Ord.cmp now.self.old
+      × IsExact now.key-iterator;
 }
