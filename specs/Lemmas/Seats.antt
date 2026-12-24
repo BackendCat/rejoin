@@ -1,0 +1,508 @@
+-- How a new seat and a later seat of an item change what the seats of a list show.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped, nat_total, then_total, total_on
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering, is_eq, is_lt
+from Rattle.rejoin.specs.Greatest use better, joined, raised
+from Rattle.rejoin.specs.Lemmas.Entries use each-weaker
+from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp
+from Rattle.rejoin.specs.Lemmas.Place use AreApart, always-tied, between-them, place-total
+from Rattle.rejoin.specs.Lemmas.Stored use each-append, each-front
+from Rattle.rejoin.specs.List use Seat, Seats, first_after, gathered, last_of, latest, place_before, seat_cmp
+use Rattle.rejoin.specs.List as list
+from Rattle.rejoin.specs.OrSet use Dot
+from Rattle.rejoin.specs.Place use Place, between, is_after, is_before, place_cmp
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, keyed, lookup, put
+from native.Bool use ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub dot-total : IsTotalOrder dot_cmp
+dot-total =
+    then_total (total_on (λ it. it.site) nat_total) (then_total (total_on (λ it. it.count) nat_total) always-tied)
+
+-- ---- Putting a new key where it belongs
+
+abbrev pub StartsAbove : {K V : Type 0} → (K → K → Ordering) → K → List (K × V) → Type 0
+StartsAbove _ _ [] = Unit {0}
+StartsAbove cmp key (first ∷ _) = cmp key first.0 ≡ Less
+
+raised-between : {K V : Type 0} {key_cmp : K → K → Ordering} {value_cmp : V → V → Ordering}
+    (key : K) (value : V) (before after : List (K × V))
+    → Each (λ (it : K × V). key_cmp key it.0 ≡ Greater) before
+    → StartsAbove key_cmp key after
+    → raised key_cmp value_cmp key value (before ++ after) ≡ before ++ (key, value) ∷ after
+raised-between {K = K} {V = V} {key_cmp = key_cmp} {value_cmp = value_cmp} key value before after lower higher =
+    ap (λ it. altered (key_cmp key) (some (key, best it)) (some (best it)) (before ++ after)) (missing before after lower higher)
+    ∙ goes_in before after lower higher
+  where
+    best : Option V → V
+    best found = better key_cmp value_cmp found value
+
+    missing : (before after : List (K × V))
+        → Each (λ (it : K × V). key_cmp key it.0 ≡ Greater) before
+        → StartsAbove key_cmp key after
+        → lookup (key_cmp key) (before ++ after) ≡ none
+    missing [] [] _ _ = refl
+    missing [] (_ ∷ _) _ is = rw is
+    missing (_ ∷ rest) after lower higher = rw lower.0 (missing rest after lower.1 higher)
+
+    goes_in : (before after : List (K × V))
+        → Each (λ (it : K × V). key_cmp key it.0 ≡ Greater) before
+        → StartsAbove key_cmp key after
+        → altered (key_cmp key) (some (key, value)) (some value) (before ++ after) ≡ before ++ (key, value) ∷ after
+    goes_in [] [] _ _ = refl
+    goes_in [] (_ ∷ _) _ is = rw is
+    goes_in (first ∷ rest) after lower higher = rw lower.0 (ap (λ it. first ∷ it) (goes_in rest after lower.1 higher))
+
+-- ---- Cutting the seats at an index
+
+abbrev pub up_to : Option Place → Seats → Seats
+up_to _ [] = []
+up_to low (first ∷ rest) = cond (is_after low first.0) [] (first ∷ up_to low rest)
+
+abbrev pub above : Option Place → Seats → Seats
+above _ [] = []
+above low (first ∷ rest) = cond (is_after low first.0) (first ∷ rest) (above low rest)
+
+two-parts : (low : Option Place) (seats : Seats) → up_to low seats ++ above low seats ≡ seats
+two-parts _ [] = refl
+two-parts low (first ∷ rest) = by_test (is_after low first.0) (two-parts low rest)
+  where
+    by_test : (after : Bool)
+        → up_to low rest ++ above low rest ≡ rest
+        → cond after [] (first ∷ up_to low rest) ++ cond after (first ∷ rest) (above low rest) ≡ first ∷ rest
+    by_test true _ = refl
+    by_test false later = ap (λ it. first ∷ it) later
+
+not-after : (low place : Place) → place_cmp place low ≡ Less → is_after (some low) place ≡ false
+not-after low place is = ap (λ it. is_lt (some it)) (flipped place-total {x = place} {y = low} is)
+
+is-after : (low place : Place) → place_cmp low place ≡ Less → is_after (some low) place ≡ true
+is-after _ _ is = ap (λ it. is_lt (some it)) is
+
+all-above : (low : Place) (seats : Seats)
+    → Each (λ (it : Place × Seat). place_cmp low it.0 ≡ Less) seats
+    → (up_to (some low) seats ≡ []) × (above (some low) seats ≡ seats)
+all-above _ [] _ = (refl, refl)
+all-above low (first ∷ rest) each =
+    let after = is-after low first.0 each.0 in
+    (ap (λ it. cond it [] (first ∷ up_to (some low) rest)) after,
+      ap (λ it. cond it (first ∷ rest) (above (some low) rest)) after)
+
+mod _ {A : Type 0} (look : Place × Seat → Option A) where
+  abbrev seen : Seats → List (Place × A)
+  seen = gathered look
+
+  -- The place that stands before an index is that of a seat.
+  names-a-seat : (Holds : Place → Type 0) (index : ℕ) (seats : Seats)
+      → Each (λ (it : Place × Seat). Holds it.0) seats
+      → index < length (seen seats)
+      → (place : Place) × (place_before (suc index) (seen seats) ≡ some place) × Holds place
+  names-a-seat _ _ [] _ fits = absurd (omega (fits))
+  names-a-seat Holds index (first ∷ rest) each fits = by_look (look first) index fits λ index. names-a-seat Holds index rest each.1
+    where
+      by_look : (found : Option A) (index : ℕ)
+          → index < length (put (keyed first.0 found) (seen rest))
+          → ((index : ℕ) → index < length (seen rest)
+            → (place : Place) × (place_before (suc index) (seen rest) ≡ some place) × Holds place)
+          → (place : Place) × (place_before (suc index) (put (keyed first.0 found) (seen rest)) ≡ some place) × Holds place
+      by_look none index fits later = later index fits
+      by_look (some _) zero _ _ = (first.0, refl, each.0)
+      by_look (some _) (suc index) fits later = later index (omega fits)
+
+  abbrev IsCut : (index : ℕ) → Seats → Type 0
+  IsCut index seats =
+      let low = place_before index (seen seats) in
+      (seen (up_to low seats) ≡ take index (seen seats)) × (seen (above low seats) ≡ drop index (seen seats))
+
+  cut : (index : ℕ) (seats : Seats)
+      → Ascends place_cmp seats
+      → index ≤ length (seen seats)
+      → IsCut index seats
+  cut zero [] _ _ = (refl, refl)
+  cut (suc _) [] _ fits = absurd (omega fits)
+  cut zero (_ ∷ _) _ _ = (refl, refl)
+  cut (suc index) (first ∷ rest) rises fits =
+      by_look (look first) index refl fits (λ index. cut index rest rises.1)
+        (λ index. names-a-seat (λ it. place_cmp first.0 it ≡ Less) index rest rises.0)
+    where
+      passed : (found : Option A) (low : Place)
+          → look first ≡ found
+          → place_cmp first.0 low ≡ Less
+          → (seen (up_to (some low) (first ∷ rest)) ≡ put (keyed first.0 found) (seen (up_to (some low) rest)))
+            × (seen (above (some low) (first ∷ rest)) ≡ seen (above (some low) rest))
+      passed found low is before =
+          let after = not-after low first.0 before in
+          (ap (λ it. seen (cond it [] (first ∷ up_to (some low) rest))) after
+              ∙ ap (λ it. put (keyed first.0 it) (seen (up_to (some low) rest))) is,
+            ap (λ it. seen (cond it (first ∷ rest) (above (some low) rest))) after)
+
+      -- Cutting right after the first seat.
+      at_first : (value : A) → look first ≡ some value
+          → (seen (up_to (some first.0) (first ∷ rest)) ≡ [ (first.0, value) ])
+            × (seen (above (some first.0) (first ∷ rest)) ≡ seen rest)
+      at_first value is =
+          let after : is_after (some first.0) first.0 ≡ false =
+            ap (λ it. is_lt (some it)) (equals_itself place-total first.0) in
+          let others = all-above first.0 rest rises.0 in
+          (ap (λ it. seen (cond it [] (first ∷ up_to (some first.0) rest))) after
+              ∙ ap (λ it. seen (first ∷ it)) others.0
+              ∙ ap (λ it. put (keyed first.0 it) []) is,
+            ap (λ it. seen (cond it (first ∷ rest) (above (some first.0) rest))) after ∙ ap seen others.1)
+
+      Cuts : (index : ℕ) (all : List (Place × A)) → Type 0
+      Cuts index all =
+          let low = place_before index all in
+          (seen (up_to low (first ∷ rest)) ≡ take index all) × (seen (above low (first ∷ rest)) ≡ drop index all)
+
+      by_look : (found : Option A) (index : ℕ)
+          → look first ≡ found
+          → suc index ≤ length (put (keyed first.0 found) (seen rest))
+          → ((index : ℕ) → index ≤ length (seen rest) → IsCut index rest)
+          → ((index : ℕ) → index < length (seen rest)
+            → (place : Place) × (place_before (suc index) (seen rest) ≡ some place) × (place_cmp first.0 place ≡ Less))
+          → Cuts (suc index) (put (keyed first.0 found) (seen rest))
+      by_look none index is fits later named =
+          let (low, low_is, before) = named index fits in
+          let parts = passed none low is before in
+          let cuts : (seen (up_to (some low) rest) ≡ take (suc index) (seen rest))
+                × (seen (above (some low) rest) ≡ drop (suc index) (seen rest)) =
+            subst (λ it. (seen (up_to it rest) ≡ take (suc index) (seen rest))
+              × (seen (above it rest) ≡ drop (suc index) (seen rest))) low_is (later (suc index) fits) in
+          (ap (λ it. seen (up_to it (first ∷ rest))) low_is ∙ parts.0 ∙ cuts.0,
+            ap (λ it. seen (above it (first ∷ rest))) low_is ∙ parts.1 ∙ cuts.1)
+      by_look (some value) zero is _ _ _ = at_first value is
+      by_look (some value) (suc index) is fits later named =
+          let fewer : suc index ≤ length (seen rest) = omega fits in
+          let (low, low_is, before) = named index fewer in
+          let parts = passed (some value) low is before in
+          let cuts : (seen (up_to (some low) rest) ≡ take (suc index) (seen rest))
+                × (seen (above (some low) rest) ≡ drop (suc index) (seen rest)) =
+            subst (λ it. (seen (up_to it rest) ≡ take (suc index) (seen rest))
+              × (seen (above it rest) ≡ drop (suc index) (seen rest))) low_is (later (suc index) fewer) in
+          (ap (λ it. seen (up_to it (first ∷ rest))) low_is ∙ parts.0 ∙ ap (λ it. (first.0, value) ∷ it) cuts.0,
+            ap (λ it. seen (above it (first ∷ rest))) low_is ∙ parts.1 ∙ cuts.1)
+
+-- ---- A new seat between the two parts
+
+starts-with : (low : Option Place) (seats : Seats) → AreApart low (first_after low seats)
+starts-with none _ = tt
+starts-with (some _) [] = refl
+starts-with (some low) (first ∷ rest) = by_test (is_after (some low) first.0) refl (starts-with (some low) rest)
+  where
+    by_test : (after : Bool)
+        → is_after (some low) first.0 ≡ after
+        → AreApart (some low) (first_after (some low) rest)
+        → AreApart (some low) (cond after (some first.0) (first_after (some low) rest))
+    by_test true is _ = is
+    by_test false _ later = later
+
+less-of : (order : Ordering) → is_lt (some order) ≡ true → order ≡ Less
+less-of Less _ = refl
+less-of Equal is = absurd (grind only is)
+less-of Greater is = absurd (grind only is)
+
+below-first : (place : Place) (low : Option Place) (seats : Seats)
+    → is_before place (first_after low seats) ≡ true
+    → StartsAbove place_cmp place (above low seats)
+below-first _ _ [] _ = tt
+below-first place low (first ∷ rest) is = by_test (is_after low first.0) is (below-first place low rest)
+  where
+    by_test : (after : Bool)
+        → is_before place (cond after (some first.0) (first_after low rest)) ≡ true
+        → (is_before place (first_after low rest) ≡ true → StartsAbove place_cmp place (above low rest))
+        → StartsAbove place_cmp place (cond after (first ∷ rest) (above low rest))
+    by_test true before _ = less-of (place_cmp place first.0) before
+    by_test false before later = later before
+
+past-all : (place : Place) (low : Option Place) (seats : Seats)
+    → is_after low place ≡ true
+    → Each (λ (it : Place × Seat). place_cmp place it.0 ≡ Greater) (up_to low seats)
+past-all _ _ [] _ = tt
+past-all _ none (_ ∷ _) _ = tt
+past-all place (some low) (first ∷ rest) is =
+    by_order (place_cmp low first.0) refl (past-all place (some low) rest is)
+  where
+    beyond : place_cmp low place ≡ Less
+    beyond = less-of (place_cmp low place) is
+
+    by_order : (order : Ordering)
+        → place_cmp low first.0 ≡ order
+        → Each (λ (it : Place × Seat). place_cmp place it.0 ≡ Greater) (up_to (some low) rest)
+        → Each (λ (it : Place × Seat). place_cmp place it.0 ≡ Greater)
+            (cond (is_lt (some order)) [] (first ∷ up_to (some low) rest))
+    by_order Less _ _ = tt
+    by_order Equal same later =
+        (flipped place-total {x = first.0} {y = place}
+          (sym (place-total.congr low first.0 place same) ∙ beyond), later)
+    by_order Greater higher later =
+        (flipped place-total {x = first.0} {y = place}
+          (place-total.trans first.0 low place (flipped place-total {x = low} {y = first.0} higher) beyond), later)
+
+-- A place that is new to the seats goes between the two parts, and no seat has it.
+pub record IsNewAt (place : Place) (low : Option Place) (seats : Seats) : Type 0 where
+  pub past : Each (λ (it : Place × Seat). place_cmp place it.0 ≡ Greater) (up_to low seats)
+  pub before : StartsAbove place_cmp place (above low seats)
+
+pub new-at : (run site : ℕ) (low : Option Place) (seats : Seats)
+    → IsNewAt (between run site low (first_after low seats)) low seats
+new-at run site low seats =
+    let stands = between-them run site low (first_after low seats) (starts-with low seats) in
+    record { past = past-all _ low seats stands.0; before = below-first _ low seats stands.1 }
+
+seated : (place : Place) (seat : Seat) (low : Option Place) (seats : Seats)
+    → IsNewAt place low seats
+    → joined place_cmp seat_cmp seats [ (place, seat) ] ≡ up_to low seats ++ (place, seat) ∷ above low seats
+seated place seat low seats new =
+    ap (raised place_cmp seat_cmp place seat) (sym (two-parts low seats))
+    ∙ raised-between {key_cmp = place_cmp} {value_cmp = seat_cmp} place seat (up_to low seats) (above low seats) new.past new.before
+
+all-later : (place : Place) (seats : Seats)
+    → Ascends place_cmp seats
+    → StartsAbove place_cmp place seats
+    → Each (λ (it : Place × Seat). place_cmp place it.0 ≡ Less) seats
+all-later _ [] _ _ = tt
+all-later place (first ∷ rest) rises is =
+    (is, each-weaker (λ it. place-total.trans place first.0 it.0 is) rest rises.0)
+
+ascends-above : (low : Option Place) (seats : Seats) → Ascends place_cmp seats → Ascends place_cmp (above low seats)
+ascends-above _ [] _ = tt
+ascends-above low (first ∷ rest) rises = by_test (is_after low first.0) (ascends-above low rest rises.1)
+  where
+    by_test : (after : Bool)
+        → Ascends place_cmp (above low rest)
+        → Ascends place_cmp (cond after (first ∷ rest) (above low rest))
+    by_test true _ = rises
+    by_test false later = later
+
+pub in-no-seat : (place : Place) (low : Option Place) (seats : Seats)
+    → Ascends place_cmp seats
+    → IsNewAt place low seats
+    → Each (λ (it : Place × Seat). is_eq (place_cmp place it.0) ≡ false) seats
+in-no-seat place low seats rises new =
+    subst (Each (λ (it : Place × Seat). is_eq (place_cmp place it.0) ≡ false)) (two-parts low seats)
+      (each-append (up_to low seats) (above low seats)
+        (each-weaker (λ _ is. ap is_eq is) (up_to low seats) new.past)
+        (each-weaker (λ _ is. ap is_eq is) (above low seats)
+          (all-later place (above low seats) (ascends-above low seats rises) new.before)))
+
+-- ---- What the seats hold after a change
+
+gathered-append : {A : Type 0} (look : Place × Seat → Option A) (before after : Seats)
+    → gathered look (before ++ after) ≡ gathered look before ++ gathered look after
+gathered-append _ [] _ = refl
+gathered-append look (first ∷ rest) after = by_look (look first) (gathered-append look rest after)
+  where
+    by_look : (found : Option _)
+        → gathered look (rest ++ after) ≡ gathered look rest ++ gathered look after
+        → put (keyed first.0 found) (gathered look (rest ++ after))
+          ≡ put (keyed first.0 found) (gathered look rest) ++ gathered look after
+    by_look none later = later
+    by_look (some value) later = ap (λ it. (first.0, value) ∷ it) later
+
+-- What goes in at an index of what is seen is seen there.
+lands-in : {A : Type 0} (look : Place × Seat → Option A) (run site index : ℕ) (seat : Seat) (value : A) (seats : Seats)
+    → Ascends place_cmp seats
+    → index ≤ length (gathered look seats)
+    → let low = place_before index (gathered look seats) in
+      let place = between run site low (first_after low seats) in
+      look (place, seat) ≡ some value
+    → gathered look (joined place_cmp seat_cmp seats [ (place, seat) ])
+      ≡ take index (gathered look seats) ++ (place, value) ∷ drop index (gathered look seats)
+lands-in look run site index seat value seats rises fits is =
+    let all = gathered look seats in
+    let low = place_before index all in
+    let place = between run site low (first_after low seats) in
+    let parts = cut look index seats rises fits in
+    ap (gathered look) (seated place seat low seats (new-at run site low seats))
+    ∙ gathered-append look (up_to low seats) ((place, seat) ∷ above low seats)
+    ∙ ap (λ it. gathered look (up_to low seats) ++ put (keyed place it) (gathered look (above low seats))) is
+    ∙ (λ i. parts.0 i ++ (place, value) ∷ parts.1 i)
+
+pub lands : {A : Type 0} (look : Place × Seat → Option A) (run site index : ℕ) (seat : Seat) (value : A) (seats : Seats)
+    (all : List (Place × A))
+    → gathered look seats ≡ all
+    → Ascends place_cmp seats
+    → index ≤ length all
+    → let place = list.new_place run site index all seats in
+      look (place, seat) ≡ some value
+    → gathered look (joined place_cmp seat_cmp seats [ (place, seat) ])
+      ≡ take index all ++ (place, value) ∷ drop index all
+lands look run site index seat value seats all same rises =
+    subst (λ all. index ≤ length all
+        → look (list.new_place run site index all seats, seat) ≡ some value
+        → gathered look (joined place_cmp seat_cmp seats [ (list.new_place run site index all seats, seat) ])
+          ≡ take index all ++ (list.new_place run site index all seats, value) ∷ drop index all)
+      same (lands-in look run site index seat value seats rises)
+
+pub seen-alike : {A : Type 0} (look other : Place × Seat → Option A) (seats : Seats)
+    → Each (λ it. look it ≡ other it) seats
+    → gathered look seats ≡ gathered other seats
+seen-alike _ _ [] _ = refl
+seen-alike look other (first ∷ rest) each =
+    λ i. put (keyed first.0 (each.0 i)) (seen-alike look other rest each.1 i)
+
+-- What one seat holds changes, and the others go on as they were.
+abbrev pub Changes : {A : Type 0} (look other : Place × Seat → Option A) (place : Place) (value : A) (now : Option A)
+    → Place × Seat → Type 0
+Changes look other place value now it =
+    (it.0 ≢ place → other it ≡ look it) × (look it ≡ some value → it.0 ≡ place → other it ≡ now)
+
+none-there : {A : Type 0} (look other : Place × Seat → Option A) (place : Place) (value : A) (now : Option A)
+    (seats : Seats)
+    → Each (λ (it : Place × Seat). place_cmp place it.0 ≡ Less) seats
+    → Each (Changes look other place value now) seats
+    → gathered other seats ≡ gathered look seats
+none-there _ _ _ _ _ [] _ _ = refl
+none-there look other place value now (first ∷ rest) later each =
+    let apart : first.0 ≢ place =
+      λ same. absurd (grind only (later.0, ap (place_cmp place) same, equals_itself place-total place)) in
+    λ i. put (keyed first.0 (each.0.0 apart i)) (none-there look other place value now rest later.1 each.1 i)
+
+-- An entry of what is seen comes from a seat that holds it.
+pub of-a-seat : {A : Type 0} (look : Place × Seat → Option A) (Holds : Place → A → Type 0) (index : ℕ) (seats : Seats)
+    (place : Place) (value : A)
+    → Each (λ it. (value : A) → look it ≡ some value → Holds it.0 value) seats
+    → get_elem? (gathered look seats) index ≡ some (place, value)
+    → Holds place value
+of-a-seat _ _ _ [] _ _ _ is = absurd (grind only is)
+of-a-seat {A = A} look Holds index (first ∷ rest) place value each is =
+    by_look (look first) index refl is λ index. of-a-seat look Holds index rest place value each.1
+  where
+    by_look : (found : Option A) (index : ℕ)
+        → look first ≡ found
+        → get_elem? (put (keyed first.0 found) (gathered look rest)) index ≡ some (place, value)
+        → ((index : ℕ) → get_elem? (gathered look rest) index ≡ some (place, value) → Holds place value)
+        → Holds place value
+    by_look none index _ at later = later index at
+    by_look (some one) zero here at _ =
+        let same : ◌≡◌ {A = Place × A} (first.0, one) (place, value) = grind only at in
+        subst (λ (it : Place × A). Holds it.0 it.1) same (each.0 one here)
+    by_look (some _) (suc index) _ at later = later index at
+
+pub apart-from : (one other : Place) → place_cmp one other ≡ Less → one ≢ other
+apart-from one other is same = absurd (grind only (is, ap (place_cmp one) same, equals_itself place-total one))
+
+pub changed-at : {A : Type 0} (look other : Place × Seat → Option A) (index : ℕ) (place : Place) (value : A) (now : Option A)
+    (seats : Seats)
+    → Ascends place_cmp seats
+    → get_elem? (gathered look seats) index ≡ some (place, value)
+    → Each (Changes look other place value now) seats
+    → gathered other seats
+      ≡ take index (gathered look seats) ++ put (keyed place now) (drop (suc index) (gathered look seats))
+changed-at _ _ _ _ _ _ [] _ is _ = absurd (grind only is)
+changed-at {A = A} look other index place value now (first ∷ rest) rises is each =
+    by_look (look first) index refl is λ index at. changed-at look other index place value now rest rises.1 at each.1
+  where
+    before : (index : ℕ) → get_elem? (gathered look rest) index ≡ some (place, value) → other first ≡ look first
+    before index at =
+        each.0.0 (apart-from first.0 place
+          (of-a-seat look (λ it _. place_cmp first.0 it ≡ Less) index rest place value
+            (each-weaker (λ _ less _ _. less) rest rises.0) at))
+
+    by_look : (found : Option A) (index : ℕ)
+        → look first ≡ found
+        → get_elem? (put (keyed first.0 found) (gathered look rest)) index ≡ some (place, value)
+        → ((index : ℕ) → get_elem? (gathered look rest) index ≡ some (place, value)
+          → gathered other rest
+            ≡ take index (gathered look rest) ++ put (keyed place now) (drop (suc index) (gathered look rest)))
+        → let all = put (keyed first.0 found) (gathered look rest) in
+          gathered other (first ∷ rest) ≡ take index all ++ put (keyed place now) (drop (suc index) all)
+    by_look none index here at later =
+        ap (λ it. put (keyed first.0 it) (gathered other rest)) (before index at ∙ here) ∙ later index at
+    by_look (some one) zero here at _ =
+        let same : ◌≡◌ {A = Place × A} (first.0, one) (place, value) = grind only at in
+        let place_is : first.0 ≡ place = ap (λ (it : Place × A). it.0) same in
+        let value_is : one ≡ value = ap (λ (it : Place × A). it.1) same in
+        let others : gathered other rest ≡ gathered look rest =
+          none-there look other place value now rest
+            (subst (λ at. Each (λ (it : Place × Seat). place_cmp at it.0 ≡ Less) rest) place_is rises.0) each.1 in
+        λ i. put (keyed (place_is i) (each.0.1 (here ∙ ap some value_is) place_is i)) (others i)
+    by_look (some one) (suc index) here at later =
+        ap (λ it. put (keyed first.0 it) (gathered other rest)) (before index at ∙ here)
+        ∙ ap (λ it. (first.0, one) ∷ it) (later index at)
+
+-- ---- The latest seat of an item
+
+abbrev pub Earlier : ℕ → Place × Seat → Type 0
+Earlier time it = it.1.time < time
+
+abbrev IsBefore : ℕ → Option (Place × ℕ) → Type 0
+IsBefore _ none = Unit {0}
+IsBefore time (some seat) = seat.1 < time
+
+latest-before : (item : Dot) (time : ℕ) (seats : Seats) → Each (Earlier time) seats → IsBefore time (latest item seats)
+latest-before _ _ [] _ = tt
+latest-before item time (first ∷ rest) each =
+    by_tie (is_eq (dot_cmp item first.1.item)) (latest item rest) (latest-before item time rest each.1)
+  where
+    by_test : (later : Bool) (other : Place × ℕ)
+        → other.1 < time
+        → IsBefore time (some (cond later (first.0, first.1.time) other))
+    by_test true _ _ = each.0
+    by_test false _ is = is
+
+    by_tie : (tied : Bool) (found : Option (Place × ℕ))
+        → IsBefore time found
+        → IsBefore time (cond tied (some (last_of (first.0, first.1.time) found)) found)
+    by_tie true none _ = each.0
+    by_tie true (some other) is = by_test (ltb other.1 first.1.time) other is
+    by_tie false _ is = is
+
+latest-is-new : (place : Place) (seat : Seat) (before after : Seats)
+    → Each (Earlier seat.time) before
+    → Each (Earlier seat.time) after
+    → latest seat.item (before ++ (place, seat) ∷ after) ≡ some (place, seat.time)
+latest-is-new place seat [] after _ later =
+    ap (λ it. cond it (some (last_of (place, seat.time) (latest seat.item after))) (latest seat.item after))
+        (ap is_eq (equals_itself dot-total seat.item))
+    ∙ by_found (latest seat.item after) (latest-before seat.item seat.time after later)
+  where
+    by_found : (found : Option (Place × ℕ))
+        → IsBefore seat.time found
+        → some (last_of (place, seat.time) found) ≡ some (place, seat.time)
+    by_found none _ = refl
+    by_found (some other) is =
+        let less : ltb other.1 seat.time ≡ true = grind in ap (λ it. some (cond it (place, seat.time) other)) less
+latest-is-new place seat (first ∷ rest) after earlier later =
+    ap (λ (it : Option (Place × ℕ)). cond (is_eq (dot_cmp seat.item first.1.item)) (some (last_of (first.0, first.1.time) it)) it)
+        (latest-is-new place seat rest after earlier.1 later)
+    ∙ (let less : ltb seat.time first.1.time ≡ false = grind only (earlier.0) in
+      ap (λ it. cond {A = Option (Place × ℕ)} (is_eq (dot_cmp seat.item first.1.item)) (some (cond {A = Place × ℕ} it (first.0, first.1.time) (place, seat.time)))
+          (some (place, seat.time))) less
+      ∙ either (is_eq (dot_cmp seat.item first.1.item)))
+  where
+    either : (tied : Bool) → cond {A = Option (Place × ℕ)} tied (some (place, seat.time)) (some (place, seat.time)) ≡ some (place, seat.time)
+    either true = refl
+    either false = refl
+
+latest-of-others : (item : Dot) (place : Place) (seat : Seat) (before after : Seats)
+    → is_eq (dot_cmp item seat.item) ≡ false
+    → latest item (before ++ (place, seat) ∷ after) ≡ latest item (before ++ after)
+latest-of-others item place seat [] after apart =
+    ap (λ it. cond it (some (last_of (place, seat.time) (latest item after))) (latest item after)) apart
+latest-of-others item place seat (first ∷ rest) after apart =
+    ap (λ it. cond (is_eq (dot_cmp item first.1.item)) (some (last_of (first.0, first.1.time) it)) it)
+      (latest-of-others item place seat rest after apart)
+
+-- A new seat that is later than all others is the latest of its item, and changes nothing for the other items.
+mod _ (place : Place) (seat : Seat) (low : Option Place) (seats : Seats) (new : IsNewAt place low seats) where
+  abbrev with_it : Seats
+  with_it = joined place_cmp seat_cmp seats [ (place, seat) ]
+
+  pub latest-moved : Each (Earlier seat.time) seats → latest seat.item with_it ≡ some (place, seat.time)
+  latest-moved each =
+      let parts = each-front (up_to low seats) (above low seats)
+        (subst (Each (Earlier seat.time)) (sym (two-parts low seats)) each) in
+      ap (latest seat.item) (seated place seat low seats new)
+      ∙ latest-is-new place seat (up_to low seats) (above low seats) parts.0 parts.1
+
+  pub latest-kept : (item : Dot) → is_eq (dot_cmp item seat.item) ≡ false → latest item with_it ≡ latest item seats
+  latest-kept item apart =
+      ap (latest item) (seated place seat low seats new)
+      ∙ latest-of-others item place seat (up_to low seats) (above low seats) apart
+      ∙ ap (latest item) (two-parts low seats)

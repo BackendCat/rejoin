@@ -168,7 +168,7 @@ mod _ {T : Type 0} where
 
   -- Takes the item at `from` out, and then puts it at `to` of what is left.
   abbrev pub moved : (from to : ℕ) → List (Dot × T) → List (Dot × T)
-  moved from to list = take to (without from list) ++ take 1 (drop from list) ++ drop to (without from list)
+  moved from to list = take to (without from list) ++ (take 1 (drop from list) ++ drop to (without from list))
 
 mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
   -- An edit gives a change, and `after` is what the site's list then reads as.
