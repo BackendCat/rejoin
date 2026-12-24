@@ -3,6 +3,8 @@
 Replicated data types for Rattle: a grow-only counter, a counter that also goes down, a last-writer-wins register and an
 observed-remove set. Several sites edit their own copy apart and merge states later, and a proof says what the merge does.
 
+[![proved build](https://github.com/BackendCat/rejoin/actions/workflows/proved.yml/badge.svg)](https://github.com/BackendCat/rejoin/actions/workflows/proved.yml)
+
 An unofficial library for Rattle at upstream commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, itself an unaudited research
 preview.
 
