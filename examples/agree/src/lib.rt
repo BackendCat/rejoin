@@ -3,6 +3,8 @@
 #![total]
 #![targets("x86_64-linux")]
 
+use std::string::String;
+
 use rejoin::{GCounter, LwwRegister, OrSet, PnCounter, Replica};
 
 pub fn agree_counters(one: &mut Replica<GCounter>, other: &mut Replica<GCounter>)
@@ -27,6 +29,20 @@ pub fn agree_registers(one: &mut Replica<LwwRegister<u64>>, other: &mut Replica<
 }
 
 pub fn agree_sets(one: &mut Replica<OrSet<u64>>, other: &mut Replica<OrSet<u64>>)
+    ensures { one.new.state ≡ other.new.state }
+{
+    one.merge(other.state());
+    other.merge(one.state());
+}
+
+pub fn agree_text_sets(one: &mut Replica<OrSet<String>>, other: &mut Replica<OrSet<String>>)
+    ensures { one.new.state ≡ other.new.state }
+{
+    one.merge(other.state());
+    other.merge(one.state());
+}
+
+pub fn agree_text_registers(one: &mut Replica<LwwRegister<String>>, other: &mut Replica<LwwRegister<String>>)
     ensures { one.new.state ≡ other.new.state }
 {
     one.merge(other.state());

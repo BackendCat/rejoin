@@ -1,7 +1,9 @@
 -- A rule set for proofs of code that merges states: `auto` plus what `exchanged` says for each type of this crate.
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
-from Rattle.core.specs.Traits.Cmp use is_eq, nat_cmp
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total, text_total
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
+from Rattle.core.specs.Traits.Cmp use is_eq, list_cmp, nat_cmp
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact
 from Rattle.rejoin.specs.Lemmas.Convergence use exchanged
 from Rattle.rejoin.specs.Lemmas.Exact use nat_exact
 use Rattle.rejoin.specs.Counts as counts
@@ -15,6 +17,7 @@ use Rattle.rejoin.specs.PnCounter as pn_counter
 use Rattle.rejoin.specs.Register as register
 from Prim.Native.Nat use ℕ
 from std.Bool use ◌||◌
+from std.List use List
 from std.Option use Option
 from std.Path use ◌≡◌
 
@@ -41,4 +44,25 @@ pub value_added : (site value other : ℕ) (state : or_set.State ℕ)
       ≡ (is_eq (nat_cmp value other) || or_set.has_value nat_cmp other state.entries)
 value_added = value_lemmas.values-added nat_total
 
-pub ruleset with_states = (auto, counts_exchange, pn_exchange, register_exchange, set_exchange, value_added)
+-- The same for text, which is a list of numbers under `list_cmp nat_cmp`.
+text_exact : IsExact (list_cmp nat_cmp)
+text_exact xs ys tie = same_if_list_cmp nat_cmp xs ys tie nat_exact
+
+pub text_register_exchange : (one other : Option (register.Written (List ℕ))) → register.valid one → register.valid other
+    → register.joined (list_cmp nat_cmp) other (register.joined (list_cmp nat_cmp) one other)
+      ≡ register.joined (list_cmp nat_cmp) one other
+text_register_exchange = exchanged (register_lemmas.laws text_total text_exact)
+
+pub text_set_exchange : (one other : or_set.State (List ℕ))
+    → or_set.IsValid (list_cmp nat_cmp) one → or_set.IsValid (list_cmp nat_cmp) other
+    → or_set.joined (list_cmp nat_cmp) other (or_set.joined (list_cmp nat_cmp) one other)
+      ≡ or_set.joined (list_cmp nat_cmp) one other
+text_set_exchange = exchanged (set_lemmas.laws text_total text_exact)
+
+pub text_value_added : (site : ℕ) (value other : List ℕ) (state : or_set.State (List ℕ))
+    → or_set.has_value (list_cmp nat_cmp) other (or_set.added (list_cmp nat_cmp) site value state).entries
+      ≡ (is_eq (list_cmp nat_cmp value other) || or_set.has_value (list_cmp nat_cmp) other state.entries)
+text_value_added = value_lemmas.values-added text_total
+
+pub ruleset with_states = (auto, counts_exchange, pn_exchange, register_exchange, set_exchange, value_added,
+  text_register_exchange, text_set_exchange, text_value_added)
