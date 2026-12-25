@@ -11,6 +11,7 @@ use crate::or_set::Dot;
 use crate::place::Place;
 use crate::register::Written;
 use crate::replica::Replica;
+use crate::seats::{Seats, Short, lengthen, shorten};
 use crate::stored::{Pack, Stored, tagged, untagged};
 
 ghost { from Rattle.std.specs.Collections.BTree use Ascends };
@@ -36,7 +37,7 @@ pub struct List<T: ExactClone> {
     /// The greatest number that this site has seen. An edit gets the next one, so it wins over all that the site knew of.
     clock: u64,
     items: BTreeMap<Dot, Slot<T>>,
-    seats: BTreeMap<Dot, Slot<Place>>,
+    seats: Seats,
     ghost all_fit: { specs.list.AllFit clock items seats },
 }
 
@@ -75,7 +76,7 @@ impl<T: Element + Drop> List<T> {
     pub fn new() -> List<T>
         ensures { result ≡ specs.list.nothing }
     {
-        List { clock: 0, items: BTreeMap::new(), seats: BTreeMap::new() }
+        List { clock: 0, items: BTreeMap::new(), seats: Seats::of(BTreeMap::new()) }
     }
 
     /// The whole list, in order. The other readers each make this first, so to show a list, ask for it once.
@@ -94,15 +95,16 @@ impl<T: Element + Drop> List<T> {
         ensures is_valid { specs.list.IsValid self.now }
     {
         maps_ascend(self);
-        let mut placed = BTreeMap::new();
-        for (id, seat) in self.seats.iter() {
+        let mut placed = Vec::new();
+        for (id, seat) in self.seats.by_item.iter() {
             if let Slot::Kept(seat) = seat
                 && let Some(Slot::Kept(written)) = self.items.get(id)
             {
-                placed.insert(&seat.value, Item { id: *id, value: &written.value });
+                placed.push((&seat.value, Item { id: *id, value: &written.value }));
             }
         }
-        placed.into_iter().collect()
+        placed.sort_by(|one, other| one.0.cmp(other.0));
+        placed
     }
 
     pub fn len(&self) -> usize
@@ -143,6 +145,16 @@ impl<T: Element + Drop> List<T> {
         }
         None
     }
+
+    /// Merges `other`, whose places share their ways with those here.
+    fn take(&mut self, other: &List<T>)
+        ensures joins { self.new ≡ specs.list.joined T-Ord.cmp self.old other.now }
+        ensures are_valid { specs.list.IsValid self.old × specs.list.IsValid other.now × specs.list.IsValid self.new }
+    {
+        self.clock = self.clock.max(other.clock);
+        keep_greatest(&mut self.items, &other.items);
+        keep_greatest(&mut self.seats.by_item, &other.seats.by_item);
+    }
 }
 
 impl<T: Element + Drop> Merge for List<T> {
@@ -150,9 +162,8 @@ impl<T: Element + Drop> Merge for List<T> {
     ghost join = { specs.list.joined T-Ord.cmp };
 
     fn merge(&mut self, other: &List<T>) {
-        self.clock = self.clock.max(other.clock);
-        keep_greatest(&mut self.items, &other.items);
-        keep_greatest(&mut self.seats, &other.seats);
+        self.seats.make_room(&other.seats);
+        self.take(other);
     }
 }
 
@@ -180,9 +191,9 @@ impl<T: Element + Drop> Replica<List<T>> {
         let change = List {
             clock: time,
             items: one(id, Slot::Kept(Written { time, site: self.id, value })),
-            seats: one(id, Slot::Kept(Written { time, site: self.id, value: place })),
+            seats: Seats::of(one(id, Slot::Kept(Written { time, site: self.id, value: place }))),
         };
-        self.state.merge(&change);
+        self.state.take(&change);
         Ok(change)
     }
 
@@ -205,9 +216,9 @@ impl<T: Element + Drop> Replica<List<T>> {
         let change = List {
             clock: time,
             items: one(id, Slot::Kept(Written { time, site: self.id, value })),
-            seats: BTreeMap::new(),
+            seats: Seats::of(BTreeMap::new()),
         };
-        self.state.merge(&change);
+        self.state.take(&change);
         Ok(change)
     }
 
@@ -220,7 +231,8 @@ impl<T: Element + Drop> Replica<List<T>> {
                 | Ok change ↦ specs.list.Moves T-Ord.cmp self.old.id from to self.old.state change self.new.state
                 | Err error ↦
                     let len = length (specs.list.entries self.old.state) in
-                    specs.list.Refused ((len ≤ from) ⊎ (len ≤ to)) self.old.state error × (self.new ≡ self.old)
+                    specs.list.Refused ((len ≤ from) ⊎ (len ≤ to)) self.old.state error
+                      × (from ≡ to → error ≡ specs.list.OutOfRange) × (self.new ≡ self.old)
             ]
         }
         ensures id { self.new.id ≡ self.old.id }
@@ -238,9 +250,9 @@ impl<T: Element + Drop> Replica<List<T>> {
         let change = List {
             clock: time,
             items: BTreeMap::new(),
-            seats: one(item.id, Slot::Kept(Written { time, site: self.id, value: place })),
+            seats: Seats::of(one(item.id, Slot::Kept(Written { time, site: self.id, value: place }))),
         };
-        self.state.merge(&change);
+        self.state.take(&change);
         Ok(change)
     }
 
@@ -261,9 +273,9 @@ impl<T: Element + Drop> Replica<List<T>> {
         let change = List {
             clock: self.state.clock,
             items: one(id, Slot::Removed),
-            seats: one(id, Slot::Removed),
+            seats: Seats::of(one(id, Slot::Removed)),
         };
-        self.state.merge(&change);
+        self.state.take(&change);
         Ok(change)
     }
 }
@@ -298,16 +310,19 @@ impl<T: Element + Pack + Drop> Stored for List<T> {
     fn to_bytes(&self) -> Vec<u8> {
         let mut to = tagged(6, &self.clock);
         self.items.pack(&mut to);
-        self.seats.pack(&mut to);
+        shorten(&self.seats.by_item).pack(&mut to);
         to
     }
 
     fn from_bytes(from: &[u8]) -> Option<List<T>> {
-        let (clock, (items, seats)) = untagged(6, from)?;
-        if !all_fit(clock, &items, &seats) {
+        let (clock, (items, short)): (u64, (BTreeMap<Dot, Slot<T>>, Vec<(Dot, Slot<Short>)>)) = untagged(6, from)?;
+        let seats = lengthen(&short)?;
+        if !all_fit(clock, &items, &seats.by_item) {
             return None;
         }
-        Some(List { clock, items, seats })
+        let list = List { clock, items, seats };
+        // The same list could be spelled in other ways, and only this one is taken.
+        if list.to_bytes() == from { Some(list) } else { None }
     }
 }
 
@@ -361,7 +376,7 @@ fn keep_greatest<K: Ord + Clone + ExactClone + Drop, V: Ord + Clone + ExactClone
     ours.len();
     for (key, value) in theirs.iter() {
         if let Some(own) = ours.get(key)
-            && value.cmp(own) == Ordering::Less
+            && own.cmp(value) != Ordering::Less
         {
             continue;
         }
@@ -382,5 +397,5 @@ fn maps_ascend<T: Element + Drop>(list: &List<T>)
     ensures { specs.list.IsValid list.now }
 {
     list.items.len();
-    list.seats.len();
+    list.seats.by_item.len();
 }

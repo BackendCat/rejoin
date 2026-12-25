@@ -1,12 +1,13 @@
 -- Answers to the goals of the states that are read in two parts.
-from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Prim.Native.Nat use ℕ
 from RattleGenerated.Prelude use ThisTarget
 mod StoredStates ⦃this_target : ThisTarget⦄ where
-from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Auto use auto, with_lists
 from Rattle.rejoin.crate.needs use
     counter-impl-Stored-for-PnCounter-from_bytes-returns-goal,
       counter-impl-Stored-for-PnCounter-from_bytes-returns-in_err-added-goal,
     list-impl-Stored-for-List-T-from_bytes-returns-goal, list-impl-Stored-for-List-T-from_bytes-returns-in_err-clock-goal,
+    list-impl-Stored-for-List-T-from_bytes-returns-in_err-seats-goal,
     list-impl-Stored-for-List-T-from_bytes-returns-then-not-all_fit-goal,
     or_set-impl-Stored-for-OrSet-T-from_bytes-returns-goal,
       or_set-impl-Stored-for-OrSet-T-from_bytes-returns-in_err-entries-goal
@@ -14,24 +15,25 @@ from Rattle.rejoin.crate.proofs.Sets use derived-is, derived_cmp, each-covered
 from Rattle.rejoin.specs.Lemmas.Exact use IsExact, dot_cmp
 use Rattle.rejoin.specs.List as list
 from Rattle.rejoin.specs.List use AllFit, Slot
-from Rattle.rejoin.specs.Place use Place
 from Rattle.rejoin.specs.Counts use Counts
 use Rattle.rejoin.specs.OrSet as or_set
 from Rattle.rejoin.specs.OrSet use Dot
 from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering
 from Rattle.std.specs.Collections.BTree use Ascends
 use Rattle.rejoin.specs.PnCounter as pn_counter
+from Rattle.rejoin.specs.Seats use Seat, ShortSeat, lengthened, shorts
+from Rattle.rejoin.specs.Lemmas.Seats use reads-back
 from Rattle.rejoin.specs.Stored use
-    counts_bytes, counts_fits, dot_fits, entry_bytes, entry_fits, list_state_bytes, pair_fits, place_fits, slot_fits,
-    map_bytes, map_fits, or_set_bytes, or_set_fits,
-    pn_counter_bytes, pn_counter_fits
+    counts_bytes, counts_fits, entry_bytes, entry_fits, list_state_bytes, list_state_fits, map_bytes, map_fits,
+    or_set_bytes, or_set_fits, pn_counter_bytes, pn_counter_fits
 from Rattle.std.contracts use
     collections-btree_map-BTreeMap-kept_invariants-Hidden, collections-btree_map-BTreeMap-read-Hidden,
     collections-btree_set-BTreeSet-kept_invariants-Hidden,
     collections-btree_set-BTreeSet-read-Hidden
-from std.List use List, ◌++◌, ◌∷◌
+from std.List use [], List, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
 from std.Option use Option, none, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
 
 some-none : {A : Type 0} {it : A} → none ≡ some it → ⊥
 some-none is = subst (λ option. elim option [ some _ ↦ ⊥ | none ↦ Unit {0} ]) is tt
@@ -75,10 +77,22 @@ counter-impl-Stored-for-PnCounter-from_bytes-returns known =
 
 mod _ {T : Type 0} where
   abbrev ListParts : Type 0
-  ListParts = ℕ × (List (Dot × Slot T) × List (Dot × Slot Place))
+  ListParts = ℕ × (List (Dot × Slot T) × List ShortSeat)
 
-  abbrev list_of : ListParts → list.State T
-  list_of it = record { clock = it.0; items = it.1.0; seats = it.1.1 }
+  -- What is written of a list.
+  abbrev parts_of : list.State T → ListParts
+  parts_of state = (state.clock, (state.items, shorts [] state.seats))
+
+abbrev Accepted : {T : Type 0} → (T → Type 0) → (T → List ℕ) → List ℕ → Option (list.State T) → Type 0
+Accepted fits bytes from result = elim result [
+  | some state ↦ list.IsValid state × list_state_fits fits state × (from ≡ list_state_bytes bytes state)
+  | none ↦ Unit {0}
+]
+
+-- What is read of the bytes of a list gives its places again.
+again : (short : List ShortSeat) (seats : List Seat) → Ascends dot_cmp seats → short ≡ shorts [] seats
+    → lengthened [ [] ] short [] ≡ some seats
+again _ seats rises same = ap (λ it. lengthened [ [] ] it []) same ∙ reads-back seats rises
 
 pub list-impl-Stored-for-List-T-from_bytes-returns-in_err-clock {𝓁} :
     ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
@@ -89,7 +103,22 @@ list-impl-Stored-for-List-T-from_bytes-returns-in_err-clock g known =
       accepts = tt;
       back = λ state fits is.
           absurd (some-none (sym known.in_err-clock.is
-            ∙ known.untagged-clock.ensures.back (state.clock, (state.items, state.seats)) (fits.0, fits.1) is));
+            ∙ known.untagged-clock.ensures.back (parts_of state) (fits.0, fits.1) is));
+    }
+
+pub list-impl-Stored-for-List-T-from_bytes-returns-in_err-seats {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-impl-Stored-for-List-T-from_bytes-returns-in_err-seats-goal {𝓁}
+list-impl-Stored-for-List-T-from_bytes-returns-in_err-seats g known =
+    record {
+      accepts = tt;
+      back = λ state fits is.
+          let same = some-same (sym known.in_ok-clock.is
+            ∙ known.untagged-clock.ensures.back (parts_of state) (fits.0, fits.1) is) in
+          absurd (some-none (sym known.in_err-seats.is ∙ known.lengthen-seats.ensures.value
+            ∙ again known.deref.result.now state.seats fits.2
+                (grind (auto, known.deref.ensures.value) ∙ ap (λ it. it.1.1) same)));
     }
 
 pub list-impl-Stored-for-List-T-from_bytes-returns-then-not-all_fit {𝓁} :
@@ -101,10 +130,16 @@ list-impl-Stored-for-List-T-from_bytes-returns-then-not-all_fit g known =
       accepts = tt;
       back = λ state fits is.
           let same = some-same (sym known.in_ok-clock.is
-            ∙ known.untagged-clock.ensures.back (state.clock, (state.items, state.seats)) (fits.0, fits.1) is) in
-          let fit = subst (λ it. AllFit it.0 it.1.0 it.1.1) (sym same) fits.2 in
-          let accepted = known.all_fit.ensures.value.1 fit in
-          absurd (grind only (sym known.if-not-all_fit.is ∙ accepted));
+            ∙ known.untagged-clock.ensures.back (parts_of state) (fits.0, fits.1) is) in
+          let seats : some known.in_ok-seats.field-0 ≡ some state.seats =
+            sym known.in_ok-seats.is ∙ known.lengthen-seats.ensures.value
+            ∙ again known.deref.result.now state.seats fits.2
+                (grind (auto, known.deref.ensures.value) ∙ ap (λ it. it.1.1) same) in
+          let whole : known.fields_of-seats.by_item ≡ state.seats =
+            sym known.fields_of-seats.is ∙ some-same seats in
+          let fit = subst (λ (it : ℕ × (List (Dot × Slot g.T.Value) × List Seat)). AllFit it.0 it.1.0 it.1.1)
+            (λ i. ((sym same i).0, ((sym same i).1.0, sym whole i))) fits.3 in
+          absurd (grind only (sym known.if-not-all_fit.is ∙ known.all_fit.ensures.value.1 fit));
     }
 
 pub list-impl-Stored-for-List-T-from_bytes-returns {𝓁} :
@@ -112,20 +147,39 @@ pub list-impl-Stored-for-List-T-from_bytes-returns {𝓁} :
     ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
     → list-impl-Stored-for-List-T-from_bytes-returns-goal {𝓁}
 list-impl-Stored-for-List-T-from_bytes-returns g known =
-    let read =
-      subst (Holds (λ it. (it.0 < 2 ^ 64)
-            × (map_fits dot_cmp (pair_fits dot_fits (slot_fits g.T-Pack.fits)) it.1.0
-              × map_fits dot_cmp (pair_fits dot_fits (slot_fits place_fits)) it.1.1))
-          (λ it. list_state_bytes g.T-Pack.bytes (list_of it)) known.args.from.now)
-        known.in_ok-clock.is known.untagged-clock.ensures.accepts in
-    let fit = known.all_fit.ensures.value.0 known.if-not-all_fit.is in
+    let read : list.State g.T.Value =
+      record { clock = known.in_ok-clock.field-0.0; items = known.in_ok-clock.field-0.1.0; seats = known.fields_of-seats.by_item } in
+    let whole : list.State g.T.Value =
+      record { clock = known.in_ok-clock.field-0.0; items = known.in_ok-clock.field-0.1.0; seats = known.in_ok-seats.field-0 } in
+    let read_is : whole ≡ read =
+      λ i. record { clock = known.in_ok-clock.field-0.0; items = known.in_ok-clock.field-0.1.0; seats = known.fields_of-seats.is i } in
+    let fits = known.to_bytes.ensures.fitting in
+    let only : (state : list.State g.T.Value) → list_state_fits g.T-Pack.fits state
+        → known.args.from.now ≡ list_state_bytes g.T-Pack.bytes state → read ≡ state =
+      λ state fits is.
+        let same = some-same (sym known.in_ok-clock.is
+          ∙ known.untagged-clock.ensures.back (parts_of state) (fits.0, fits.1) is) in
+        let seats : some known.in_ok-seats.field-0 ≡ some state.seats =
+          sym known.in_ok-seats.is ∙ known.lengthen-seats.ensures.value
+          ∙ again known.deref.result.now state.seats fits.2
+              (grind (auto, known.deref.ensures.value) ∙ ap (λ it. it.1.1) same) in
+        λ i. record { clock = (same i).0; items = (same i).1.0; seats = (sym known.fields_of-seats.is ∙ some-same seats) i } in
     record {
-      accepts = (record { items_ascend = read.0.1.0.0; seats_ascend = read.0.1.1.0; all_fit = fit },
-        (read.0.0, read.0.1, fit), read.1);
+      accepts = elim known.if-eq.branch [
+        | inl way ↦
+            subst (Accepted g.T-Pack.fits g.T-Pack.bytes known.args.from.now) (sym way.value-is)
+              (record { items_ascend = fits.1.0.0; seats_ascend = fits.2; all_fit = fits.3 }, fits,
+                sym (grind (with_lists, known.eq.ensures.value, way.if-eq.is, known.deref-2.ensures.value)) ∙ known.to_bytes.ensures.value)
+        | inr way ↦ subst (Accepted g.T-Pack.fits g.T-Pack.bytes known.args.from.now) (sym way.value-is) tt
+      ];
       back = λ state fits is.
-          ap (λ it. some (list_of it))
-            (some-same (sym known.in_ok-clock.is
-              ∙ known.untagged-clock.ensures.back (state.clock, (state.items, state.seats)) (fits.0, fits.1) is));
+          elim known.if-eq.branch [
+            | inl way ↦ way.value-is ∙ ap some (read_is ∙ only state fits is)
+            | inr way ↦
+                let written : known.to_bytes.result ≡ known.args.from.now =
+                  known.to_bytes.ensures.value ∙ ap (list_state_bytes g.T-Pack.bytes) (read_is ∙ only state fits is) ∙ sym is in
+                absurd (grind (with_lists, known.eq.ensures.value, way.if-eq.is, known.deref-2.ensures.value, written))
+          ];
     }
 
 -- What `from_parts` says of its result.

@@ -1,11 +1,10 @@
 -- The laws that each impl owes.
-from Prim.Native.Nat use ℕ
 use Rattle.core.contracts as core
 from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
 from Rattle.core.specs.Lemmas.Traits.Cmp use ties
 from Rattle.core.specs.Lemmas.Traits.PartialCmp use of_ties, of_total
 from Rattle.core.specs.Traits.Cmp use
-    Equal, IsEquivalence, IsPartialEquivalence, IsPartialOrder, IsTotalOrder, bool_cmp, int_cmp, is_eq, list_cmp, nat_cmp
+    IsEquivalence, IsPartialEquivalence, IsPartialOrder, IsTotalOrder, bool_cmp, int_cmp, is_eq, list_cmp, nat_cmp
 use Rattle.rejoin.crate.declarations as declared
 use Rattle.rejoin.specs.Counts as counts
 use Rattle.rejoin.specs.Lemmas.Counts as counts_lemmas
@@ -14,7 +13,7 @@ from Rattle.rejoin.specs.Lemmas.Exact use
 use Rattle.rejoin.specs.Lemmas.List as list_lemmas
 use Rattle.rejoin.specs.Lemmas.LwwMap as map_lemmas
 use Rattle.rejoin.specs.Lemmas.OrSet as set_lemmas
-from Rattle.rejoin.specs.Lemmas.Place use place-total, step-total
+from Rattle.rejoin.specs.Lemmas.Place use dot-total, place-total, step-total
 use Rattle.rejoin.specs.Lemmas.PnCounter as pn_lemmas
 use Rattle.rejoin.specs.Lemmas.Register as register_lemmas
 use Rattle.rejoin.specs.List as list
@@ -24,6 +23,8 @@ from Rattle.rejoin.specs.Place use Place, Step, place_cmp, step_cmp
 use Rattle.rejoin.specs.PnCounter as pn_counter
 use Rattle.rejoin.specs.Register as register
 from Rattle.rejoin.specs.Semilattice use IsSemilattice
+from Rattle.std.specs.Collections.BTree use map_cmp
+from Rattle.std.specs.Lemmas.BTree use total as map-total
 from RattleIntegers.Proofs.Integer use integers
 from std.List use List
 from std.Option use some
@@ -90,6 +91,12 @@ place-impl-Eq-for-Step-laws = ties step-total
 pub place-impl-PartialOrd-for-Step-laws :
     IsPartialOrder (λ x y. is_eq (step_cmp x y)) (λ x y. some (step_cmp x y))
 place-impl-PartialOrd-for-Step-laws = of_total step-total
+
+pub seats-impl-PartialEq-for-Seats-laws : IsPartialEquivalence (λ x y. is_eq (map_cmp dot_cmp (list.slot_cmp place_cmp) x y))
+seats-impl-PartialEq-for-Seats-laws = of_ties (map-total dot-total (list_lemmas.slot-total place-total))
+
+pub seats-impl-Eq-for-Seats-laws : IsEquivalence (λ x y. is_eq (map_cmp dot_cmp (list.slot_cmp place_cmp) x y))
+seats-impl-Eq-for-Seats-laws = ties (map-total dot-total (list_lemmas.slot-total place-total))
 
 pub merge-impl-Element-for-String-exact : IsExact (list_cmp nat_cmp)
 merge-impl-Element-for-String-exact xs ys tie = same_if_list_cmp nat_cmp xs ys tie nat_exact

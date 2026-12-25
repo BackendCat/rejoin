@@ -1,0 +1,216 @@
+-- Answers to the goals of the code that shares ways: what the loops keep, given to the lemmas of the specification.
+from RattleGenerated.Prelude use ThisTarget
+mod Seats ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Cmp use nat_cmp
+from Rattle.rejoin.crate.invariants use nows
+from Rattle.rejoin.crate.needs use
+    seats-impl-Seats-make_room-returns-goal, seats-impl-Numbers-a-shorten-loop-self-preserved-goal,
+    seats-impl-Numbers-a-shorten-loop-above-init-goal, seats-impl-Numbers-a-shorten-loop-above-preserved-goal,
+    seats-impl-Numbers-a-shorten-returns-goal, seats-lengthen-returns-in_err-get-goal
+from Rattle.rejoin.specs.Lemmas.Seats use
+    AreNumbered, Climbs, Holds, IsGoing, climbs-up, ends-going, goes-new, goes-old, next-step, numbered-there, reads-back,
+    starts-going, walked
+from Rattle.rejoin.specs.Lemmas.Ways use at-end
+from Rattle.rejoin.specs.Place use Place, Step
+from Rattle.rejoin.specs.Seats use Edge, edge_cmp, lengthened, numbered
+from RattleOwnership.References use RefValue
+from Rattle.std.contracts use
+    collections-btree_map-BTreeMap-kept_invariants-Hidden, collections-btree_map-BTreeMap-read-Hidden
+from Rattle.std.specs.Collections.BTree use altered, lookup, seen
+from native.List use get_elem?, get_elem?-eq-none, length, length-append, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+nows-behind : (above : List (RefValue Place)) (last : RefValue Place) → nows (above ++ [ last ]) ≡ nows above ++ [ last.now ]
+nows-behind [] _ = refl
+nows-behind (first ∷ above) last = ap (λ it. first.now ∷ it) (nows-behind above last)
+
+last-apart : {A : Type 0} (list : List A) (last : A) → some last ≡ get_elem? list (length list - 1)
+    → list ≡ take (length list - 1) list ++ [ last ]
+last-apart [] _ is = absurd (grind only is)
+last-apart (only ∷ []) _ is = ap (λ it. [ it ]) (sym (grind only is))
+last-apart (first ∷ second ∷ rest) last is =
+    let one_less : length (first ∷ second ∷ rest) - 1 ≡ suc (length (second ∷ rest) - 1) = omega in
+    ap (λ it. first ∷ it) (last-apart (second ∷ rest) last (is ∙ ap (get_elem? (first ∷ second ∷ rest)) one_less))
+    ∙ ap (λ it. take it (first ∷ second ∷ rest) ++ [ last ]) (sym one_less)
+
+no-more : {A : Type 0} (list : List A) → length list ≡ 0 → list ≡ []
+no-more [] _ = refl
+no-more (_ ∷ _) none_left = absurd (omega none_left)
+
+same-ends : {front before : Place} {step last : Step} → front ++ [ step ] ≡ before ++ [ last ] → step ≡ last
+same-ends {front = front} {before = before} {step = step} {last = last} same =
+    grind only (sym (at-end front step) ∙ ap Rattle.rejoin.specs.Place.last_step same ∙ at-end before last)
+
+abbrev now_of : RefValue Place → Place
+now_of place = place.now
+
+along-going : {A : Type 0} (now : A → Place) {edges : List Edge} {place : Place} {from from_now at at_now : ℕ}
+    {steps steps_now : List Step} {front rest : Place} {by_step by_step_now : List (Edge × ℕ)}
+    {by_address by_address_now : List (ℕ × (A × ℕ))}
+    → from_now ≡ from → at_now ≡ at → steps_now ≡ steps → by_step_now ≡ by_step → by_address_now ≡ by_address
+    → IsGoing now edges place from at steps front rest by_step by_address
+    → IsGoing now edges place from_now at_now steps_now front rest by_step_now by_address_now
+along-going {A = A} now {edges = edges} {place = place} {front = front} {rest = rest} from_is at_is steps_are step_is address_is =
+    subst (λ (it : ℕ × (ℕ × (List Step × (List (Edge × ℕ) × List (ℕ × (A × ℕ)))))).
+        IsGoing now edges place it.0 it.1.0 it.1.1.0 front rest it.1.1.1.0 it.1.1.1.1)
+      (λ i. (sym from_is i, (sym at_is i, (sym steps_are i, (sym step_is i, sym address_is i)))))
+
+-- The last place above is one step further.
+popped : (above left : List (RefValue Place)) (whole : RefValue Place) (place front rest : Place)
+    → some whole ≡ get_elem? above (length above - 1)
+    → left ≡ take (length above - 1) above
+    → place ≡ front ++ rest
+    → Climbs place (nows above) front
+    → (step : Step) × (more : Place) × (whole.now ≡ front ++ [ step ]) × (rest ≡ step ∷ more) × Climbs place (nows left) whole.now
+popped above left whole place front rest last left_is splits climbs =
+    next-step (nows left) place front rest whole.now splits
+      (subst (λ it. Climbs place it front)
+        (ap nows (last-apart above whole last ∙ ap (λ it. it ++ [ whole ]) (sym left_is)) ∙ nows-behind left whole) climbs)
+
+pub seats-lengthen-returns-in_err-get {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → seats-lengthen-returns-in_err-get-goal {𝓁}
+seats-lengthen-returns-in_err-get known = grind (auto, known, get_elem?-eq-none)
+
+pub seats-impl-Seats-make_room-returns {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → seats-impl-Seats-make_room-returns-goal {𝓁}
+seats-impl-Seats-make_room-returns known =
+    known.end-self ∙ sym known.fields_of-self-2.is
+    ∙ elim known.after-if-room-coming.branch as (λ _. known.after-if-room-coming.self ≡ known.args.self.old) [
+        | inl way ↦
+            let again : some way.in-Some-lengthen.field-0 ≡ some known.fields_of-self.by_item =
+              sym way.in-Some-lengthen.is ∙ way.lengthen.ensures.value
+              ∙ ap (λ it. lengthened ([] ∷ []) it []) (way.deref.ensures.value ∙ way.shorten.ensures.value)
+              ∙ reads-back known.fields_of-self.by_item way.shorten.ensures.ascends in
+            way.self-is ∙ grind only again ∙ sym known.fields_of-self.is
+        | inr way ↦ way.self-is
+      ]
+
+pub seats-impl-Numbers-a-shorten-loop-self-preserved {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → seats-impl-Numbers-a-shorten-loop-self-preserved-goal {𝓁}
+seats-impl-Numbers-a-shorten-loop-self-preserved known =
+    let (before, step) = known.in-Some-split_last.field-0 in
+    let at_is : known.loop-self.at.now ≡ before.now ++ [ step.now ] =
+      grind (auto, known.split_last-before.ensures.value, known.in-Some-split_last.is) in
+    subst (λ it. Climbs known.args.place.now it before.now)
+      (sym (nows-behind known.loop-self.above known.loop-self.at) ∙ ap nows (sym known.push.ensures.value))
+      (climbs-up (nows known.loop-self.above) known.args.place.now before.now known.loop-self.at.now step.now at_is
+        known.loop-self.invariant)
+
+pub seats-impl-Numbers-a-shorten-loop-above-init {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → seats-impl-Numbers-a-shorten-loop-above-init-goal {𝓁}
+seats-impl-Numbers-a-shorten-loop-above-init known edges holds are =
+    let stands : walked edges 0 known.loop-self.at.now ≡ some known.after-loop-self.number =
+      elim known.after-loop-self.branch as (λ _. walked edges 0 known.loop-self.at.now ≡ some known.after-loop-self.number) [
+        | inl way ↦
+            let found = sym known.get.ensures.value ∙ ap seen way.in-Some.is in
+            ap (walked edges 0) (sym (way.is_same.ensures.value way.if-is_same.is))
+            ∙ numbered-there now_of edges (nat_cmp known.address.result)
+                known.args.self.old.by_address are found
+            ∙ ap some (sym way.number-is)
+        | inr way ↦
+            let at_is : known.loop-self.at.now ≡ [] =
+              grind (auto, way.split_last-before.ensures.value, way.in-None-split_last.is) in
+            ap (walked edges 0) at_is ∙ ap some (sym way.number-is)
+      ] in
+    let (rest, going) = starts-going now_of edges known.args.place.now known.after-loop-self.number
+      (nows known.loop-self.above) known.loop-self.at.now known.args.self.old.by_step known.args.self.old.by_address
+      known.loop-self.invariant stands holds are in
+    (known.loop-self.at.now, rest, known.loop-self.invariant,
+      subst (λ it. IsGoing now_of edges known.args.place.now known.after-loop-self.number
+          known.after-loop-self.number it known.loop-self.at.now rest known.args.self.old.by_step known.args.self.old.by_address)
+        (sym known.new-steps.ensures.value) going)
+
+pub seats-impl-Numbers-a-shorten-loop-above-preserved {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → seats-impl-Numbers-a-shorten-loop-above-preserved-goal {𝓁}
+seats-impl-Numbers-a-shorten-loop-above-preserved known edges holds are =
+    let (front, rest, climbs, going) = known.loop-above.invariant edges holds are in
+    let whole = known.in-Some-pop.field-0 in
+    let (step, more, whole_was, rest_was, less) =
+      popped known.loop-above.above known.borrow-pop.new whole known.args.place.now front rest
+        (sym known.in-Some-pop.is ∙ known.pop.ensures.last) known.pop.ensures.rest going.writing.splits climbs in
+    let split : whole.now ≡ known.in-Some-split_last-2.field-0.0.now ++ [ known.in-Some-split_last-2.field-0.1.now ] =
+      grind (auto, known.split_last-step.ensures.value, known.in-Some-split_last-2.is) in
+    let last = known.in-Some-split_last-2.field-0.1.now in
+    let step_is : step ≡ last = same-ends (sym whole_was ∙ split) in
+    let whole_is : whole.now ≡ front ++ [ last ] = whole_was ∙ ap (λ it. front ++ [ it ]) step_is in
+    let going = subst (λ it. IsGoing now_of edges known.args.place.now known.loop-above.from
+        known.loop-above.number known.loop-above.steps front it known.loop-above.self-by_step known.loop-above.self-by_address)
+      (rest_was ∙ ap (λ it. it ∷ more) step_is) going in
+    let query = nat_cmp known.address-in-Some.result in
+    let found = lookup (edge_cmp (known.loop-above.number, last)) known.loop-above.self-by_step in
+    let noted_is = known.insert-in-Some.ensures.value.1.1 in
+    let noted_as = λ (number : ℕ).
+      altered query (some (known.address-in-Some.result, (whole, number))) (some (whole, number)) known.loop-above.self-by_address in
+    (front ++ [ last ], more, subst (λ it. Climbs known.args.place.now (nows known.borrow-pop.new) it) whole_is less,
+      elim known.after-match-known.branch [
+        | inl way ↦
+            let next = way.in-Some-known.field-0.now in
+            let (none_yet, there) : (known.loop-above.steps ≡ []) × (found ≡ some next) =
+              elim known.if-is_empty.branch [
+                | inl is ↦
+                    (no-more known.loop-above.steps (grind (known.is_empty.ensures.value, is.if-is_empty.is)),
+                      sym is.get-known.ensures.value ∙ ap seen (sym is.known-is ∙ way.in-Some-known.is))
+                | inr is ↦ absurd (grind only (sym is.known-is ∙ way.in-Some-known.is))
+              ] in
+            along-going now_of way.from-is way.number-is (way.steps-is ∙ none_yet) way.self-by_step-is
+              (noted_is ∙ ap noted_as way.number-is)
+              (goes-old now_of edges known.args.place.now query known.address-in-Some.result whole
+                (subst (λ it. IsGoing now_of edges known.args.place.now known.loop-above.from
+                    known.loop-above.number it front (last ∷ more) known.loop-above.self-by_step known.loop-above.self-by_address)
+                  none_yet going)
+                whole_is there)
+        | inr way ↦
+            let absent : known.loop-above.steps ≡ [] → found ≡ none =
+              λ none_yet.
+                elim known.if-is_empty.branch [
+                  | inl is ↦ sym is.get-known.ensures.value ∙ ap seen (sym is.known-is ∙ way.in-None-known.is)
+                  | inr is ↦ absurd (grind (known.is_empty.ensures.value, is.if-is_empty.is, ap length none_yet))
+                ] in
+            let next_is : way.next.result ≡ suc (length known.loop-above.self-by_step) =
+              way.next.is ∙ ap (λ it. it + 1) way.len.ensures.value ∙ omega in
+            along-going now_of way.from-is way.number-is (way.steps-is ∙ way.push-else-known.ensures.value)
+              (way.self-by_step-is ∙ way.insert.ensures.value.1.1)
+              (noted_is ∙ ap noted_as way.number-is)
+              (goes-new now_of edges known.args.place.now query known.address-in-Some.result whole
+                going whole_is absent next_is)
+      ])
+
+pub seats-impl-Numbers-a-shorten-returns {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → seats-impl-Numbers-a-shorten-returns-goal {𝓁}
+seats-impl-Numbers-a-shorten-returns known edges holds are =
+    let (front, rest, climbs, going) = known.loop-above.invariant edges holds are in
+    let known_edges = numbered edges (record { from = known.loop-above.from; steps = known.loop-above.steps }) in
+    let above_is : nows known.loop-above.above ≡ [] =
+      elim known.after-loop-above.branch [
+        | inl way ↦
+            let whole = way.in-Some-pop.field-0 in
+            let (step, _, whole_is, _, _) = popped known.loop-above.above known.borrow-pop.new whole known.args.place.now front rest
+              (sym way.in-Some-pop.is ∙ known.pop.ensures.last) known.pop.ensures.rest going.writing.splits climbs in
+            let none_there : whole.now ≡ [] =
+              grind (auto, way.split_last-step.ensures.value, way.in-None-split_last-2.is) in
+            absurd (omega (length-append front [ step ], ap length whole_is, ap length none_there))
+        | inr way ↦ ap nows (no-more known.loop-above.above (known.pop.ensures.some way.in-None-pop.is))
+      ] in
+    let short_is = ends-going now_of edges known.args.place.now going
+      (subst (λ it. Climbs known.args.place.now it front) above_is climbs) in
+    (sym short_is,
+      subst (Holds known_edges) (sym (ap (λ (it : _). it.by_step) known.end-self)) going.holds,
+      subst (AreNumbered now_of known_edges) (sym (ap (λ (it : _). it.by_address) known.end-self))
+        going.are_numbered)

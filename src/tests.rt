@@ -350,11 +350,32 @@ fn places_stay_short_when_two_sites_take_turns() {
         let mut sites = [Replica::claim(1, List::new()), Replica::claim(2, List::new())];
         for turn in 0..200 {
             let Ok(change) = sites[turn % 2].insert(index_of_turn(turn), 'x') else { panic!("the edit was refused") };
-            assert!(change.to_bytes().len() <= 103 + 4 * 33);
+            assert!(change.to_bytes().len() <= 111 + 4 * 33);
             sites[1 - turn % 2].merge(&change);
         }
         assert!(sites[0].state().len() == 200);
     }
+}
+
+/// Each new job goes in behind the first one, and that one is then put off behind it. Every way is longer than the one before,
+/// and a list that spells each out has 33 MB after a thousand rounds.
+#[test]
+fn a_queue_stays_small() {
+    let mut site = Replica::claim(1, List::new());
+    let mut other = Replica::claim(2, List::new());
+    for value in ['a', 'b'] {
+        assert!(site.insert(0, value).is_ok());
+    }
+    other.merge(site.state());
+    for _ in 0..1000 {
+        for change in [site.insert(1, 'x'), site.move_to(0, 1)] {
+            let Ok(change) = change else { panic!("the edit was refused") };
+            other.merge(&change);
+        }
+    }
+    assert!(other.state() == site.state());
+    assert!(site.state().to_bytes().len() < 170 * 1002);
+    assert!(List::from_bytes(&site.state().to_bytes()) == Some(site.state().clone()));
 }
 
 /// The places that items had before are not kept, so a list doesn't grow with its moves.
@@ -367,7 +388,7 @@ fn a_list_that_is_reordered_stays_small() {
         sites[1 - turn % 2].merge(&change);
     }
     assert!(sites[0].state() == sites[1].state());
-    assert!(sites[0].state().to_bytes().len() < 25_000);
+    assert!(sites[0].state().to_bytes().len() < 8_000);
 }
 
 fn merged_lists(one: &List<char>, other: &List<char>) -> List<char> {
@@ -396,10 +417,10 @@ fn a_change_stays_small_while_a_site_goes_on() {
     let mut back = Replica::claim(2, List::new());
     for index in 0..300 {
         let Ok(change) = forth.insert(index, 1u8) else { panic!() };
-        assert!(change.to_bytes().len() == 133);
+        assert!(change.to_bytes().len() == 141);
         let Ok(change) = back.insert(0, 1u8) else { panic!() };
         // The first item is right of the start, and all others left of the first.
-        assert!(change.to_bytes().len() <= 133 + 33);
+        assert!(change.to_bytes().len() <= 141 + 33);
     }
 }
 

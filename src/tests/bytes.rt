@@ -1,5 +1,6 @@
 //! States as bytes: read back, and read after damage.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::string::String;
 use std::vec::Vec;
@@ -23,7 +24,7 @@ const TWO_KEYS: [u8; 68] = [
 ];
 
 // `docs/format.md` shows this list too: site 2 put in "m" and "n", and site 1 moved "m" behind "n" and then removed "n".
-const MOVED_ONCE: [u8; 203] = [
+const MOVED_ONCE: [u8; 211] = [
     0x06, // a List
     0x03, 0, 0, 0, 0, 0, 0, 0, // the clock: the greatest number is 3
     0x02, 0, 0, 0, 0, 0, 0, 0, // two items
@@ -37,7 +38,8 @@ const MOVED_ONCE: [u8; 203] = [
     0x02, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // the item of site 2 with the count 1
     0x01, // it has a place
     0x03, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // since time 3, by site 1
-    0x02, 0, 0, 0, 0, 0, 0, 0, // a place of two steps
+    0, 0, 0, 0, 0, 0, 0, 0, // a place that starts at the way 0, which is empty
+    0x02, 0, 0, 0, 0, 0, 0, 0, // and has two steps after it, which get the numbers 1 and 2
     0x01, // right
     0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // put there by site 2 at time 2
     0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // the item of site 2 with the count 2
@@ -191,7 +193,7 @@ fn altered(at: usize, byte: u8) -> Vec<u8> {
 fn a_number_past_the_clock_of_a_list_is_refused() {
     // The counts of the removed item, the times of the value and of the place, and in the first step of the place the time
     // and the count.
-    for at in [62, 34, 194, 96, 129, 145] {
+    for at in [62, 34, 202, 96, 137, 153] {
         let mut bytes = altered(at, 9);
         assert!(is_refused::<List<char>>(&bytes));
         bytes[1] = 9;
@@ -202,12 +204,12 @@ fn a_number_past_the_clock_of_a_list_is_refused() {
 
 #[test]
 fn a_place_that_names_another_item_is_refused() {
-    assert!(is_refused::<List<char>>(&altered(170, 1)));
-    assert!(is_refused::<List<char>>(&altered(178, 2)));
+    assert!(is_refused::<List<char>>(&altered(178, 1)));
+    assert!(is_refused::<List<char>>(&altered(186, 2)));
     let empty_place = {
         let mut bytes = Vec::from(&MOVED_ONCE[..112]);
-        put(&mut bytes, &[0]);
-        bytes.extend_from_copies(&MOVED_ONCE[186..]);
+        put(&mut bytes, &[0, 0]);
+        bytes.extend_from_copies(&MOVED_ONCE[194..]);
         bytes
     };
     assert!(is_refused::<List<char>>(&empty_place));
@@ -338,18 +340,18 @@ fn step(side: Side, write: (u64, u64), item: (u64, u64)) -> Step {
 }
 
 fn place(steps: &[Step]) -> Place {
-    Place { steps: Vec::from(steps) }
+    steps.iter().fold(Place::root(), |place, step| place.then(*step))
 }
 
 /// Left of an item, the item, and right of it. Then the way decides from its start, not its length.
 #[test]
 fn the_order_of_places_stays() {
     let root = step(Side::Right, (5, 5), (5, 5));
-    is_below(place(&[root, step(Side::Left, (9, 9), (9, 9))]), place(&[root]));
-    is_below(place(&[root]), place(&[root, step(Side::Right, (0, 0), (0, 0))]));
-    is_below(place(&[step(Side::Left, (9, 9), (9, 9))]), place(&[]));
-    is_below(place(&[root, step(Side::Right, (9, 9), (9, 9))]), place(&[step(Side::Right, (5, 256), (0, 0))]));
-    is_below(place(&[step(Side::Left, (9, 9), (9, 9))]), place(&[root]));
+    stands_before(place(&[root, step(Side::Left, (9, 9), (9, 9))]), place(&[root]));
+    stands_before(place(&[root]), place(&[root, step(Side::Right, (0, 0), (0, 0))]));
+    stands_before(place(&[step(Side::Left, (9, 9), (9, 9))]), place(&[]));
+    stands_before(place(&[root, step(Side::Right, (9, 9), (9, 9))]), place(&[step(Side::Right, (5, 256), (0, 0))]));
+    stands_before(place(&[step(Side::Left, (9, 9), (9, 9))]), place(&[root]));
     // On the right by site, time and item, and on the left the other way round.
     for (low, high) in [
         (((4, 9), (9, 9)), ((5, 5), (5, 5))),
@@ -357,9 +359,14 @@ fn the_order_of_places_stays() {
         (((5, 5), (4, 9)), ((5, 5), (5, 5))),
         (((5, 5), (5, 5)), ((5, 5), (5, 256))),
     ] {
-        is_below(place(&[step(Side::Right, low.0, low.1)]), place(&[step(Side::Right, high.0, high.1)]));
-        is_below(place(&[step(Side::Left, high.0, high.1)]), place(&[step(Side::Left, low.0, low.1)]));
+        stands_before(place(&[step(Side::Right, low.0, low.1)]), place(&[step(Side::Right, high.0, high.1)]));
+        stands_before(place(&[step(Side::Left, high.0, high.1)]), place(&[step(Side::Left, low.0, low.1)]));
     }
+}
+
+fn stands_before(low: Place, high: Place) {
+    assert!(low.cmp(&high) == Ordering::Less);
+    assert!(high.cmp(&low) == Ordering::Greater);
 }
 
 /// A set of these two is read with `low` first and refused with `high` first.

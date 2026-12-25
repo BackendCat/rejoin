@@ -1,8 +1,10 @@
 //! Where an item of a list stands, and a new place between two others. The order of two places depends on nothing else, so
 //! every site has the same one.
 
+use std::alloc::out_of_memory;
 use std::cmp::Ordering;
 use std::marker::Model;
+use std::rc::Rc;
 use std::vec::Vec;
 
 use crate::or_set::Dot;
@@ -10,6 +12,8 @@ use crate::stored::Pack;
 
 ghost { from Rattle.core.specs.Traits.Cmp use is_eq };
 ghost { from Rattle.std.specs.Collections.BTree use Each, seen };
+ghost { from native.List use length };
+ghost { from Prim.Native.Nat use suc };
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Side {
@@ -86,14 +90,65 @@ impl Step {
 
 /// The way to an item in a tree. What hangs left of an item comes before it, and what hangs right of it comes after. The last
 /// step names the item, so two items never have one place.
-#[derive(Clone, Drop)]
+///
+/// Edits in one spot give long ways, each with the one before it as its front. So a place has just its last step, and shares
+/// the way to it.
+#[derive(Clone)]
 pub(crate) struct Place {
-    pub(crate) steps: Vec<Step>,
+    last: Option<Rc<Node>>,
 }
 
 impl Model for Place {
     ghost Value = { specs.place.Place };
-    ghost Place = { λ steps. steps };
+    ghost Place = { specs.place.way_to };
+    ghost any = { [] };
+}
+
+#[derive(Drop)]
+struct Node {
+    before: Place,
+    /// A place further up, so that a long way is climbed in few steps.
+    jump: Place,
+    /// The depth of that place.
+    landing: u64,
+    step: Step,
+    /// How many steps the way has, with this one.
+    depth: u64,
+    /// The greatest number in them.
+    newest: u64,
+    ghost sums_up: {
+        (depth ≡ suc (length before)) × (newest ≡ specs.place.newest (before ++ [ step ]))
+        × (landing ≡ length jump) × specs.place.IsFront jump before
+    },
+}
+
+impl Model for Node {
+    ghost Value = { specs.place.Place };
+    ghost Node = { λ before _ _ step _ _. before ++ [ step ] };
+    ghost any = { [] };
+}
+
+/// A way from elsewhere can be long, so this is a loop.
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut rest = self.last.take();
+        while let Some(shared) = rest {
+            let Some(mut node) = Rc::into_inner(shared) else { return };
+            // This frees nothing: the way before the step has that place too.
+            node.jump = Place::root();
+            rest = node.before.last.take();
+        }
+    }
+}
+
+/// Where two ways part.
+#[derive(Drop)]
+struct Fork<'a> {
+    /// How many steps they have in common.
+    shared: u64,
+    /// The first step of each after those.
+    ours: Option<&'a Step>,
+    theirs: Option<&'a Step>,
 }
 
 impl PartialEq for Place {
@@ -117,67 +172,213 @@ impl PartialOrd for Place {
 impl Ord for Place {
     ghost cmp = { specs.place.place_cmp };
 
-    // A place from elsewhere can be long, so this is a loop.
     fn cmp(&self, other: &Place) -> Ordering {
-        let mut ours = self.steps.iter();
-        let mut theirs = other.steps.iter();
-        loop {
-            match (ours.next(), theirs.next()) {
-                (None, None) => return Ordering::Equal,
-                (None, Some(step)) => {
-                    return match step.side {
-                        Side::Left => Ordering::Greater,
-                        Side::Right => Ordering::Less,
-                    };
-                }
-                (Some(step), None) => {
-                    return match step.side {
-                        Side::Left => Ordering::Less,
-                        Side::Right => Ordering::Greater,
-                    };
-                }
-                (Some(ours), Some(theirs)) => {
-                    let order = ours.cmp(theirs);
-                    if order != Ordering::Equal {
-                        return order;
-                    }
-                }
-            }
+        let fork = self.fork(other);
+        match (fork.ours, fork.theirs) {
+            (None, None) => Ordering::Equal,
+            (None, Some(step)) => match step.side {
+                Side::Left => Ordering::Greater,
+                Side::Right => Ordering::Less,
+            },
+            (Some(step), None) => match step.side {
+                Side::Left => Ordering::Less,
+                Side::Right => Ordering::Greater,
+            },
+            (Some(ours), Some(theirs)) => ours.cmp(theirs),
         }
     }
 }
 
 impl Place {
+    /// The way of no steps, which is no item's place.
+    pub(crate) fn root() -> Place
+        ensures { result ≡ [] }
+    {
+        Place { last: None }
+    }
+
+    pub(crate) fn then(&self, step: Step) -> Place
+        ensures { result ≡ self.now ++ [ step ] }
+    {
+        let Some(depth) = self.depth().checked_add(1) else { out_of_memory() };
+        let newest = self.newest().max(step.write.count.max(step.item.count));
+        let jump = self.next_jump().clone();
+        let landing = jump.depth();
+        Place { last: Some(Rc::new(Node { before: self.clone(), jump, landing, step, depth, newest })) }
+    }
+
+    /// Where the places right behind this one jump to: as far as the last two jumps together if those are equally long, and
+    /// else here. This is the skew-binary list of Myers (1983), and it makes the way between any two depths logarithmic.
+    fn next_jump(&self) -> &Place
+        ensures { specs.place.IsFront result.now self.now }
+    {
+        let near = self.jump();
+        let far = near.jump();
+        if self.depth() - near.depth() == near.depth() - far.depth() { far } else { self }
+    }
+
+    fn jump(&self) -> &Place
+        ensures { specs.place.IsFront result.now self.now }
+    {
+        match self.node() {
+            Some(node) => &node.jump,
+            None => self,
+        }
+    }
+
+    fn node(&self) -> Option<&Node>
+        ensures { elim result [ Some node ↦ self.now ≡ node.now | None ↦ self.now ≡ [] ] }
+    {
+        self.last.as_deref()
+    }
+
+    pub(crate) fn depth(&self) -> u64
+        ensures { result ≡ length self.now }
+    {
+        match self.node() {
+            Some(node) => node.depth,
+            None => 0,
+        }
+    }
+
+    /// The way before the last step, and that step.
+    pub(crate) fn split_last(&self) -> Option<(&Place, &Step)>
+        ensures { elim result [ Some it ↦ self.now ≡ it.0.now ++ [ it.1.now ] | None ↦ self.now ≡ [] ] }
+    {
+        let node = self.node()?;
+        Some((&node.before, &node.step))
+    }
+
+    /// Two places with one address at one time are the same, but equal ones can have two.
+    pub(crate) fn address(&self) -> usize {
+        match &self.last {
+            Some(node) => Rc::as_ptr(node).addr(),
+            None => 0,
+        }
+    }
+
+    pub(crate) fn is_same(&self, other: &Place) -> bool
+        ensures { result ≡ true → self.now ≡ other.now }
+    {
+        match (&self.last, &other.last) {
+            (Some(ours), Some(theirs)) => Rc::ptr_eq(ours, theirs),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    fn newest(&self) -> u64
+        ensures { result ≡ specs.place.newest self.now }
+    {
+        match self.node() {
+            Some(node) => node.newest,
+            None => 0,
+        }
+    }
+
+    /// Goes up from the two ends until they meet, so what two ways share costs nothing.
+    fn fork<'a>(&'a self, other: &'a Place) -> Fork<'a>
+        ensures { specs.place.Part self.now other.now result.shared (seen result.ours) (seen result.theirs) }
+    {
+        let (mut ours, our_step) = self.up_to(other.depth());
+        let (mut theirs, their_step) = other.up_to(self.depth());
+        let mut fork = Fork { shared: ours.depth(), ours: our_step, theirs: their_step };
+        if ours.is_same(theirs) {
+            return fork;
+        }
+        if let Some(fork) = ours.fork_of_level(theirs) {
+            return fork;
+        }
+        while !ours.is_same(theirs) && let (Some(our), Some(their)) = (ours.node(), theirs.node()) {
+            if our.step != their.step {
+                fork = Fork { shared: our.before.depth(), ours: Some(&our.step), theirs: Some(&their.step) };
+            }
+            ours = &our.before;
+            theirs = &their.before;
+        }
+        fork
+    }
+
+    /// The same for any two places that go on from these, which have one depth, by jumps. It is `None` if the two have equal
+    /// steps in two copies, as those of two sites that aren't merged yet.
+    fn fork_of_level<'a>(&'a self, other: &'a Place) -> Option<Fork<'a>>
+        requires { length self.now ≡ length other.now }
+        ensures {
+            elim result [
+                | Some it ↦
+                    (one two : _) → specs.place.IsFront self.now one → specs.place.IsFront other.now two
+                    → specs.place.Part one two it.shared (seen it.ours) (seen it.theirs)
+                | None ↦ ⊤
+            ]
+        }
+    {
+        let (mut ours, mut theirs) = (self, other);
+        while let (Some(our), Some(their)) = (ours.node(), theirs.node()) {
+            if our.before.is_same(&their.before) {
+                if our.step == their.step {
+                    return None;
+                }
+                return Some(Fork { shared: our.before.depth(), ours: Some(&our.step), theirs: Some(&their.step) });
+            }
+            (ours, theirs) = if our.landing != their.landing || our.jump.is_same(&their.jump) {
+                (&our.before, &their.before)
+            } else {
+                (&our.jump, &their.jump)
+            };
+        }
+        None
+    }
+
+    /// The first `depth` steps, and the one after them.
+    fn up_to(&self, depth: u64) -> (&Place, Option<&Step>)
+        ensures { specs.place.IsCut depth self.now result.0.now (seen result.1) }
+    {
+        let mut place = self;
+        let mut next = None;
+        while let Some(node) = place.node() && depth < node.depth {
+            if depth < node.landing {
+                place = &node.jump;
+            } else {
+                next = Some(&node.step);
+                place = &node.before;
+            }
+        }
+        (place, next)
+    }
+
     /// A place for `item` between two that stand next to each other. `None` is an end of the list. `write` is the site that puts
     /// it there, and its clock.
     pub(crate) fn between(write: Dot, item: Dot, low: Option<&Place>, high: Option<&Place>) -> Place
         ensures { result ≡ specs.place.between write item (seen low) (seen high) }
     {
-        if goes_right(low, high) {
-            Place::beside(Step { side: Side::Right, write, item }, steps_of(low), steps_of(high))
-        } else {
-            Place::beside(Step { side: Side::Left, write, item }, steps_of(high), steps_of(low))
-        }
+        let root = Place::root();
+        let side = if goes_right(low, high) { Side::Right } else { Side::Left };
+        let low = low.unwrap_or(&root);
+        let high = high.unwrap_or(&root);
+        let (next, other) = if side == Side::Right { (low, high) } else { (high, low) };
+        next.beside(other, Step { side, write, item })
     }
 
-    /// Takes the way of `steps` until it has left the way of `other` and comes to a step that `new` can stand beside, and puts
-    /// `new` there: as near to the root as it can be.
-    fn beside(new: Step, steps: &[Step], other: &[Step]) -> Place
-        ensures { result ≡ specs.place.beside new steps.now other.now }
+    /// This way until it has left the way to `other` and comes to a step that `new` can stand beside, and then `new`: as near to
+    /// the root as it can be.
+    fn beside(&self, other: &Place, new: Step) -> Place
+        ensures { result ≡ specs.place.beside new self.now other.now }
     {
-        let mut way = Vec::new();
-        let mut others = other.iter();
-        let mut is_shared = true;
-        for step in steps {
-            if is_shared && let Some(theirs) = others.next() {
-                is_shared = step == theirs;
-            } else if new.is_outer(step) {
+        let fork = self.fork(other);
+        let mut kept = self;
+        let mut place = self;
+        while let Some(node) = place.node() {
+            let above = node.before.depth();
+            // The step with which it leaves the way to `other` stays.
+            if above < fork.shared || (above == fork.shared && fork.theirs.is_some()) {
                 break;
             }
-            way.push(*step);
+            if new.is_outer(&node.step) {
+                kept = &node.before;
+            }
+            place = &node.before;
         }
-        way.push(new);
-        Place { steps: way }
+        kept.then(new)
     }
 
     /// Whether `clock` is at least every number of the steps, and the last one names `item`.
@@ -186,13 +387,8 @@ impl Place {
             (result ≡ true) ↔ (Each (specs.list.HasSeen clock) self.now × (specs.place.item_of self.now ≡ Some item))
         }
     {
-        for step in &self.steps {
-            if clock < step.write.count.max(step.item.count) {
-                return false;
-            }
-        }
-        match self.steps.last() {
-            Some(last) => last.item == item,
+        match self.node() {
+            Some(node) => node.newest <= clock && node.step.item == item,
             None => false,
         }
     }
@@ -201,8 +397,8 @@ impl Place {
     fn age(&self) -> u64
         ensures { result ≡ specs.place.age self.now }
     {
-        match self.steps.last() {
-            Some(last) => last.write.count,
+        match self.node() {
+            Some(node) => node.step.write.count,
             None => 0,
         }
     }
@@ -210,28 +406,11 @@ impl Place {
     fn hangs(&self, side: Side, root: &Place) -> bool
         ensures { result ≡ specs.place.hangs side root.now self.now }
     {
-        let mut above = root.steps.iter();
-        let mut below = self.steps.iter();
-        loop {
-            match (above.next(), below.next()) {
-                (_, None) => return false,
-                (None, Some(step)) => return step.side == side,
-                (Some(ours), Some(theirs)) => {
-                    if ours != theirs {
-                        return false;
-                    }
-                }
-            }
+        let fork = self.fork(root);
+        match (fork.ours, fork.theirs) {
+            (Some(step), None) => step.side == side,
+            _ => false,
         }
-    }
-}
-
-fn steps_of(place: Option<&Place>) -> &[Step]
-    ensures { result.now ≡ specs.place.way_to (seen place) }
-{
-    match place {
-        Some(place) => &place.steps,
-        None => &[],
     }
 }
 
@@ -278,19 +457,5 @@ impl Pack for Step {
         let (write, rest) = Dot::unpack(rest)?;
         let (item, rest) = Dot::unpack(rest)?;
         Some((Step { side, write, item }, rest))
-    }
-}
-
-impl Pack for Place {
-    ghost fits = { specs.stored.place_fits };
-    ghost bytes = { specs.stored.place_bytes };
-
-    fn pack(&self, to: &mut Vec<u8>) {
-        self.steps.pack(to);
-    }
-
-    fn unpack(from: &[u8]) -> Option<(Place, &[u8])> {
-        let (steps, rest) = Vec::unpack(from)?;
-        Some((Place { steps }, rest))
     }
 }

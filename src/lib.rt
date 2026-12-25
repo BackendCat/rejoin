@@ -12,6 +12,7 @@ mod or_set;
 mod place;
 mod register;
 mod replica;
+mod seats;
 mod stored;
 #[cfg(test)]
 mod tests;

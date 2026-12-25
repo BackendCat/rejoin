@@ -1,0 +1,203 @@
+//! The places of the items of a list, in memory and as they are saved. What several ways share is there once.
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::marker::Model;
+use std::vec::Vec;
+
+use crate::list::Slot;
+use crate::or_set::Dot;
+use crate::place::{Place, Step};
+use crate::register::Written;
+use crate::stored::Pack;
+
+ghost { from Rattle.core.specs.Traits.Cmp use is_eq };
+ghost { from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp };
+ghost { from Rattle.rejoin.specs.Lemmas.Seats use AreNumbered, Holds };
+ghost { from Rattle.std.specs.Collections.BTree use Ascends, map_cmp };
+ghost { from std.List use List, [] };
+
+/// The last place of each item, by its id.
+#[derive(Clone, Drop)]
+pub(crate) struct Seats {
+    pub(crate) by_item: BTreeMap<Dot, Slot<Place>>,
+    /// How many steps may still come from other sites before the ways are shared again: each change that is merged has a way of
+    /// its own, even if most of it is here already.
+    room: u64,
+}
+
+impl Model for Seats {
+    ghost Value = { List specs.seats.Seat };
+    ghost Seats = { λ by_item _. by_item };
+}
+
+impl PartialEq for Seats {
+    ghost eq = { λ x y. is_eq (map_cmp dot_cmp (specs.list.slot_cmp specs.place.place_cmp) x y) };
+
+    fn eq(&self, other: &Seats) -> bool {
+        self.by_item.cmp(&other.by_item) == Ordering::Equal
+    }
+}
+
+impl Eq for Seats {}
+
+impl Seats {
+    pub(crate) fn of(by_item: BTreeMap<Dot, Slot<Place>>) -> Seats
+        ensures { result ≡ by_item }
+    {
+        Seats { by_item, room: 0 }
+    }
+
+    /// Shares what the ways have in common, if those that come in with `other` could make the list much larger than it has to be.
+    pub(crate) fn make_room(&mut self, other: &Seats)
+        ensures { self.new ≡ self.old }
+    {
+        let mut coming = 0u64;
+        for (id, slot) in other.by_item.iter() {
+            if let Slot::Kept(seat) = slot
+                && !self.has(id, seat)
+            {
+                coming = coming.saturating_add(seat.value.depth());
+            }
+        }
+        if self.room < coming
+            && let Some(shared) = lengthen(&shorten(&self.by_item))
+        {
+            *self = shared;
+        }
+        self.room = self.room.saturating_sub(coming);
+    }
+
+    /// Whether that write is the last one here too.
+    fn has(&self, id: &Dot, seat: &Written<Place>) -> bool {
+        match self.by_item.get(id) {
+            Some(Slot::Kept(own)) => own.time == seat.time && own.site == seat.site,
+            Some(Slot::Removed) => true,
+            None => false,
+        }
+    }
+}
+
+/// A place as it is saved. The empty way has the number 0, and the others get theirs in the order in which the places, by the
+/// ids of their items, first come to them. This is the longest way that had a number, and the steps after it.
+#[derive(Drop)]
+pub(crate) struct Short {
+    from: u64,
+    steps: Vec<Step>,
+}
+
+impl Model for Short {
+    ghost Value = { specs.seats.Short };
+    ghost Short = { λ from steps. record { from = from; steps = steps } };
+}
+
+/// The ways that have a number.
+#[derive(Drop)]
+struct Numbers<'a> {
+    /// By the number of the way before the last step, and that step. The empty way isn't here.
+    by_step: BTreeMap<(u64, Step), u64>,
+    /// By the address of the last step. A long way that many places share is then gone through once.
+    by_address: BTreeMap<usize, (&'a Place, u64)>,
+}
+
+pub(crate) fn shorten(by_item: &BTreeMap<Dot, Slot<Place>>) -> Vec<(Dot, Slot<Short>)>
+    ensures { result ≡ specs.seats.shorts [] by_item.now }
+    ensures ascends { Ascends dot_cmp by_item.now }
+{
+    let mut numbers = Numbers { by_step: BTreeMap::new(), by_address: BTreeMap::new() };
+    let mut short = Vec::new();
+    for (id, slot) in by_item.iter() {
+        let slot = match slot {
+            Slot::Kept(seat) => {
+                Slot::Kept(Written { time: seat.time, site: seat.site, value: numbers.shorten(&seat.value) })
+            }
+            Slot::Removed => Slot::Removed,
+        };
+        short.push((*id, slot));
+    }
+    short
+}
+
+impl<'a> Numbers<'a> {
+    fn shorten(&mut self, place: &'a Place) -> Short
+        ensures {
+            (edges : _)
+            → Holds edges self.old.by_step
+            → AreNumbered (λ it. it.now) edges self.old.by_address
+            → (result ≡ specs.seats.shortened edges 0 place.now)
+              × Holds (specs.seats.numbered edges result) self.new.by_step
+              × AreNumbered (λ it. it.now) (specs.seats.numbered edges result) self.new.by_address
+        }
+    {
+        let mut above = Vec::new();
+        let mut at = place;
+        let mut number = loop {
+            if let Some((known, number)) = self.by_address.get(&at.address())
+                && known.is_same(at)
+            {
+                break *number;
+            }
+            let Some((before, _)) = at.split_last() else { break 0 };
+            above.push(at);
+            at = before;
+        };
+
+        let mut from = number;
+        let mut steps = Vec::new();
+        while let Some(place) = above.pop() {
+            let Some((_, step)) = place.split_last() else { break };
+            let known = if steps.is_empty() { self.by_step.get(&(number, *step)) } else { None };
+            if let Some(next) = known {
+                number = *next;
+                from = number;
+            } else {
+                let next = self.by_step.len() as u64 + 1;
+                self.by_step.insert((number, *step), next);
+                steps.push(*step);
+                number = next;
+            }
+            self.by_address.insert(place.address(), (place, number));
+        }
+        Short { from, steps }
+    }
+}
+
+/// `None` if a place starts from a way that has no number yet.
+pub(crate) fn lengthen(short: &[(Dot, Slot<Short>)]) -> Option<Seats>
+    ensures { result ≡ specs.seats.lengthened [ [] ] short.now [] }
+{
+    let mut ways = Vec::new();
+    ways.push(Place::root());
+    let mut by_item = BTreeMap::new();
+    for (id, slot) in short {
+        let slot = match slot {
+            Slot::Kept(seat) => {
+                let mut place = ways.get(seat.value.from as usize)?.clone();
+                for step in &seat.value.steps {
+                    place = place.then(*step);
+                    ways.push(place.clone());
+                }
+                Slot::Kept(Written { time: seat.time, site: seat.site, value: place })
+            }
+            Slot::Removed => Slot::Removed,
+        };
+        by_item.insert(*id, slot);
+    }
+    Some(Seats { by_item, room: ways.len() as u64 })
+}
+
+impl Pack for Short {
+    ghost fits = { specs.stored.short_fits };
+    ghost bytes = { specs.stored.short_bytes };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        self.from.pack(to);
+        self.steps.pack(to);
+    }
+
+    fn unpack(from: &[u8]) -> Option<(Short, &[u8])> {
+        let (from, rest) = u64::unpack(from)?;
+        let (steps, rest) = Vec::unpack(rest)?;
+        Some((Short { from, steps }, rest))
+    }
+}

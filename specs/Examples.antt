@@ -7,11 +7,13 @@ from Rattle.rejoin.specs.Counts use joined, total
 from Rattle.rejoin.specs.Lemmas.Exact use nat_exact
 use Rattle.rejoin.specs.Lemmas.OrSet as set_lemmas
 use Rattle.rejoin.specs.List as list
-from Rattle.rejoin.specs.List use Kept, Removed
+from Rattle.rejoin.specs.List use Kept, Removed, Slot
 use Rattle.rejoin.specs.LwwMap as map
 use Rattle.rejoin.specs.OrSet as set
 from Rattle.rejoin.specs.OrSet use Dot, IsValid, State, added, has_value, removed
+from Rattle.rejoin.specs.Place use Right, Step
 use Rattle.rejoin.specs.Register as register
+from Rattle.rejoin.specs.Seats use shorts
 from Rattle.rejoin.specs.Semilattice use Reached, merges, starts
 from Rattle.rejoin.specs.Stored use
     g_counter_bytes, list_state_bytes, lww_map_bytes, lww_register_bytes, or_set_bytes, pn_counter_bytes
@@ -262,8 +264,8 @@ removed_as_bytes :
 unfolding after three no_items first_item
 removed_as_bytes = refl
 
--- Site 2 moves the 20 to the end: the clock, no values, one place. That is a write at time 4 by site 2, of one step: right,
--- written by site 2 at 4, the item (1, 2).
+-- Site 2 moves the 20 to the end: the clock, no values, one place. That is a write at time 4 by site 2, from the empty
+-- way, 0, with one step: right, written by site 2 at 4, the item (1, 2).
 moved_as_bytes :
     list_state_bytes (little_endian 1) (list.movement 2 (record { site = 1; count = 2 }) 1 2 three)
     ≡ 6 ∷ 4 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
@@ -271,8 +273,26 @@ moved_as_bytes :
       ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
       ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 2 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
       ∷ 1 ∷ 4 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 2 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
-      ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+      ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
       ∷ 1 ∷ 2 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 4 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
       ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 2 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ []
 unfolding after three no_items
 moved_as_bytes = refl
+
+-- A second item to the right of the first: its place starts from the way 1, that of the first item, and has one step more.
+second_item : Dot
+second_item = record { site = 1; count = 2 }
+
+right_step : Dot → Step
+right_step item = record { side = Right; write = item; item = item }
+
+seat : {A : Type 0} → Dot → A → Dot × Slot A
+seat id value = (id, Kept (record { time = id.count; site = id.site; value = value }))
+
+shared_once :
+    shorts [] (seat first_item [ right_step first_item ]
+      ∷ seat second_item (right_step first_item ∷ right_step second_item ∷ []) ∷ [])
+    ≡ seat first_item (record { from = 0; steps = [ right_step first_item ] })
+      ∷ seat second_item (record { from = 1; steps = [ right_step second_item ] }) ∷ []
+unfolding seat right_step first_item second_item
+shared_once = refl

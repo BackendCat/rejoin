@@ -1,37 +1,40 @@
--- The map that puts a list in order has references to the places, and the specification has the places.
+-- What the program sorts has references to the places, and the specification has the places.
 from RattleGenerated.Prelude use ThisTarget
 mod Placed ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ
-from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
-from Rattle.rejoin.specs.List use filed, id_at, place_at
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.core.specs.Traits.Cmp use Greater
+from Rattle.rejoin.specs.Lemmas.Place use place-exact, place-total
+from Rattle.rejoin.specs.Lemmas.Sorted use IsRising
+from Rattle.rejoin.specs.List use id_at, place_at
 from Rattle.rejoin.specs.OrSet use Dot
 from Rattle.rejoin.specs.Place use Place, place_cmp
-from Rattle.std.specs.Collections.BTree use altered, pick
 from RattleOwnership.References use RefValue
 from native.List use get_elem?, length
 from std.List use List, [], map, ◌∷◌
+from std.Logic use ◌≢◌
 from std.Option use none, some
-from std.Path use ap, refl, ◌≡◌
+from std.Path use ap, refl, subst, ◌≡◌
 
 abbrev pub plain : {A : Type 0} → List (RefValue Place × A) → List (Place × A)
 plain list = map (λ it. (it.0.now, it.1)) list
 
-pub plain-filed : {A : Type 0} (place : RefValue Place) (value : A) (list : List (RefValue Place × A))
-    → plain (altered (λ (it : RefValue Place). place_cmp place.now it.now) (some (place, value)) (some value) list)
-      ≡ filed (some (place.now, value)) (plain list)
-plain-filed _ _ [] = refl
-plain-filed place value (first ∷ rest) = by_order (place_cmp place.now first.0.now) (plain-filed place value rest)
-  where
-    by_order : (order : Ordering)
-        → plain (altered (λ (it : RefValue Place). place_cmp place.now it.now) (some (place, value)) (some value) rest)
-          ≡ filed (some (place.now, value)) (plain rest)
-        → plain (pick order ((place, value) ∷ first ∷ rest) ((first.0, value) ∷ rest)
-            (first ∷ altered (λ (it : RefValue Place). place_cmp place.now it.now) (some (place, value)) (some value) rest))
-          ≡ pick order ((place.now, value) ∷ plain (first ∷ rest)) ((first.0.now, value) ∷ plain rest)
-              ((first.0.now, first.1) ∷ filed (some (place.now, value)) (plain rest))
-    by_order Less _ = refl
-    by_order Equal _ = refl
-    by_order Greater later = ap (λ it. (first.0.now, first.1) ∷ it) later
+at-plain : {A : Type 0} (list : List (RefValue Place × A)) (index : ℕ) (entry : Place × A)
+    → get_elem? (plain list) index ≡ some entry
+    → (was : RefValue Place × A) × (get_elem? list index ≡ some was) × (was.0.now ≡ entry.0)
+at-plain [] _ _ is = absurd (grind only is)
+at-plain (first ∷ _) zero _ is = (first, refl, ap (λ it. elim it [ none ↦ first.0.now | some it ↦ it.0 ]) is)
+at-plain (_ ∷ rest) (suc index) entry is = at-plain rest index entry is
+
+-- A list that is sorted by the places behind its references is sorted by its places.
+pub plain-rising : {A : Type 0} (list : List (RefValue Place × A))
+    → ((i j : ℕ) (x y : RefValue Place × A) → i < j → get_elem? list i ≡ some x → get_elem? list j ≡ some y
+      → place_cmp x.0.now y.0.now ≢ Greater)
+    → IsRising {V = A} place-total place-exact (plain list)
+plain-rising list rising i j x y less at_x at_y =
+    let (one, there, is) = at-plain list i x at_x in
+    let (other, there_too, is_too) = at-plain list j y at_y in
+    subst (λ (it : Place × Place). place_cmp it.0 it.1 ≢ Greater) (λ i. (is i, is_too i))
+      (rising i j one other less there there_too)
 
 mod _ {T : Type 0} where
   pub name-of : (list : List (RefValue Place × (Dot × T))) (index : ℕ) (entry : RefValue Place × (Dot × T))

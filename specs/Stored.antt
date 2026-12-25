@@ -6,9 +6,10 @@ from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp
 use Rattle.rejoin.specs.List as list
 from Rattle.rejoin.specs.List use AllFit, Kept, Removed, Slot
 from Rattle.rejoin.specs.OrSet use AreCovered, Dot, Entry, State, entry_cmp
-from Rattle.rejoin.specs.Place use Left, Place, Right, Side, Step
+from Rattle.rejoin.specs.Place use Left, Right, Side, Step
 use Rattle.rejoin.specs.PnCounter as pn_counter
 from Rattle.rejoin.specs.Register use Written
+from Rattle.rejoin.specs.Seats use Short, shorts
 from native.List use length
 from Rattle.core.specs.Traits.Cmp use Ordering, nat_cmp
 from Rattle.std.specs.Collections.BTree use Ascends, Each
@@ -70,7 +71,7 @@ mod _ {K V : Type 0} where
   abbrev pub map_bytes : (K × V → List ℕ) → List (K × V) → List ℕ
   map_bytes bytes it = little_endian 8 (length it) ++ all_bytes bytes it
 
--- A step and a place of a list. A slot is an option of a write, and a removed item is none.
+-- A step and a place of a list, and `Seats` says which steps a place still has. A slot is an option of a write, and a removed item is none.
 abbrev pub side_bytes : Side → List ℕ
 side_bytes Left = [ 0 ]
 side_bytes Right = [ 1 ]
@@ -81,11 +82,11 @@ step_fits it = dot_fits it.write × dot_fits it.item
 abbrev pub step_bytes : Step → List ℕ
 step_bytes it = side_bytes it.side ++ dot_bytes it.write ++ dot_bytes it.item
 
-abbrev pub place_fits : Place → Type 0
-place_fits = list_fits step_fits
+abbrev pub short_fits : Short → Type 0
+short_fits it = (it.from < 2 ^ 64) × list_fits step_fits it.steps
 
-abbrev pub place_bytes : Place → List ℕ
-place_bytes = list_bytes step_bytes
+abbrev pub short_bytes : Short → List ℕ
+short_bytes it = little_endian 8 it.from ++ list_bytes step_bytes it.steps
 
 mod _ {T : Type 0} where
   abbrev pub slot_fits : (T → Type 0) → Slot T → Type 0
@@ -137,16 +138,18 @@ mod _ {K V : Type 0} where
   lww_map_bytes key value it = 5 ∷ map_bytes (pair_bytes key (written_bytes (option_bytes value))) it
 
 mod _ {T : Type 0} where
-  -- The clock and two maps. Bytes with a number past the clock, or with a place that names another item, are no list.
+  -- The clock and two maps. Bytes with a number past the clock, or with a place that names another item, are no list, and so are
+  -- those that spell the places in another way.
   abbrev pub list_state_fits : (T → Type 0) → list.State T → Type 0
   list_state_fits fits it =
       (it.clock < 2 ^ 64)
       × (map_fits dot_cmp (pair_fits dot_fits (slot_fits fits)) it.items
-        × map_fits dot_cmp (pair_fits dot_fits (slot_fits place_fits)) it.seats)
+        × list_fits (pair_fits dot_fits (slot_fits short_fits)) (shorts [] it.seats))
+      × Ascends dot_cmp it.seats
       × AllFit it.clock it.items it.seats
 
   abbrev pub list_state_bytes : (T → List ℕ) → list.State T → List ℕ
   list_state_bytes bytes it =
       6 ∷ (little_endian 8 it.clock
         ++ (map_bytes (pair_bytes dot_bytes (slot_bytes bytes)) it.items
-          ++ map_bytes (pair_bytes dot_bytes (slot_bytes place_bytes)) it.seats))
+          ++ list_bytes (pair_bytes dot_bytes (slot_bytes short_bytes)) (shorts [] it.seats)))

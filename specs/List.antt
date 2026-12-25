@@ -222,4 +222,4 @@ EditError-fields Overflow = inr (inl tt)
 
 abbrev pub Refused : {T : Type 0} (is_out : Type 0) → State T → EditError → Type 0
 Refused is_out _ OutOfRange = is_out
-Refused _ state Overflow = state.clock ≡ 2 ^ 64 - 1
+Refused is_out state Overflow = ¬ is_out × (state.clock ≡ 2 ^ 64 - 1)

@@ -1,6 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Traits.Iterator.Counted use IsExact
 from Rattle.rejoin.crate.given use
     counts-merge_counts-given, counts-total-given, lww_map-impl-LwwMap-K-V-changed_by-given,
@@ -9,8 +9,10 @@ from Rattle.rejoin.crate.given use
     or_set-remove_all-given, or_set-removed_there-given, stored-impl-Pack-for-BTreeMap-K-V-pack-given,
     stored-impl-Pack-for-BTreeMap-K-V-unpack-given, stored-impl-Pack-for-BTreeSet-T-pack-given,
     stored-impl-Pack-for-BTreeSet-T-unpack-given, stored-impl-Pack-for-Vec-T-pack-given,
-    stored-impl-Pack-for-Vec-T-unpack-given, place-impl-Ord-for-Place-cmp-given,
-    place-impl-Place-hangs-given, place-impl-Place-beside-given, place-impl-Place-is_of-given,
+    stored-impl-Pack-for-Vec-T-unpack-given, place-impl-Place-up_to-given,
+    place-impl-Place-fork_of_level-given, place-impl-Place-fork-given, place-impl-Place-beside-given,
+    place-impl-Drop-for-Place-drop-given, place-Node-impl-Drop-drop-size-type, place-impl-Drop-for-Place-drop-size-type,
+    seats-impl-Numbers-a-shorten-given, seats-shorten-given, seats-lengthen-given,
     list-impl-List-T-items-given, list-impl-List-T-placed-given, list-impl-List-T-index_of-given, list-all_fit-given,
     list-keep_greatest-given
 from Rattle.rejoin.crate.proofs.Placed use plain
@@ -18,23 +20,26 @@ from Rattle.rejoin.crate.proofs.Sets use run_of, unkeyed
 from Rattle.rejoin.specs.Counts use joined, total, valid
 use Rattle.rejoin.specs.Greatest as greatest
 from Rattle.rejoin.specs.Lemmas.List use shifted
+from Rattle.rejoin.specs.Lemmas.Sorted use standing
 from Rattle.rejoin.specs.Lemmas.Stored use IsReading
 use Rattle.rejoin.specs.List as list
 use Rattle.rejoin.specs.LwwMap as lww_map
-from Rattle.rejoin.specs.OrSet use
-    AreCovered, Dot, arrived, distinct, entries_of, entry_cmp, removed_there, taken_out
-from Rattle.rejoin.specs.Place use beside, hangs, place_cmp, turned
+from Rattle.rejoin.specs.OrSet use AreCovered, arrived, distinct, entries_of, entry_cmp, removed_there, taken_out
+from Rattle.rejoin.specs.Lemmas.Seats use AreNumbered, Climbs, Holds, IsGoing
+from Rattle.rejoin.specs.Lemmas.Ways use IsCutting, staying
+from Rattle.rejoin.specs.Place use IsFront, Part, Place, first
+from Rattle.rejoin.specs.Seats use Edge, grown, lengthened, shorts
 from Rattle.rejoin.specs.Stored use all_bytes, list_bytes, map_bytes, pair_bytes, pair_fits
+from RattleOwnership.References use RefValue
 from Rattle.std.contracts use
     collections-btree_map-BTreeMap-kept_invariants-Hidden,
     collections-btree_map-BTreeMap-read-Hidden,
     collections-btree_set-BTreeSet-kept_invariants-Hidden,
     collections-btree_set-BTreeSet-read-Hidden
-from Rattle.std.specs.Collections.BTree use Ascends, Each, keys, lookup, seen
+from Rattle.std.specs.Collections.BTree use Ascends, Each, keys, seen
 from native.List use drop, length
-from std.Bool use cond
-from std.List use map, ◌++◌
-from std.Logic use ◌↔◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌, ◌⊎◌
 from std.Option use none, some
 from std.Path use ◌≡◌
 
@@ -244,8 +249,8 @@ abbrev pub list-impl-List-T-placed {𝓁} :
     → list-impl-List-T-placed-given {𝓁, _} g
 list-impl-List-T-placed g = record {
   loop-id = λ now.
-      (list.arranged now.self.now.items now.id-iterator.left (plain now.placed) ≡ list.shown now.self.now)
-      × Ascends (λ x y. place_cmp x.now y.now) now.placed
+      (plain now.placed ++ standing now.self.now.items now.id-iterator.left
+        ≡ standing now.self.now.items now.self.now.seats)
       × IsExact now.id-iterator;
 }
 
@@ -286,28 +291,91 @@ list-keep_greatest g = record {
       × IsExact now.key-iterator;
 }
 
--- The steps that are left compare as the two places do.
-abbrev pub place-impl-Ord-for-Place-cmp {𝓁} : place-impl-Ord-for-Place-cmp-given {𝓁, _}
-place-impl-Ord-for-Place-cmp = record {
-  loop-ours = λ now. place_cmp now.ours now.theirs ≡ place_cmp now.self.now now.other.now;
-  loop-ours-measure = λ now. length now.ours;
+-- ---- Places
+
+abbrev pub place-impl-Place-up_to {𝓁} : place-impl-Place-up_to-given {𝓁, _}
+place-impl-Place-up_to = record {
+  loop-place = λ now.
+      (rest : Place) × (now.self.now ≡ now.place.now ++ rest)
+      × (length now.place.now ≤ now.depth → seen now.next ≡ first rest)
+      × ((rest ≡ []) ⊎ (now.depth ≤ length now.place.now));
+  loop-place-measure = λ now. length now.place;
 }
 
-abbrev pub place-impl-Place-hangs {𝓁} : place-impl-Place-hangs-given {𝓁, _}
-place-impl-Place-hangs = record {
-  loop-above = λ now. hangs now.side now.above now.below ≡ hangs now.side now.root.now now.self.now;
-  loop-above-measure = λ now. length now.above;
+abbrev pub place-impl-Place-fork_of_level {𝓁} : place-impl-Place-fork_of_level-given {𝓁, _}
+place-impl-Place-fork_of_level = record {
+  loop-our = λ now.
+      IsFront now.ours.now now.self.now × IsFront now.theirs.now now.other.now
+      × (length now.ours.now ≡ length now.theirs.now);
+  loop-our-measure = λ now. length now.ours;
+}
+
+-- `fork` is where they part if what is above has no difference.
+abbrev pub place-impl-Place-fork {𝓁} : place-impl-Place-fork-given {𝓁, _}
+place-impl-Place-fork = record {
+  loop-ours = λ now.
+      IsFront now.ours.now now.self.now × IsFront now.theirs.now now.other.now
+      × (length now.ours.now ≡ length now.theirs.now)
+      × (now.ours.now ≡ now.theirs.now
+          → Part now.self.now now.other.now now.fork.shared (seen now.fork.ours) (seen now.fork.theirs));
+  loop-ours-measure = λ now. length now.ours;
 }
 
 abbrev pub place-impl-Place-beside {𝓁} : place-impl-Place-beside-given {𝓁, _}
 place-impl-Place-beside = record {
-  loop-step = λ now.
-      now.way ++ cond now.is_shared (beside now.new now.step-iterator now.others) (turned now.new now.step-iterator)
-      ≡ beside now.new now.args.steps.now now.other.now;
+  loop-place = λ now.
+      IsCutting now.self.now now.new (staying now.fork.shared (seen now.fork.theirs)) now.place.now now.kept.now;
+  loop-place-measure = λ now. length now.place;
 }
 
-abbrev pub place-impl-Place-is_of {𝓁} : place-impl-Place-is_of-given {𝓁, _}
-place-impl-Place-is_of = record {
+abbrev pub place-impl-Drop-for-Place-drop {𝓁} : place-impl-Drop-for-Place-drop-given {𝓁, _}
+place-impl-Drop-for-Place-drop = record {
+  loop-rest = λ now. elim now.rest [ | none ↦ 0 | some place ↦ length place ] ≤ length now.args.self;
+  loop-rest-measure = λ now. elim now.rest [ | none ↦ 0 | some place ↦ length place ];
+}
+
+-- A node holds one step more than the ways in it, and a place no more than its node.
+abbrev pub place-Node-impl-Drop-drop-size {𝓁} : place-Node-impl-Drop-drop-size-type {𝓁}
+place-Node-impl-Drop-drop-size node = 2 * length node
+
+abbrev pub place-impl-Drop-for-Place-drop-size {𝓁} : place-impl-Drop-for-Place-drop-size-type {𝓁}
+place-impl-Drop-for-Place-drop-size place = 1 + 2 * length place
+
+-- ---- Places as they are saved
+
+abbrev pub nows : List (RefValue Place) → List Place
+nows = map λ it. it.now
+
+-- First up, to a way whose number is known. Then down again, with a number for each step.
+abbrev pub seats-impl-Numbers-a-shorten {𝓁} : seats-impl-Numbers-a-shorten-given {𝓁, _}
+seats-impl-Numbers-a-shorten = record {
+  loop-self = λ now. Climbs now.place.now (nows now.above) now.at.now;
+  loop-self-measure = λ now. length now.at;
+  loop-above = λ now.
+      (edges : List Edge)
+      → Holds edges now.args.self.old.by_step
+      → AreNumbered (λ it. it.now) edges now.args.self.old.by_address
+      → (front rest : Place)
+        × Climbs now.place.now (nows now.above) front
+        × IsGoing (λ it. it.now) edges now.place.now now.from now.number now.steps front rest now.self.old.by_step
+            now.self.old.by_address;
+  loop-above-measure = λ now. length now.above;
+}
+
+abbrev pub seats-shorten {𝓁} : seats-shorten-given {𝓁, _}
+seats-shorten = record {
+  loop-id = λ now.
+      (edges : List Edge)
+      × Holds edges now.numbers.by_step
+      × AreNumbered (λ it. it.now) edges now.numbers.by_address
+      × (now.short ++ shorts edges now.id-iterator.left ≡ shorts [] now.by_item.now)
+      × IsExact now.id-iterator;
+}
+
+abbrev pub seats-lengthen {𝓁} : seats-lengthen-given {𝓁, _}
+seats-lengthen = record {
+  loop-id = λ now. lengthened now.ways now.id-iterator now.by_item ≡ lengthened ([] ∷ []) now.short.now [];
   loop-step = λ now.
-      Each (list.HasSeen now.clock) now.step-iterator ↔ Each (list.HasSeen now.clock) now.self.now;
+      (grown now.ways now.place now.step-iterator ≡ grown now.ways-initial now.place-initial now.seat.now.value.steps)
+      × (now.place ++ now.step-iterator ≡ now.place-initial ++ now.seat.now.value.steps);
 }

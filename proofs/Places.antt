@@ -1,0 +1,133 @@
+-- Answers to the goals of the places' code: the lemmas about ways, on what the code has found.
+from RattleGenerated.Prelude use ThisTarget, ⊤
+mod Places ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.rejoin.crate.needs use
+    place-impl-Ord-for-Place-cmp-returns-goal, place-impl-Place-then-invariant_of-result-goal,
+    place-impl-Place-fork-returns-in-Some-goal, place-impl-Place-fork-loop-ours-preserved-goal,
+    place-impl-Place-fork_of_level-returns-then-is_same-goal, place-impl-Place-up_to-loop-place-preserved-goal,
+    place-impl-Place-beside-returns-goal, place-impl-Place-is_of-returns-goal, place-impl-Place-age-returns-goal,
+    place-impl-Place-hangs-returns-goal
+from Rattle.rejoin.specs.Lemmas.Ways use
+    age-at-end, cmp-of-part, cut-front, ends-cutting, fork-by-step, front-before, front-of-front, hangs-of-part,
+    item-at-end, newest-behind, newest-if-seen, same-way, seen-if-newest, shorter-by-one
+from Rattle.rejoin.specs.Place use IsFront, Part, Place, item_of, newest
+from Rattle.std.specs.Collections.BTree use seen
+from native.List use length
+from std.List use [], ◌++◌, ◌∷◌, append_assoc
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub place-impl-Ord-for-Place-cmp-returns {𝓁} : place-impl-Ord-for-Place-cmp-returns-goal {𝓁}
+place-impl-Ord-for-Place-cmp-returns known =
+    let is = cmp-of-part known.fork-fork.ensures.value in grind (auto, known, is)
+
+pub place-impl-Place-then-invariant_of-result {𝓁} : place-impl-Place-then-invariant_of-result-goal {𝓁}
+place-impl-Place-then-invariant_of-result known =
+    let newest_is = newest-behind known.args.self.now known.args.step in grind (auto, known, newest_is)
+
+pub place-impl-Place-fork-returns-in-Some {𝓁} : place-impl-Place-fork-returns-in-Some-goal {𝓁}
+place-impl-Place-fork-returns-in-Some known =
+    subst
+      (λ (it : Option _). elim it [
+        | none ↦ ⊤
+        | some fork ↦
+            (one two : Place) → IsFront known.up_to-ours.result.0.now one → IsFront known.up_to-theirs.result.0.now two
+            → Part one two fork.shared (seen fork.ours) (seen fork.theirs)
+      ])
+      known.in-Some.is known.fork_of_level.ensures.value known.args.self.now known.args.other.now
+      (cut-front known.up_to-ours.ensures.value) (cut-front known.up_to-theirs.ensures.value)
+
+pub place-impl-Place-fork-loop-ours-preserved {𝓁} : place-impl-Place-fork-loop-ours-preserved-goal {𝓁}
+place-impl-Place-fork-loop-ours-preserved known =
+    let (ours, theirs, level, so_far) = known.loop-ours.invariant in
+    let ours_is : known.loop-ours.ours.now ≡ known.fields_of-our.before ++ [ known.fields_of-our.step ] =
+      grind (auto, known.node.ensures.value, known.in-Some-2.is, known.fields_of-our.is) in
+    let theirs_is : known.loop-ours.theirs.now ≡ known.fields_of-their.before ++ [ known.fields_of-their.step ] =
+      grind (auto, known.node-then-not-is_same.ensures.value, known.in-Some-3.is, known.fields_of-their.is) in
+    (front-before ours_is ours, front-before theirs_is theirs, shorter-by-one ours_is theirs_is level, λ same.
+        elim known.if-not-eq.branch [
+          | inl way ↦
+              subst (λ (it : _). Part known.args.self.now known.args.other.now it.shared (seen it.ours) (seen it.theirs))
+                (sym way.fork-is)
+                (fork-by-step way.depth-then-not-eq.result ours theirs ours_is theirs_is same way.depth-then-not-eq.ensures.value
+                  (sym known.eq.ensures.value ∙ way.if-not-eq.is))
+          | inr way ↦
+              subst (λ (it : _). Part known.args.self.now known.args.other.now it.shared (seen it.ours) (seen it.theirs))
+                (sym way.fork-is)
+                (so_far (same-way ours_is theirs_is (sym known.eq.ensures.value ∙ way.if-not-eq.is) same))
+        ])
+
+pub place-impl-Place-fork_of_level-returns-then-is_same {𝓁} : place-impl-Place-fork_of_level-returns-then-is_same-goal {𝓁}
+place-impl-Place-fork_of_level-returns-then-is_same known one two front front_two =
+    let (ours, theirs, _) = known.loop-our.invariant in
+    fork-by-step known.depth.result (front-of-front ours front) (front-of-front theirs front_two)
+      (grind (auto, known.node.ensures.value, known.in-Some.is, known.fields_of-our.is))
+      (grind (auto, known.node-2.ensures.value, known.in-Some-2.is, known.fields_of-their.is))
+      (known.is_same.ensures.value known.if-is_same.is)
+      known.depth.ensures.value
+      (sym known.eq.ensures.value ∙ known.if-eq.is)
+
+pub place-impl-Place-up_to-loop-place-preserved {𝓁} : place-impl-Place-up_to-loop-place-preserved-goal {𝓁}
+place-impl-Place-up_to-loop-place-preserved known =
+    let (rest, splits, leads, is_deep) = known.loop-place.invariant in
+    let place_is : known.loop-place.place.now ≡ known.fields_of-node.before ++ [ known.fields_of-node.step ] =
+      grind (auto, known.node.ensures.value, known.in-Some.is, known.fields_of-node.is) in
+    elim known.if-depth-landing.branch [
+      | inl way ↦
+          let (_, _, landing_is, front) = known.invariant_of-node.sums_up in
+          let whole : IsFront known.fields_of-node.jump known.args.self.now =
+            front-of-front front (front-before place_is (record { rest = rest; splits = splits })) in
+          let is_above = way.if-depth-landing.is in
+          let same = ap (λ (it : _). length it.now) way.place-is in
+          (whole.rest, whole.splits ∙ ap (λ (it : _). it.now ++ whole.rest) (sym way.place-is),
+            λ below. absurd (omega (below, same, landing_is, is_above)),
+            inr (omega (same, landing_is, is_above)))
+      | inr way ↦
+          (known.fields_of-node.step ∷ rest,
+            splits ∙ ap (λ it. it ++ rest) place_is ∙ append_assoc known.fields_of-node.before [ known.fields_of-node.step ] rest
+            ∙ ap (λ (it : _). it.now ++ known.fields_of-node.step ∷ rest) (sym way.place-is),
+            λ _. ap seen way.next-is,
+            (let depth_is = known.invariant_of-node.sums_up.0 in
+              let same = ap (λ (it : _). length it.now) way.place-is in
+              let above = known.if-depth-depth.is in
+              inr (omega (same, depth_is, above))))
+    ]
+
+pub place-impl-Place-beside-returns {𝓁} : place-impl-Place-beside-returns-goal {𝓁}
+place-impl-Place-beside-returns known =
+    known.then.ensures.value
+    ∙ ends-cutting known.fork-fork.ensures.value known.loop-place.invariant (grind (auto, known))
+
+pub place-impl-Place-is_of-returns {𝓁} : place-impl-Place-is_of-returns-goal {𝓁}
+place-impl-Place-is_of-returns known =
+    elim known.match-node.branch [
+      | inl way ↦
+          let place_is : known.args.self.now ≡ way.fields_of-node.before ++ [ way.fields_of-node.step ] =
+            grind (auto, known.node.ensures.value, way.in-Some.is, way.fields_of-node.is) in
+          let item_is : item_of known.args.self.now ≡ some way.fields_of-node.step.item =
+            ap item_of place_is ∙ item-at-end way.fields_of-node.before way.fields_of-node.step in
+          let newest_is : way.fields_of-node.newest ≡ newest known.args.self.now =
+            way.invariant_of-node.sums_up.1 ∙ ap newest (sym place_is) in
+          let down = seen-if-newest known.args.self.now known.args.clock in
+          let up = newest-if-seen known.args.self.now known.args.clock in
+          let step_is = way.fields_of-node-step.is in
+          let decided = way.after-if-newest-clock in
+          let value_is = way.value-is in
+          grind (auto, item_is, newest_is, down, up, step_is, decided, value_is)
+      | inr way ↦ grind (auto, known.node.ensures.value, way)
+    ]
+
+pub place-impl-Place-age-returns {𝓁} : place-impl-Place-age-returns-goal {𝓁}
+place-impl-Place-age-returns known =
+    elim known.match-node.branch [
+      | inl way ↦
+          let ends = age-at-end way.fields_of-node.before way.fields_of-node.step in
+          grind (auto, known.node.ensures.value, way, ends)
+      | inr way ↦ grind (auto, known.node.ensures.value, way)
+    ]
+
+pub place-impl-Place-hangs-returns {𝓁} : place-impl-Place-hangs-returns-goal {𝓁}
+place-impl-Place-hangs-returns known =
+    let is = hangs-of-part known.args.side known.fork-fork.ensures.value in grind (auto, known, is)

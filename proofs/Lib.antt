@@ -9,6 +9,8 @@ from std.List use append-nil, append_assoc
 pub mod Sets
 pub mod List
 pub mod Placed
+pub mod Places
+pub mod Seats
 pub mod LwwMap
 pub mod OrSet
 pub mod Stored
