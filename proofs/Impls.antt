@@ -14,13 +14,13 @@ from Rattle.rejoin.specs.Lemmas.Exact use
 use Rattle.rejoin.specs.Lemmas.List as list_lemmas
 use Rattle.rejoin.specs.Lemmas.LwwMap as map_lemmas
 use Rattle.rejoin.specs.Lemmas.OrSet as set_lemmas
-from Rattle.rejoin.specs.Lemmas.Place use place-total
+from Rattle.rejoin.specs.Lemmas.Place use place-total, step-total
 use Rattle.rejoin.specs.Lemmas.PnCounter as pn_lemmas
 use Rattle.rejoin.specs.Lemmas.Register as register_lemmas
 use Rattle.rejoin.specs.List as list
 use Rattle.rejoin.specs.LwwMap as lww_map
 use Rattle.rejoin.specs.OrSet as or_set
-from Rattle.rejoin.specs.Place use Place, place_cmp
+from Rattle.rejoin.specs.Place use Place, Step, place_cmp, step_cmp
 use Rattle.rejoin.specs.PnCounter as pn_counter
 use Rattle.rejoin.specs.Register as register
 from Rattle.rejoin.specs.Semilattice use IsSemilattice
@@ -71,6 +71,25 @@ place-impl-Eq-for-Place-laws = ties place-total
 pub place-impl-PartialOrd-for-Place-laws :
     IsPartialOrder (λ x y. is_eq (place_cmp x y)) (λ x y. some (place_cmp x y))
 place-impl-PartialOrd-for-Place-laws = of_total place-total
+
+pub place-impl-Ord-for-Step-total : IsTotalOrder step_cmp
+place-impl-Ord-for-Step-total = step-total
+
+pub place-impl-Ord-for-Step-matches_partial_cmp : (x y : Step) → some (step_cmp x y) ≡ some (step_cmp x y)
+place-impl-Ord-for-Step-matches_partial_cmp _ _ = refl
+
+pub place-impl-Ord-for-Step-matches_eq : (x y : Step) → is_eq (step_cmp x y) ≡ is_eq (step_cmp x y)
+place-impl-Ord-for-Step-matches_eq _ _ = refl
+
+pub place-impl-PartialEq-for-Step-laws : IsPartialEquivalence (λ x y. is_eq (step_cmp x y))
+place-impl-PartialEq-for-Step-laws = of_ties step-total
+
+pub place-impl-Eq-for-Step-laws : IsEquivalence (λ x y. is_eq (step_cmp x y))
+place-impl-Eq-for-Step-laws = ties step-total
+
+pub place-impl-PartialOrd-for-Step-laws :
+    IsPartialOrder (λ x y. is_eq (step_cmp x y)) (λ x y. some (step_cmp x y))
+place-impl-PartialOrd-for-Step-laws = of_total step-total
 
 pub merge-impl-Element-for-String-exact : IsExact (list_cmp nat_cmp)
 merge-impl-Element-for-String-exact xs ys tie = same_if_list_cmp nat_cmp xs ys tie nat_exact
