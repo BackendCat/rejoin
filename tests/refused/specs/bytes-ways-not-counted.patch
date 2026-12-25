@@ -1,0 +1,14 @@
+The ways that come with a place get no number, so the next place that goes on from them is saved with the number of another.
+Refused: shared_once lengthened-again writes-new
+
+--- a/specs/Seats.antt
++++ b/specs/Seats.antt
+@@ -55,7 +55,7 @@
+ new_edges at next (step ∷ rest) = (at, step) ∷ new_edges next (suc next) rest
+ 
+ abbrev pub numbered : List Edge → Short → List Edge
+-numbered edges short = edges ++ new_edges short.from (suc (length edges)) short.steps
++numbered edges short = edges
+ 
+ abbrev pub shorts : List Edge → List Seat → List ShortSeat
+ shorts _ [] = []

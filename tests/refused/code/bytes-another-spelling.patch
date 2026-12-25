@@ -1,0 +1,14 @@
+Bytes that spell a way out though it has a number are read, so two strings give the same list.
+Refused: has no field `value-is`
+
+--- a/src/list.rt
++++ b/src/list.rt
+@@ -322,7 +322,7 @@
+         }
+         let list = List { clock, items, seats };
+         // The same list could be spelled in other ways, and only this one is taken.
+-        if list.to_bytes() == from { Some(list) } else { None }
++        if list.to_bytes() == from { Some(list) } else { Some(list) }
+     }
+ }
+ 

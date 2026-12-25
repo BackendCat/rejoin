@@ -1,0 +1,15 @@
+Bytes in which a place starts one way too early and leaves out the step between, so it is read as another place.
+Refused: `known.loop-above.number` (expected), right after `IsGoing
+
+--- a/src/seats.rt
++++ b/src/seats.rt
+@@ -148,8 +148,8 @@
+             let Some((_, step)) = place.split_last() else { break };
+             let known = if steps.is_empty() { self.by_step.get(&(number, *step)) } else { None };
+             if let Some(next) = known {
+-                number = *next;
+                 from = number;
++                number = *next;
+             } else {
+                 let next = self.by_step.len() as u64 + 1;
+                 self.by_step.insert((number, *step), next);

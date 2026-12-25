@@ -1,12 +1,12 @@
 A removal that only this site applies: the change that it gives is empty.
-Refused: one has `known.new.result` (expected), right after `Removes
+Refused: `known.new.result` (expected), right after `Removes
 
 --- a/src/list.rt
 +++ b/src/list.rt
-@@ -264,7 +264,7 @@
-             seats: one(id, Slot::Removed),
+@@ -276,7 +276,7 @@
+             seats: Seats::of(one(id, Slot::Removed)),
          };
-         self.state.merge(&change);
+         self.state.take(&change);
 -        Ok(change)
 +        Ok(List::new())
      }

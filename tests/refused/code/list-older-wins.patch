@@ -1,14 +1,14 @@
 A merge that keeps the older of two values and of two places, so no edit of what is there ever shows.
-Refused: known.eq.ensures.value, known.if-eq.is
+Refused: `known.in-Some-get.field-0.now` (expected)
 
 --- a/src/list.rt
 +++ b/src/list.rt
-@@ -361,7 +361,7 @@
+@@ -376,7 +376,7 @@
      ours.len();
      for (key, value) in theirs.iter() {
          if let Some(own) = ours.get(key)
--            && value.cmp(own) == Ordering::Less
-+            && value.cmp(own) == Ordering::Greater
+-            && own.cmp(value) != Ordering::Less
++            && value.cmp(own) != Ordering::Less
          {
              continue;
          }

@@ -3,12 +3,12 @@ Refused: `list-impl-Stored-for-List-T-to_bytes` has goals
 
 --- a/src/list.rt
 +++ b/src/list.rt
-@@ -297,8 +297,8 @@
+@@ -309,8 +309,8 @@
  
      fn to_bytes(&self) -> Vec<u8> {
          let mut to = tagged(6, &self.clock);
 -        self.items.pack(&mut to);
-         self.seats.pack(&mut to);
+         shorten(&self.seats.by_item).pack(&mut to);
 +        self.items.pack(&mut to);
          to
      }

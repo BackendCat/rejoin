@@ -3,12 +3,12 @@ Refused: `known.fields_of-self` (expected) and the other has `known.fields_of-ot
 
 --- a/src/list.rt
 +++ b/src/list.rt
-@@ -150,7 +150,7 @@
-     ghost join = { specs.list.joined T-Ord.cmp };
- 
-     fn merge(&mut self, other: &List<T>) {
+@@ -151,7 +151,7 @@
+         ensures joins { self.new ≡ specs.list.joined T-Ord.cmp self.old other.now }
+         ensures are_valid { specs.list.IsValid self.old × specs.list.IsValid other.now × specs.list.IsValid self.new }
+     {
 -        self.clock = self.clock.max(other.clock);
 +        self.clock = self.clock.max(self.clock);
          keep_greatest(&mut self.items, &other.items);
-         keep_greatest(&mut self.seats, &other.seats);
+         keep_greatest(&mut self.seats.by_item, &other.seats.by_item);
      }

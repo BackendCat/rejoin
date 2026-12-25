@@ -3,13 +3,13 @@ Refused: all_fit
 
 --- a/src/list.rt
 +++ b/src/list.rt
-@@ -304,9 +304,6 @@
- 
+@@ -317,9 +317,6 @@
      fn from_bytes(from: &[u8]) -> Option<List<T>> {
-         let (clock, (items, seats)) = untagged(6, from)?;
--        if !all_fit(clock, &items, &seats) {
+         let (clock, (items, short)): (u64, (BTreeMap<Dot, Slot<T>>, Vec<(Dot, Slot<Short>)>)) = untagged(6, from)?;
+         let seats = lengthen(&short)?;
+-        if !all_fit(clock, &items, &seats.by_item) {
 -            return None;
 -        }
-         Some(List { clock, items, seats })
-     }
- }
+         let list = List { clock, items, seats };
+         // The same list could be spelled in other ways, and only this one is taken.
+         if list.to_bytes() == from { Some(list) } else { None }

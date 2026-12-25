@@ -215,6 +215,60 @@ fn a_place_that_names_another_item_is_refused() {
     assert!(is_refused::<List<char>>(&empty_place));
 }
 
+/// The items 1 and 2 of site 1, each with a write at the clock 2 and no value. The places are given as they are saved: the way that
+/// each starts from, and the counts of the items after it, each put there at the time of its count and right of the one before.
+fn places_of_two(first: (u64, &[u64]), second: (u64, &[u64])) -> Vec<u8> {
+    let mut bytes = Vec::from([6]);
+    put(&mut bytes, &[2, 0, 2]);
+    for (item, (from, steps)) in [(1, first), (2, second)] {
+        put(&mut bytes, &[1, item]);
+        bytes.push(1);
+        put(&mut bytes, &[2, 1, from, steps.len() as u64]);
+        for step in steps {
+            bytes.push(1);
+            put(&mut bytes, &[1, *step, 1, *step]);
+        }
+    }
+    bytes
+}
+
+#[test]
+fn a_place_has_one_spelling() {
+    let is_read = |bytes: Vec<u8>| List::<u8>::from_bytes(&bytes).is_some();
+    assert!(is_read(places_of_two((0, &[1]), (1, &[2]))));
+    // The same place, though the way to the first item has a number already.
+    assert!(!is_read(places_of_two((0, &[1]), (0, &[1, 2]))));
+    // The whole place has a number.
+    assert!(is_read(places_of_two((0, &[2, 1]), (1, &[]))));
+    assert!(!is_read(places_of_two((0, &[2, 1]), (0, &[2]))));
+    // There is no way with that number, or not yet.
+    assert!(!is_read(places_of_two((0, &[1]), (2, &[2]))));
+    assert!(!is_read(places_of_two((1, &[1]), (0, &[2]))));
+    assert!(!is_read(places_of_two((0, &[1]), (u64::MAX, &[2]))));
+}
+
+/// The first place has a step for each item, and every other one ends on the way to it. Spelled out, that would be 200 million
+/// steps, in a file of 1.6 MB.
+#[test]
+fn a_small_file_stays_small_in_memory() {
+    let count = 20_000;
+    let mut bytes = Vec::from([6]);
+    put(&mut bytes, &[count, 0, count, 1, 1]);
+    bytes.push(1);
+    put(&mut bytes, &[count, 1, 0, count]);
+    for time in 1..=count {
+        bytes.push(1);
+        put(&mut bytes, &[1, time, 1, count + 1 - time]);
+    }
+    for item in 2..=count {
+        put(&mut bytes, &[1, item]);
+        bytes.push(1);
+        put(&mut bytes, &[count, 1, count + 1 - item, 0]);
+    }
+    let Some(list) = List::<u8>::from_bytes(&bytes) else { panic!("the file is right") };
+    assert!(list.to_bytes() == bytes);
+}
+
 /// Numbers of eight bytes, lowest byte first. They are written here without `Pack`, which is what the tests check.
 fn put(to: &mut Vec<u8>, numbers: &[u64]) {
     for number in numbers {
