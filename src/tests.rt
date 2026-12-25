@@ -320,6 +320,21 @@ fn what_two_sites_write_into_one_gap_stays_together() {
     }
 }
 
+/// Taking turns is what a shared list is for, so its places must not get longer with each turn.
+#[test]
+fn places_stay_short_when_two_sites_take_turns() {
+    for index_of_turn in [(|turn| turn) as fn(usize) -> usize, |_| 0, |turn| turn.saturating_sub(1)] {
+        let mut sites = [Replica::claim(1, List::new()), Replica::claim(2, List::new())];
+        for turn in 0..200 {
+            let Ok(change) = sites[turn % 2].insert(index_of_turn(turn), 'x') else { panic!("the edit was refused") };
+            assert!(change.to_bytes().len() < 200);
+            sites[1 - turn % 2].merge(&change);
+        }
+        assert!(sites[0].state().len() == 200);
+        assert!(sites[0].state().to_bytes().len() < 200 * 200);
+    }
+}
+
 fn merged_lists(one: &List<char>, other: &List<char>) -> List<char> {
     let mut site = Replica::claim(9, one.clone());
     site.merge(other);

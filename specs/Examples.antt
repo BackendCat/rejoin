@@ -14,6 +14,7 @@ use Rattle.rejoin.specs.Register as register
 from Rattle.rejoin.specs.Semilattice use Reached, merges, starts
 from Rattle.rejoin.specs.Stored use
     g_counter_bytes, list_state_bytes, lww_map_bytes, lww_register_bytes, or_set_bytes, pn_counter_bytes
+from native.List use length
 from std.Bool use false, true
 from std.List use List, map as each, [], ◌∷◌
 from std.Option use none, some
@@ -192,6 +193,25 @@ one_gap :
     ≡ 10 ∷ 11 ∷ 12 ∷ 14 ∷ 13 ∷ 20 ∷ 30 ∷ []
 unfolding after values three no_items
 one_gap = refl
+
+-- Two sites add an item each, twice, and no place gets longer with the turns.
+steps_of_places : list.State ℕ → List ℕ
+steps_of_places state = each (λ seat. length seat.0) state.seats
+
+in_turns_at_the_end :
+    let two = after three (list.insertion 2 3 40 three) in
+    let more = after two (list.insertion 1 4 50 two) in
+    steps_of_places (after more (list.insertion 2 5 60 more)) ≡ 1 ∷ 1 ∷ 1 ∷ 1 ∷ 1 ∷ 1 ∷ []
+unfolding steps_of_places after three no_items
+in_turns_at_the_end = refl
+
+in_turns_on_top :
+    let one = after three (list.insertion 2 0 40 three) in
+    let two = after one (list.insertion 1 0 50 one) in
+    let more = after two (list.insertion 2 0 60 two) in
+    steps_of_places (after more (list.insertion 1 0 70 more)) ≡ 2 ∷ 2 ∷ 2 ∷ 2 ∷ 1 ∷ 1 ∷ 1 ∷ []
+unfolding steps_of_places after three no_items
+in_turns_on_top = refl
 
 -- Bytes as `docs/format.md` lays them out: what they are, how many, and then each key with what it has.
 map_as_bytes :
