@@ -1,0 +1,380 @@
+-- What the code finds out where two ways part, and what it keeps of a way, says all that the order and a new place need.
+from Prim.Native.Nat use max, suc, ℕ, ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, reversed
+from Rattle.rejoin.specs.Lemmas.Place use step-exact, step-total
+from Rattle.rejoin.specs.List use HasSeen
+from Rattle.rejoin.specs.Place use
+    IsCut, IsFront, Part, Place, Side, Step, age, beside, first, from_child, hangs, is_outer, item_of, last_step, newest, place_cmp,
+    side_cmp, step_cmp, to_child, turned
+from Rattle.std.specs.Collections.BTree use Each
+from native.List use get_elem?, length, length-append
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+step-itself : (step : Step) → is_eq (step_cmp step step) ≡ true
+step-itself step = ap is_eq (equals_itself step-total step)
+
+-- ---- The end of a way
+
+pub at-end : (place : Place) (step : Step) → last_step (place ++ [ step ]) ≡ some step
+at-end place step =
+    ap (get_elem? (place ++ [ step ])) (omega (length-append place [ step ])) ∙ behind place
+  where
+    behind : (place : Place) → get_elem? (place ++ [ step ]) (length place) ≡ some step
+    behind [] = refl
+    behind (_ ∷ place) = behind place
+
+pub item-at-end : (place : Place) (step : Step) → item_of (place ++ [ step ]) ≡ some step.item
+item-at-end place step = ap (λ it. elim it [ none ↦ none | some last ↦ some last.item ]) (at-end place step)
+
+pub age-at-end : (place : Place) (step : Step) → age (place ++ [ step ]) ≡ step.write.count
+age-at-end place step = ap (λ it. elim it [ none ↦ 0 | some last ↦ last.write.count ]) (at-end place step)
+
+pub newest-behind : (place : Place) (step : Step)
+    → newest (place ++ [ step ]) ≡ max (newest place) (max step.write.count step.item.count)
+newest-behind [] _ = omega
+newest-behind (_ ∷ place) step = let later = newest-behind place step in omega later
+
+pub seen-if-newest : (place : Place) (clock : ℕ) → newest place ≤ clock → Each (HasSeen clock) place
+seen-if-newest [] _ _ = tt
+seen-if-newest (_ ∷ place) clock below = ((omega below, omega below), seen-if-newest place clock (omega below))
+
+pub newest-if-seen : (place : Place) (clock : ℕ) → Each (HasSeen clock) place → newest place ≤ clock
+newest-if-seen [] _ _ = omega
+newest-if-seen (_ ∷ place) clock each =
+    let later = newest-if-seen place clock each.1 in let write = each.0.0 in let item = each.0.1 in omega (later, write, item)
+
+-- ---- Fronts
+
+pub front-itself : (place : Place) → IsFront place place
+front-itself place = record { rest = []; splits = sym (append-nil place) }
+
+pub front-of-front : {near far place : Place} → IsFront far near → IsFront near place → IsFront far place
+front-of-front {far = far} one other = record {
+  rest = one.rest ++ other.rest;
+  splits = other.splits ∙ ap (λ it. it ++ other.rest) one.splits ∙ append_assoc far one.rest other.rest;
+}
+
+pub front-behind : {front place : Place} (step : Step) → IsFront front place → IsFront front (place ++ [ step ])
+front-behind {place = place} step one = front-of-front one (record { rest = [ step ]; splits = refl })
+
+pub front-short : {front place : Place} → IsFront front place → length front ≤ length place
+front-short {front = front} one = omega (ap length one.splits, length-append front one.rest)
+
+-- ---- Two ways from where they part
+
+no-differ : {one other : Option Step} → (one ≡ none) ⊎ (other ≡ none)
+    → (x y : Step) → one ≡ some x → other ≡ some y → is_eq (step_cmp x y) ≡ false
+no-differ (inl gone) _ _ is _ = absurd (grind only (gone, is))
+no-differ (inr gone) _ _ _ is = absurd (grind only (gone, is))
+
+is-empty : (rest : Place) → length rest ≡ 0 → rest ≡ []
+is-empty [] _ = refl
+is-empty (_ ∷ _) none_left = absurd (omega none_left)
+
+-- Each of two ways, cut to the length of the other. If what is left of them is the same, that is all they share.
+pub part-at-cut : {one other front_one front_other : Place} {next_one next_other : Option Step}
+    → IsCut (length other) one front_one next_one
+    → IsCut (length one) other front_other next_other
+    → (length front_one ≡ length front_other)
+      × (front_one ≡ front_other → Part one other (length front_one) next_one next_other)
+part-at-cut {one = one} {other = other} {front_one = front_one} {front_other = front_other} {next_one = next_one}
+    {next_other = next_other} cut_one cut_other =
+    (elim cut_one.is_full [
+        | inl gone ↦ elim cut_other.is_full [
+            | inl gone_too ↦
+                let one_is = ap length gone in let other_is = ap length gone_too in
+                let short_one = cut_one.is_short in let short_other = cut_other.is_short in
+                omega (lengths_one, lengths_other, one_is, other_is, short_one, short_other)
+            | inr full ↦ let one_is = ap length gone in omega (lengths_one, lengths_other, one_is, full)
+          ]
+        | inr full ↦ elim cut_other.is_full [
+            | inl gone ↦ let other_is = ap length gone in omega (lengths_one, lengths_other, other_is, full)
+            | inr full_too ↦ omega (lengths_one, lengths_other, full, full_too)
+          ]
+      ],
+      λ same. record {
+        way = front_one;
+        rest_one = cut_one.rest;
+        rest_other = cut_other.rest;
+        splits_one = cut_one.splits;
+        splits_other = cut_other.splits ∙ ap (λ it. it ++ cut_other.rest) (sym same);
+        counts = refl;
+        leads_one = cut_one.leads;
+        leads_other = cut_other.leads;
+        differ = no-differ (one-ends (ap length same));
+      })
+  where
+    lengths_one : length one ≡ length front_one + length cut_one.rest
+    lengths_one = ap length cut_one.splits ∙ length-append front_one cut_one.rest
+
+    lengths_other : length other ≡ length front_other + length cut_other.rest
+    lengths_other = ap length cut_other.splits ∙ length-append front_other cut_other.rest
+
+    one-ends : length front_one ≡ length front_other → (next_one ≡ none) ⊎ (next_other ≡ none)
+    one-ends same = elim cut_one.is_full [
+        | inl gone ↦ inl (cut_one.leads ∙ ap first gone)
+        | inr full ↦ inr (cut_other.leads ∙ ap first (is-empty cut_other.rest (omega (lengths_other, full, same))))
+      ]
+
+-- The same way, and then two steps that differ.
+pub part-at-step : {one other way same : Place} {step step_other : Step} (count : ℕ) (rest rest_other : Place)
+    → one ≡ (way ++ [ step ]) ++ rest
+    → other ≡ (same ++ [ step_other ]) ++ rest_other
+    → way ≡ same
+    → count ≡ length way
+    → is_eq (step_cmp step step_other) ≡ false
+    → Part one other count (some step) (some step_other)
+part-at-step {way = way} {step = step} {step_other = step_other} _ rest rest_other one_is other_is same count_is apart = record {
+  way = way;
+  rest_one = step ∷ rest;
+  rest_other = step_other ∷ rest_other;
+  splits_one = one_is ∙ append_assoc way [ step ] rest;
+  splits_other = other_is ∙ append_assoc _ [ step_other ] rest_other ∙ ap (λ it. it ++ step_other ∷ rest_other) (sym same);
+  counts = count_is;
+  leads_one = refl;
+  leads_other = refl;
+  differ = λ x y is is_other.
+      let x_is : step ≡ x = grind only is in let y_is : step_other ≡ y = grind only is_other in
+      ap is_eq (λ i. step_cmp (sym x_is i) (sym y_is i)) ∙ apart;
+}
+
+-- ---- What follows for the order
+
+abbrev pub parted_cmp : (next_one next_other : Option Step) → Ordering
+parted_cmp none none = Equal
+parted_cmp none (some step) = to_child step.side
+parted_cmp (some step) none = from_child step.side
+parted_cmp (some x) (some y) = step_cmp x y
+
+cmp-behind : (way one other : Place) → place_cmp (way ++ one) (way ++ other) ≡ place_cmp one other
+cmp-behind [] _ _ = refl
+cmp-behind (step ∷ way) one other =
+    ap (λ it. and_then it (place_cmp (way ++ one) (way ++ other))) (equals_itself step-total step)
+    ∙ cmp-behind way one other
+
+decided : (order rest : Ordering) → is_eq order ≡ false → and_then order rest ≡ order
+decided Less _ _ = refl
+decided Equal _ is = absurd (grind only is)
+decided Greater _ _ = refl
+
+pub cmp-of-part : {one other : Place} {count : ℕ} {next_one next_other : Option Step}
+    → Part one other count next_one next_other → place_cmp one other ≡ parted_cmp next_one next_other
+cmp-of-part {next_one = next_one} {next_other = next_other} part =
+    (λ i. place_cmp (part.splits_one i) (part.splits_other i))
+    ∙ cmp-behind part.way part.rest_one part.rest_other
+    ∙ by_rest part.rest_one part.rest_other
+        (λ x y is is_other. part.differ x y (part.leads_one ∙ is) (part.leads_other ∙ is_other))
+    ∙ λ i. parted_cmp (sym part.leads_one i) (sym part.leads_other i)
+  where
+    by_rest : (one other : Place) → ((x y : Step) → first one ≡ some x → first other ≡ some y → is_eq (step_cmp x y) ≡ false)
+        → place_cmp one other ≡ parted_cmp (first one) (first other)
+    by_rest [] [] _ = refl
+    by_rest [] (_ ∷ _) _ = refl
+    by_rest (_ ∷ _) [] _ = refl
+    by_rest (x ∷ xs) (y ∷ ys) differ = decided (step_cmp x y) (place_cmp xs ys) (differ x y refl refl)
+
+order-back : (x y : Step) → step_cmp y x ≡ reversed (step_cmp x y)
+order-back x y = step-total.antisymm y x
+
+is_eq-reversed : (order : Ordering) → is_eq (reversed order) ≡ is_eq order
+is_eq-reversed Less = refl
+is_eq-reversed Equal = refl
+is_eq-reversed Greater = refl
+
+abbrev pub parted_hangs : Side → (next_one next_root : Option Step) → Bool
+parted_hangs side (some step) none = is_eq (side_cmp step.side side)
+parted_hangs _ (some _) (some _) = false
+parted_hangs _ none _ = false
+
+pub hangs-of-part : (side : Side) {place root : Place} {count : ℕ} {next next_root : Option Step}
+    → Part place root count next next_root → hangs side root place ≡ parted_hangs side next next_root
+hangs-of-part side {next = next} {next_root = next_root} part =
+    (λ i. hangs side (part.splits_other i) (part.splits_one i))
+    ∙ behind part.way
+    ∙ by_rest part.rest_one part.rest_other
+        (λ x y is is_other. part.differ x y (part.leads_one ∙ is) (part.leads_other ∙ is_other))
+    ∙ λ i. parted_hangs side (sym part.leads_one i) (sym part.leads_other i)
+  where
+    behind : (way : Place) → hangs side (way ++ part.rest_other) (way ++ part.rest_one) ≡ hangs side part.rest_other part.rest_one
+    behind [] = refl
+    behind (step ∷ way) =
+        ap (λ it. it && hangs side (way ++ part.rest_other) (way ++ part.rest_one)) (step-itself step) ∙ behind way
+
+    by_rest : (one root : Place) → ((x y : Step) → first one ≡ some x → first root ≡ some y → is_eq (step_cmp x y) ≡ false)
+        → hangs side root one ≡ parted_hangs side (first one) (first root)
+    by_rest [] [] _ = refl
+    by_rest [] (_ ∷ _) _ = refl
+    by_rest (_ ∷ _) [] _ = refl
+    by_rest (x ∷ xs) (y ∷ ys) differ =
+        ap (λ it. it && hangs side ys xs) (ap is_eq (order-back x y) ∙ is_eq-reversed (step_cmp x y) ∙ differ x y refl refl)
+
+-- ---- What follows for a new place
+
+-- This many steps of a place stay whatever they are, if the way that it leaves goes on so.
+abbrev pub staying : (count : ℕ) → (next_other : Option Step) → ℕ
+staying count none = count
+staying count (some _) = suc count
+
+-- On the way up from the end of `place`, at `at`: with what is below, the new step belongs behind `kept`.
+pub record IsCutting (place : Place) (new : Step) (count : ℕ) (at kept : Place) : Type 0 where
+  pub rest : Place
+  pub splits : place ≡ at ++ rest
+  pub cuts : kept ++ [ new ] ≡ at ++ turned new rest
+  pub is_below : (rest ≡ []) ⊎ (count ≤ length at)
+
+pub starts-cutting : (place : Place) (new : Step) (count : ℕ) → IsCutting place new count place place
+starts-cutting place _ _ =
+    record { rest = []; splits = sym (append-nil place); cuts = refl; is_below = inl refl }
+
+pub cuts-further : {place : Place} {new : Step} {count : ℕ} {at kept after : Place} (before : Place) (step : Step)
+    → IsCutting place new count at kept
+    → at ≡ before ++ [ step ]
+    → count ≤ length before
+    → after ≡ cond (is_outer new step) before kept
+    → IsCutting place new count before after
+cuts-further {new = new} {kept = kept} {after = after} before step now at_is far after_is = record {
+  rest = step ∷ now.rest;
+  splits = now.splits ∙ ap (λ it. it ++ now.rest) at_is ∙ append_assoc before [ step ] now.rest;
+  cuts = ap (λ it. it ++ [ new ]) after_is ∙ by_outer (is_outer new step);
+  is_below = inr far;
+}
+  where
+    by_outer : (outer : Bool)
+        → cond outer before kept ++ [ new ] ≡ before ++ cond outer [ new ] (step ∷ turned new now.rest)
+    by_outer true = refl
+    by_outer false =
+        now.cuts ∙ ap (λ it. it ++ turned new now.rest) at_is ∙ append_assoc before [ step ] (turned new now.rest)
+
+split-once : (xs ys more rest : Place) → length xs ≡ length ys → xs ++ more ≡ ys ++ rest → (xs ≡ ys) × (more ≡ rest)
+split-once [] [] _ _ _ same = (refl, same)
+split-once [] (_ ∷ _) _ _ many _ = absurd (omega many)
+split-once (_ ∷ _) [] _ _ many _ = absurd (omega many)
+split-once (x ∷ xs) (y ∷ ys) more rest many same =
+    let heads : x ≡ y = grind only same in
+    let (tails, others) = split-once xs ys more rest (omega many) (grind only same) in
+    (λ i. heads i ∷ tails i, others)
+
+beside-behind : (new : Step) (way place other : Place) → beside new (way ++ place) (way ++ other) ≡ way ++ beside new place other
+beside-behind _ [] _ _ = refl
+beside-behind new (step ∷ way) place other =
+    ap (λ it. step ∷ cond it (beside new (way ++ place) (way ++ other)) (turned new (way ++ place))) (step-itself step)
+    ∙ ap (λ it. step ∷ it) (beside-behind new way place other)
+
+pub ends-cutting : {place other : Place} {new : Step} {count : ℕ} {next next_other : Option Step} {at kept : Place}
+    → Part place other count next next_other
+    → IsCutting place new (staying count next_other) at kept
+    → (at ≡ []) ⊎ (length at ≤ staying count next_other)
+    → kept ++ [ new ] ≡ beside new place other
+ends-cutting {place = place} {new = new} {count = count} {next_other = next_other} {at = at} part now is_done =
+    now.cuts
+    ∙ by_rest part.rest_one part.rest_other refl refl
+    ∙ sym (beside-behind new part.way part.rest_one part.rest_other)
+    ∙ λ i. beside new (sym part.splits_one i) (sym part.splits_other i)
+  where
+    lengths : length at + length now.rest ≡ length part.way + length part.rest_one
+    lengths =
+        sym (length-append at now.rest) ∙ ap length (sym now.splits ∙ part.splits_one) ∙ length-append part.way part.rest_one
+
+    stays_is : (other_rest : Place) → part.rest_other ≡ other_rest → staying count next_other ≡ staying count (first other_rest)
+    stays_is _ is = ap (staying count) (part.leads_other ∙ ap first is)
+
+    -- `at` is as long as this front of the place.
+    is-front : (front rest : Place) → place ≡ front ++ rest → length front ≡ staying count next_other
+        → at ++ turned new now.rest ≡ front ++ turned new rest
+    is-front front rest splits many =
+        let parts : length at + length now.rest ≡ length front + length rest =
+          sym (length-append at now.rest) ∙ ap length (sym now.splits ∙ splits) ∙ length-append front rest in
+        let same : length at ≡ length front =
+          elim now.is_below [
+            | inl gone ↦
+                let none_left = ap length gone in
+                elim is_done [
+                  | inl empty ↦ let zero_at = ap length empty in omega (parts, none_left, zero_at)
+                  | inr short ↦ omega (parts, none_left, short, many)
+                ]
+            | inr deep ↦ elim is_done [
+                | inl empty ↦ let zero_at = ap length empty in omega (deep, zero_at, many)
+                | inr short ↦ omega (deep, short, many)
+              ]
+          ] in
+        let (one, others) = split-once at front now.rest rest same (sym now.splits ∙ splits) in
+        λ i. one i ++ turned new (others i)
+
+    by_rest : (one_rest other_rest : Place) → part.rest_one ≡ one_rest → part.rest_other ≡ other_rest
+        → at ++ turned new now.rest ≡ part.way ++ beside new part.rest_one part.rest_other
+    by_rest [] other_rest one_is other_is =
+        let whole : place ≡ part.way = part.splits_one ∙ ap (λ it. part.way ++ it) one_is ∙ append-nil part.way in
+        let none_left : now.rest ≡ [] =
+          elim now.is_below [
+            | inl gone ↦ gone
+            | inr deep ↦
+                let one_gone = ap length one_is in let counted = part.counts in
+                is-empty now.rest (omega (lengths, one_gone, deep, counted, at-least count next_other))
+          ] in
+        ap (λ it. at ++ turned new it) none_left
+        ∙ ap (λ it. it ++ [ new ]) (sym (append-nil at) ∙ ap (λ it. at ++ it) (sym none_left) ∙ sym now.splits ∙ whole)
+        ∙ ap (λ it. part.way ++ beside new it part.rest_other) (sym one_is)
+      where
+        at-least : (count : ℕ) (next : Option Step) → count ≤ staying count next
+        at-least _ none = omega
+        at-least _ (some _) = omega
+    by_rest (x ∷ xs) [] one_is other_is =
+        is-front part.way (x ∷ xs) (part.splits_one ∙ ap (λ it. part.way ++ it) one_is) (sym part.counts ∙ sym (stays_is [] other_is))
+        ∙ λ i. part.way ++ beside new (sym one_is i) (sym other_is i)
+    by_rest (x ∷ xs) (y ∷ ys) one_is other_is =
+        is-front (part.way ++ [ x ]) xs
+          (part.splits_one ∙ ap (λ it. part.way ++ it) one_is ∙ sym (append_assoc part.way [ x ] xs))
+          (length-append part.way [ x ] ∙ (let counted = part.counts in omega counted) ∙ sym (stays_is (y ∷ ys) other_is))
+        ∙ append_assoc part.way [ x ] (turned new xs)
+        ∙ ap (λ it. part.way ++ x ∷ cond it (beside new xs ys) (turned new xs))
+            (sym (part.differ x y (part.leads_one ∙ ap first one_is) (part.leads_other ∙ ap first other_is)))
+        ∙ λ i. part.way ++ beside new (sym one_is i) (sym other_is i)
+
+-- ---- Step by step up to where they part
+
+pub fork-by-step : {one other ours theirs before before_other : Place} {step step_other : Step} (count : ℕ)
+    → IsFront ours one
+    → IsFront theirs other
+    → ours ≡ before ++ [ step ]
+    → theirs ≡ before_other ++ [ step_other ]
+    → before ≡ before_other
+    → count ≡ length before
+    → is_eq (step_cmp step step_other) ≡ false
+    → Part one other count (some step) (some step_other)
+fork-by-step {step = step} {step_other = step_other} count front front_other ours_is theirs_is same count_is apart =
+    part-at-step count front.rest front_other.rest
+      (front.splits ∙ ap (λ it. it ++ front.rest) ours_is)
+      (front_other.splits ∙ ap (λ it. it ++ front_other.rest) theirs_is)
+      same count_is apart
+
+pub front-before : {ours before place : Place} {step : Step} → ours ≡ before ++ [ step ] → IsFront ours place → IsFront before place
+front-before {step = step} ours_is front = front-of-front (record { rest = [ step ]; splits = ours_is }) front
+
+pub cut-front : {depth : ℕ} {place front : Place} {next : Option Step} → IsCut depth place front next → IsFront front place
+cut-front cut = record { rest = cut.rest; splits = cut.splits }
+
+pub same-way : {ours theirs before before_other : Place} {step step_other : Step}
+    → ours ≡ before ++ [ step ]
+    → theirs ≡ before_other ++ [ step_other ]
+    → is_eq (step_cmp step step_other) ≡ true
+    → before ≡ before_other
+    → ours ≡ theirs
+same-way {step = step} {step_other = step_other} ours_is theirs_is ties same =
+    ours_is ∙ (λ i. same i ++ [ step-exact step step_other (is_eq-equal _ ties) i ]) ∙ sym theirs_is
+  where
+    is_eq-equal : (order : Ordering) → is_eq order ≡ true → order ≡ Equal
+    is_eq-equal Less is = absurd (grind only is)
+    is_eq-equal Equal _ = refl
+    is_eq-equal Greater is = absurd (grind only is)
+
+pub shorter-by-one : {ours theirs before before_other : Place} {step step_other : Step}
+    → ours ≡ before ++ [ step ] → theirs ≡ before_other ++ [ step_other ] → length ours ≡ length theirs
+    → length before ≡ length before_other
+shorter-by-one {before = before} {before_other = before_other} {step = step} {step_other = step_other} ours_is theirs_is same =
+    let one = ap length ours_is in let other = ap length theirs_is in
+    omega (one, other, same, length-append before [ step ], length-append before_other [ step_other ])

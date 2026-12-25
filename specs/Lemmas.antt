@@ -11,8 +11,11 @@ pub mod Values
 pub mod LwwMap
 pub mod Greatest
 pub mod Place
+pub mod Ways
 pub mod Gaps
 pub mod Shown
+pub mod Sorted
 pub mod List
 pub mod Stored
+pub mod Seats
 pub mod Auto

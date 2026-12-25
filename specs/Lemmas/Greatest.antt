@@ -80,7 +80,7 @@ mod _ {K V : Type 0} {key_cmp : K → K → Ordering} {value_cmp : V → V → O
       larger : (found : Option V)
           → some (better key_cmp value_cmp found entry.1) ≡ greater found (some entry.1)
       larger none = refl
-      larger (some _) = refl
+      larger (some old) = ap some (known.commutes entry.1 old tt tt)
 
       by_place : (place : Ordering)
           → key_cmp key entry.0 ≡ place

@@ -1,0 +1,86 @@
+-- The places of a list as they are saved. Each way that is a front of one of them has a number: the empty way 0, and the others
+-- the next ones, in the order in which the places first come to them. So a list has one spelling.
+from Prim.Native.Nat use suc, ℕ
+from Rattle.core.specs.Traits.Cmp use Ordering, is_eq, nat_cmp
+from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp, pair_cmp
+from Rattle.rejoin.specs.List use Kept, Removed, Slot
+from Rattle.rejoin.specs.OrSet use Dot
+from Rattle.rejoin.specs.Place use Place, Step, step_cmp
+from Rattle.std.specs.Collections.BTree use altered
+from native.List use get_elem?, length
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- A place as the number of the longest way that has one already, and the steps after it.
+pub record Short : Type 0 where
+  pub from : ℕ
+  pub steps : List Step
+
+abbrev pub Seat : Type 0
+Seat = Dot × Slot Place
+
+abbrev pub ShortSeat : Type 0
+ShortSeat = Dot × Slot Short
+
+-- ---- Writing
+
+-- A way with a number, but the empty one: the number of the way before its last step, and that step. The ways are listed by their
+-- numbers, from 1 on.
+abbrev pub Edge : Type 0
+Edge = ℕ × Step
+
+abbrev pub edge_cmp : Edge → Edge → Ordering
+edge_cmp = pair_cmp nat_cmp step_cmp
+
+abbrev pub number_from : Edge → ℕ → List Edge → Option ℕ
+number_from _ _ [] = none
+number_from sought number (edge ∷ rest) =
+    cond (is_eq (edge_cmp sought edge)) (some number) (number_from sought (suc number) rest)
+
+abbrev pub number_of : Edge → List Edge → Option ℕ
+number_of sought edges = number_from sought 1 edges
+
+-- From the way with the number `at`, goes on as long as there is a number.
+abbrev pub shortened : List Edge → (at : ℕ) → Place → Short
+shortened _ at [] = record { from = at; steps = [] }
+shortened edges at (step ∷ rest) =
+    elim (number_of (at, step) edges) [
+      | some next ↦ shortened edges next rest
+      | none ↦ record { from = at; steps = step ∷ rest }
+    ]
+
+abbrev pub new_edges : (at next : ℕ) → List Step → List Edge
+new_edges _ _ [] = []
+new_edges at next (step ∷ rest) = (at, step) ∷ new_edges next (suc next) rest
+
+abbrev pub numbered : List Edge → Short → List Edge
+numbered edges short = edges ++ new_edges short.from (suc (length edges)) short.steps
+
+abbrev pub shorts : List Edge → List Seat → List ShortSeat
+shorts _ [] = []
+shorts edges ((id, Kept seat) ∷ rest) =
+    let short = shortened edges 0 seat.value in
+    (id, Kept (record { time = seat.time; site = seat.site; value = short })) ∷ shorts (numbered edges short) rest
+shorts edges ((id, Removed) ∷ rest) = (id, Removed) ∷ shorts edges rest
+
+-- ---- Reading
+
+-- The ways by their numbers, with those that come with these steps after `way`.
+abbrev pub grown : (ways : List Place) → (way : Place) → List Step → List Place
+grown ways _ [] = ways
+grown ways way (step ∷ rest) = grown (ways ++ [ way ++ [ step ] ]) (way ++ [ step ]) rest
+
+abbrev pub seated : Dot → Slot Place → List Seat → List Seat
+seated id slot = altered (dot_cmp id) (some (id, slot)) (some slot)
+
+abbrev pub lengthened : (ways : List Place) → List ShortSeat → List Seat → Option (List Seat)
+lengthened _ [] seats = some seats
+lengthened ways ((id, Kept seat) ∷ rest) seats =
+    elim (get_elem? ways seat.value.from) [
+      | some way ↦
+          lengthened (grown ways way seat.value.steps) rest
+            (seated id (Kept (record { time = seat.time; site = seat.site; value = way ++ seat.value.steps })) seats)
+      | none ↦ none
+    ]
+lengthened ways ((id, Removed) ∷ rest) seats = lengthened ways rest (seated id Removed seats)

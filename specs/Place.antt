@@ -1,15 +1,16 @@
 -- Where an item of a list stands: the way to it in a tree in which each item hangs left or right of another. The left ones
 -- come before it and the right ones after it, so the order of two items depends on nothing but their two places.
-from Prim.Native.Nat use ℕ, ◌-◌
+from Prim.Native.Nat use max, ℕ, ◌-◌, ◌≤◌
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, is_lt, reversed
 from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp
 from Rattle.rejoin.specs.OrSet use Dot
 from native.Bool use leb
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, true, ◌&&◌
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
+from std.Path use ◌≡◌
 
 pub data Side : Type 0 where
   Left Right : Side
@@ -124,3 +125,38 @@ abbrev pub between : (write item : Dot) → (low high : Option Place) → Place
 between write item low high =
     cond (goes_right low high) (beside (new_step Right write item) (way_to low) (way_to high))
       (beside (new_step Left write item) (way_to high) (way_to low))
+
+-- ---- What the code knows of two ways that share nodes
+
+abbrev pub first : Place → Option Step
+first [] = none
+first (step ∷ _) = some step
+
+-- The greatest number in the steps.
+abbrev pub newest : Place → ℕ
+newest [] = 0
+newest (step ∷ rest) = max (max step.write.count step.item.count) (newest rest)
+
+pub record IsFront (front place : Place) : Type 0 where
+  pub rest : Place
+  pub splits : place ≡ front ++ rest
+
+-- `front` has the first `depth` steps of `place`, or all if there are no more, and `next` is the step after them.
+pub record IsCut (depth : ℕ) (place front : Place) (next : Option Step) : Type 0 where
+  pub rest : Place
+  pub splits : place ≡ front ++ rest
+  pub leads : next ≡ first rest
+  pub is_short : length front ≤ depth
+  pub is_full : (rest ≡ []) ⊎ (length front ≡ depth)
+
+-- The two have `shared` steps in common, and then come these, which differ if both are there.
+pub record Part (one other : Place) (shared : ℕ) (next_one next_other : Option Step) : Type 0 where
+  pub way : Place
+  pub rest_one : Place
+  pub rest_other : Place
+  pub splits_one : one ≡ way ++ rest_one
+  pub splits_other : other ≡ way ++ rest_other
+  pub counts : shared ≡ length way
+  pub leads_one : next_one ≡ first rest_one
+  pub leads_other : next_other ≡ first rest_other
+  pub differ : (x y : Step) → next_one ≡ some x → next_other ≡ some y → is_eq (step_cmp x y) ≡ false

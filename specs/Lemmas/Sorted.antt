@@ -1,0 +1,228 @@
+-- A list with different places has one sorted order, and it is the order in which the specification files the places.
+from Prim.Native.Nat use suc, ℕ, ◌<◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering, is_eq
+from Rattle.rejoin.specs.Lemmas.Entries use ascends-ext, inserted-ascends
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact, dot_cmp
+from Rattle.rejoin.specs.Lemmas.Place use dot-total, place-exact, place-total
+from Rattle.rejoin.specs.List use IsValid, Kept, Removed, SeatFits, Slot, State, arranged, filed, placed, shown, value_of
+from Rattle.rejoin.specs.OrSet use Dot
+from Rattle.rejoin.specs.Place use Place, item_of, place_cmp
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, lookup, pick
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from native.List use get_elem?
+from std.Bool use cond
+from std.List use List, Permᴰ, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+each-moves : {A : Type 0} {P : A → Type 0} {old new : List A} → Permᴰ old new → Each P old → Each P new
+each-moves Permᴰ.nil each = each
+each-moves {P = P} (Permᴰ.cons is moves) each = (subst P is each.0, each-moves {P = P} moves each.1)
+each-moves {P = P} (Permᴰ.swap is is_too) each = (subst P is_too each.1.0, (subst P is each.0, each.1.1))
+each-moves {P = P} (Permᴰ.trans moves later) each = each-moves {P = P} later (each-moves {P = P} moves each)
+
+mod _ {K V : Type 0} {cmp : K → K → Ordering} (order : IsTotalOrder cmp) (exact : IsExact cmp) where
+  abbrev pub AreApart : List (K × V) → Type 0
+  AreApart [] = Unit {0}
+  AreApart (first ∷ rest) = Each (λ it. cmp first.0 it.0 ≢ Equal) rest × AreApart rest
+
+  -- As the library says it of a list that is sorted by its keys.
+  abbrev pub IsRising : List (K × V) → Type 0
+  IsRising list =
+      (i j : ℕ) (x y : K × V) → i < j → get_elem? list i ≡ some x → get_elem? list j ≡ some y → cmp x.0 y.0 ≢ Greater
+
+  abbrev insert : K × V → List (K × V) → List (K × V)
+  insert entry list = altered (cmp entry.0) (some entry) (some entry.1) list
+
+  abbrev pub put_in : List (K × V) → List (K × V) → List (K × V)
+  put_in list [] = list
+  put_in list (first ∷ rest) = put_in (insert first list) rest
+
+  turned : (x y : K) → cmp x y ≢ Equal → cmp y x ≢ Equal
+  turned x y apart tie = apart (ap (cmp x) (exact y x tie) ∙ equals_itself order x)
+
+  apart-moves : {old new : List (K × V)} → Permᴰ old new → AreApart old → AreApart new
+  apart-moves Permᴰ.nil apart = apart
+  apart-moves (Permᴰ.cons {l₂ = rest} is moves) apart =
+      (subst (λ (it : K × V). Each (λ other. cmp it.0 other.0 ≢ Equal) rest) is
+          (each-moves {P = λ other. cmp _ other.0 ≢ Equal} moves apart.0),
+        apart-moves moves apart.1)
+  apart-moves (Permᴰ.swap {a = one} {b = other} {l = rest} is is_too) apart =
+      subst (λ (it : (K × V) × (K × V)). AreApart (it.1 ∷ it.0 ∷ rest)) (λ i. (is i, is_too i))
+        ((turned one.0 other.0 apart.0.0, apart.1.0), (apart.0.1, apart.1.1))
+  apart-moves (Permᴰ.trans moves later) apart = apart-moves later (apart-moves moves apart)
+
+  insert-ascends : (entry : K × V) (list : List (K × V)) → Ascends cmp list → Ascends cmp (insert entry list)
+  insert-ascends entry list rises = inserted-ascends order entry.0 entry.1 list rises
+
+  commutes : (one other : K × V) (list : List (K × V))
+      → cmp one.0 other.0 ≢ Equal
+      → Ascends cmp list
+      → insert other (insert one list) ≡ insert one (insert other list)
+  commutes one other list apart rises =
+      ascends-ext order exact _ _
+        (insert-ascends other (insert one list) (insert-ascends one list rises))
+        (insert-ascends one (insert other list) (insert-ascends other list rises))
+        λ key.
+          lookup-inserted order other.0 other.1 key (insert one list) (insert-ascends one list rises)
+          ∙ ap (cond (is_eq (cmp key other.0)) (some other.1)) (lookup-inserted order one.0 one.1 key list rises)
+          ∙ by_ties key (cmp key one.0) (cmp key other.0) refl refl
+          ∙ sym (
+              lookup-inserted order one.0 one.1 key (insert other list) (insert-ascends other list rises)
+              ∙ ap (cond (is_eq (cmp key one.0)) (some one.1)) (lookup-inserted order other.0 other.1 key list rises))
+    where
+      by_ties : (key : K) (to_one to_other : Ordering)
+          → cmp key one.0 ≡ to_one → cmp key other.0 ≡ to_other
+          → cond (is_eq to_other) (some other.1) (cond (is_eq to_one) (some one.1) (lookup (cmp key) list))
+            ≡ cond (is_eq to_one) (some one.1) (cond (is_eq to_other) (some other.1) (lookup (cmp key) list))
+      by_ties key Equal Equal is is_too =
+          absurd (apart (ap (λ it. cmp it other.0) (sym (exact key one.0 is)) ∙ is_too))
+      by_ties _ Less _ _ _ = refl
+      by_ties _ Greater _ _ _ = refl
+      by_ties _ Equal Less _ _ = refl
+      by_ties _ Equal Greater _ _ = refl
+
+  -- Entries with different keys may go in in any order.
+  put-in-moves : {old new : List (K × V)} (list : List (K × V))
+      → Permᴰ old new
+      → AreApart old
+      → Ascends cmp list
+      → put_in list old ≡ put_in list new
+  put-in-moves _ Permᴰ.nil _ _ = refl
+  put-in-moves list (Permᴰ.cons {a = entry} {l₂ = rest} is moves) apart rises =
+      put-in-moves (insert entry list) moves apart.1 (insert-ascends entry list rises)
+      ∙ ap (λ it. put_in (insert it list) rest) is
+  put-in-moves list (Permᴰ.swap {a = one} {b = other} {l = rest} is is_too) apart rises =
+      ap (λ it. put_in it rest) (commutes one other list apart.0.0 rises)
+      ∙ (λ i. put_in (insert (is i) (insert (is_too i) list)) rest)
+  put-in-moves list (Permᴰ.trans moves later) apart rises =
+      put-in-moves list moves apart rises ∙ put-in-moves list later (apart-moves moves apart) rises
+
+  goes-last : (entry : K × V) (list : List (K × V))
+      → Each (λ it. cmp it.0 entry.0 ≡ Less) list
+      → insert entry list ≡ list ++ [ entry ]
+  goes-last _ [] _ = refl
+  goes-last entry (first ∷ rest) below =
+      ap (λ it. pick it (entry ∷ first ∷ rest) ((first.0, entry.1) ∷ rest) (first ∷ insert entry rest))
+        (flipped order below.0)
+      ∙ ap (λ it. first ∷ it) (goes-last entry rest below.1)
+
+  below-next : (list : List (K × V)) (next : K × V) (rest : List (K × V))
+      → Ascends cmp (list ++ next ∷ rest)
+      → Each (λ it. cmp it.0 next.0 ≡ Less) list
+  below-next [] _ _ _ = tt
+  below-next (first ∷ list) next rest rises = (in_front list rises.0, below-next list next rest rises.1)
+    where
+      in_front : (list : List (K × V)) → Each (λ it. cmp first.0 it.0 ≡ Less) (list ++ next ∷ rest) → cmp first.0 next.0 ≡ Less
+      in_front [] each = each.0
+      in_front (_ ∷ list) each = in_front list each.1
+
+  put-in-order : (list rest : List (K × V)) → Ascends cmp (list ++ rest) → put_in list rest ≡ list ++ rest
+  put-in-order list [] _ = sym (append-nil list)
+  put-in-order list (next ∷ rest) rises =
+      ap (λ it. put_in it rest) (goes-last next list (below-next list next rest rises))
+      ∙ put-in-order (list ++ [ next ]) rest (subst (Ascends cmp) (sym (append_assoc list [ next ] rest)) rises)
+      ∙ append_assoc list [ next ] rest
+
+  strictly : (list : List (K × V)) → IsRising list → AreApart list → Ascends cmp list
+  strictly [] _ _ = tt
+  strictly (first ∷ rest) sorted apart =
+      (all rest (λ index it there. sorted 0 (suc index) first it (omega) refl there) apart.0,
+        strictly rest (λ i j x y less. sorted (suc i) (suc j) x y (omega (less))) apart.1)
+    where
+      less : (it : K × V) → cmp first.0 it.0 ≢ Greater → cmp first.0 it.0 ≢ Equal → cmp first.0 it.0 ≡ Less
+      less it = by_order (cmp first.0 it.0)
+        where
+          by_order : (order : Ordering) → order ≢ Greater → order ≢ Equal → order ≡ Less
+          by_order Less _ _ = refl
+          by_order Equal _ apart = absurd (apart refl)
+          by_order Greater most _ = absurd (most refl)
+
+      all : (list : List (K × V))
+          → ((index : ℕ) (it : K × V) → get_elem? list index ≡ some it → cmp first.0 it.0 ≢ Greater)
+          → Each (λ it. cmp first.0 it.0 ≢ Equal) list
+          → Each (λ it. cmp first.0 it.0 ≡ Less) list
+      all [] _ _ = tt
+      all (it ∷ list) most apart =
+          (less it (most 0 it refl) apart.0, all list (λ index. most (suc index)) apart.1)
+
+  pub sorted-is-put-in : (old new : List (K × V))
+      → Permᴰ old new
+      → AreApart old
+      → IsRising new
+      → new ≡ put_in [] old
+  sorted-is-put-in old new moves apart sorted =
+      sym (put-in-order [] new (strictly new sorted (apart-moves moves apart))) ∙ sym (put-in-moves [] moves apart tt)
+
+mod _ {T : Type 0} where
+  abbrev pub with : Option (Place × (Dot × T)) → List (Place × (Dot × T)) → List (Place × (Dot × T))
+  with none list = list
+  with (some entry) list = entry ∷ list
+
+  -- What the list shows, in the order of the names.
+  abbrev pub standing : List (Dot × Slot T) → List (Dot × Slot Place) → List (Place × (Dot × T))
+  standing _ [] = []
+  standing items (first ∷ rest) = with (placed items first) (standing items rest)
+
+  arranged-is : (items : List (Dot × Slot T)) (seats : List (Dot × Slot Place)) (list : List (Place × (Dot × T)))
+      → arranged items seats list ≡ put_in place-total place-exact list (standing items seats)
+  arranged-is _ [] _ = refl
+  arranged-is items (first ∷ rest) list =
+      arranged-is items rest (filed (placed items first) list) ∙ by_entry (placed items first)
+    where
+      by_entry : (entry : Option (Place × (Dot × T)))
+          → put_in place-total place-exact (filed entry list) (standing items rest)
+            ≡ put_in place-total place-exact list (with entry (standing items rest))
+      by_entry none = refl
+      by_entry (some _) = refl
+
+  standing-apart : (items : List (Dot × Slot T)) (clock : ℕ) (seats : List (Dot × Slot Place))
+      → Ascends dot_cmp seats
+      → Each (SeatFits clock) seats
+      → AreApart place-total place-exact (standing items seats)
+  standing-apart _ _ [] _ _ = tt
+  standing-apart items clock ((_, Removed) ∷ rest) rises fits = standing-apart items clock rest rises.1 fits.1
+  standing-apart items clock ((id, Kept seat) ∷ rest) rises fits =
+      by_value (value_of (lookup (dot_cmp id) items)) (standing-apart items clock rest rises.1 fits.1)
+    where
+      differs : (seats : List (Dot × Slot Place))
+          → Each (λ it. dot_cmp id it.0 ≡ Less) seats
+          → Each (SeatFits clock) seats
+          → Each (λ it. place_cmp seat.value it.0 ≢ Equal) (standing items seats)
+      differs [] _ _ = tt
+      differs ((_, Removed) ∷ rest) above fits = differs rest above.1 fits.1
+      differs ((other, Kept theirs) ∷ rest) above fits_too =
+          by_value (value_of (lookup (dot_cmp other) items)) (differs rest above.1 fits_too.1)
+        where
+          apart : place_cmp seat.value theirs.value ≢ Equal
+          apart tie =
+              let same : id ≡ other =
+                grind only (fits.0.3, fits_too.0.3, ap item_of (place-exact seat.value theirs.value tie)) in
+              absurd (grind only (above.0, ap (dot_cmp id) (sym same) ∙ equals_itself dot-total id))
+
+          by_value : (found : Option T)
+              → Each (λ it. place_cmp seat.value it.0 ≢ Equal) (standing items rest)
+              → Each (λ it. place_cmp seat.value it.0 ≢ Equal)
+                  (with (elim found [ none ↦ none | some value ↦ some (theirs.value, (other, value)) ]) (standing items rest))
+          by_value none later = later
+          by_value (some _) later = (apart, later)
+
+      by_value : (found : Option T)
+          → AreApart place-total place-exact (standing items rest)
+          → AreApart place-total place-exact
+              (with (elim found [ none ↦ none | some value ↦ some (seat.value, (id, value)) ]) (standing items rest))
+      by_value none later = later
+      by_value (some _) later = (differs rest rises.0 fits.1, later)
+
+  pub sorted-is-shown : (state : State T) (sorted : List (Place × (Dot × T)))
+      → IsValid state
+      → Permᴰ (standing state.items state.seats) sorted
+      → IsRising place-total place-exact sorted
+      → sorted ≡ shown state
+  sorted-is-shown state sorted is_valid moves rises =
+      sorted-is-put-in place-total place-exact (standing state.items state.seats) sorted moves
+        (standing-apart state.items state.clock state.seats is_valid.seats_ascend is_valid.all_fit.1)
+        rises
+      ∙ sym (arranged-is state.items state.seats [])

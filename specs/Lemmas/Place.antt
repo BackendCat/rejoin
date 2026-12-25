@@ -1,8 +1,7 @@
 -- The order of places is total, two places that tie are one, and a new place stands between its neighbours.
 from Prim.Native.Nat use suc, ◌-◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, nat_total, same_on_the_right, then_total, total_on
-from Rattle.core.specs.Traits.Cmp use
-    Equal, Greater, IsTotalOrder, Less, Ordering, and_then, is_eq, is_lt, nat_cmp, reversed
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering, and_then, is_eq, is_lt, reversed
 from Rattle.rejoin.specs.Lemmas.Exact use IsExact, both-tie, dot-exact, dot_cmp
 from Rattle.rejoin.specs.OrSet use Dot
 from Rattle.rejoin.specs.Place use

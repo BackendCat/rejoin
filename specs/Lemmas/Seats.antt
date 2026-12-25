@@ -1,0 +1,704 @@
+-- Lengthening gives back what was shortened, and what the code keeps to do both.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, nat_total, then_total, total_on
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering, is_eq
+from Rattle.rejoin.specs.Lemmas.Entries use inserted-ascends
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact, dot_cmp, nat_exact, pair-exact
+from Rattle.rejoin.specs.Lemmas.Place use always-tied, dot-total, step-exact, step-total
+from Rattle.rejoin.specs.Lemmas.Stored use Below, each-append, inserted-last
+from Rattle.rejoin.specs.List use Kept, Removed, Slot
+from Rattle.rejoin.specs.OrSet use Dot
+from Rattle.rejoin.specs.Place use Place, Step
+from Rattle.rejoin.specs.Seats use
+    Edge, Seat, Short, edge_cmp, grown, lengthened, new_edges, number_from, number_of, numbered, seated, shortened,
+    shorts
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, lookup, pick
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from native.List use get_elem?, length, length-append
+from std.Bool use cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+tie : (order : Ordering) → is_eq order ≡ true → order ≡ Equal
+tie Less is = absurd (grind only is)
+tie Equal _ = refl
+tie Greater is = absurd (grind only is)
+
+pub edge-total : IsTotalOrder edge_cmp
+edge-total = then_total (total_on (λ it. it.0) nat_total) (then_total (total_on (λ it. it.1) step-total) always-tied)
+
+edge-exact : IsExact edge_cmp
+edge-exact = pair-exact nat_exact step-exact
+
+mod _ {A : Type 0} where
+  pub kept-behind : (xs ys : List A) (index : ℕ) {x : A} → get_elem? xs index ≡ some x → get_elem? (xs ++ ys) index ≡ some x
+  kept-behind [] _ _ is = absurd (grind only is)
+  kept-behind (_ ∷ _) _ zero is = is
+  kept-behind (_ ∷ xs) ys (suc index) is = kept-behind xs ys index is
+
+  pub right-behind : (xs : List A) (x : A) → get_elem? (xs ++ [ x ]) (length xs) ≡ some x
+  right-behind [] _ = refl
+  right-behind (_ ∷ xs) x = right-behind xs x
+
+-- ---- The numbers
+
+number-behind : (sought new : Edge) (start : ℕ) (edges : List Edge)
+    → number_from sought start (edges ++ [ new ])
+      ≡ elim (number_from sought start edges) [
+          | some number ↦ some number
+          | none ↦ cond (is_eq (edge_cmp sought new)) (some (start + length edges)) none
+        ]
+number-behind sought new start [] = grind
+number-behind sought new start (edge ∷ rest) = by_first (is_eq (edge_cmp sought edge)) (number-behind sought new (suc start) rest)
+  where
+    by_first : (same : _)
+        → number_from sought (suc start) (rest ++ [ new ])
+          ≡ elim (number_from sought (suc start) rest) [
+              | some number ↦ some number
+              | none ↦ cond (is_eq (edge_cmp sought new)) (some (suc start + length rest)) none
+            ]
+        → cond same (some start) (number_from sought (suc start) (rest ++ [ new ]))
+          ≡ elim (cond same (some start) (number_from sought (suc start) rest)) [
+              | some number ↦ some number
+              | none ↦ cond (is_eq (edge_cmp sought new)) (some (start + suc (length rest))) none
+            ]
+    by_first true _ = refl
+    by_first false later =
+        later ∙ ap (λ it. elim (number_from sought (suc start) rest) [
+          | some number ↦ some number
+          | none ↦ cond (is_eq (edge_cmp sought new)) (some it) none
+        ]) omega
+
+pub number-stays : (sought : Edge) (edges : List Edge) (new : Edge) {number : ℕ}
+    → number_of sought edges ≡ some number → number_of sought (edges ++ [ new ]) ≡ some number
+number-stays sought edges new is =
+    number-behind sought new 1 edges
+    ∙ ap (λ it. elim it [
+        | some number ↦ some number
+        | none ↦ cond (is_eq (edge_cmp sought new)) (some (1 + length edges)) none
+      ]) is
+
+pub number-new : (edges : List Edge) (new : Edge) → number_of new edges ≡ none
+    → number_of new (edges ++ [ new ]) ≡ some (suc (length edges))
+number-new edges new is =
+    number-behind new new 1 edges
+    ∙ ap (λ it. elim it [
+        | some number ↦ some number
+        | none ↦ cond (is_eq (edge_cmp new new)) (some (1 + length edges)) none
+      ]) is
+    ∙ ap (λ it. cond (is_eq it) (some (1 + length edges)) none) (equals_itself edge-total new)
+    ∙ ap some omega
+
+-- ---- Reading: the ways by their numbers
+
+-- Each number that writing gives is that of the way that reading has under it.
+pub record Match (edges : List Edge) (ways : List Place) : Type 0 where
+  pub many : length ways ≡ suc (length edges)
+  pub root : get_elem? ways 0 ≡ some []
+  pub goes_on : (at number : ℕ) (step : Step) → number_of (at, step) edges ≡ some number
+      → (way : Place) × (get_elem? ways at ≡ some way) × (get_elem? ways number ≡ some (way ++ [ step ]))
+
+no-match : Match [] [ [] ]
+no-match = record { many = refl; root = refl; goes_on = λ _ _ _ is. absurd (grind only is) }
+
+match-one : (edges : List Edge) (ways : List Place) (at : ℕ) (way : Place) (step : Step) → Match edges ways
+    → get_elem? ways at ≡ some way
+    → Match (edges ++ [ (at, step) ]) (ways ++ [ way ++ [ step ] ])
+match-one edges ways at way step both is = record {
+  many = omega (both.many, length-append edges [ (at, step) ], length-append ways [ way ++ [ step ] ]);
+  root = kept-behind ways _ 0 both.root;
+  goes_on = λ from number next found.
+      by_old from number next (number_of (from, next) edges) refl
+        (sym (number-behind (from, next) (at, step) 1 edges) ∙ found);
+}
+  where
+    Known : (from number : ℕ) (next : Step) → Type 0
+    Known from number next =
+        (front : Place) × (get_elem? (ways ++ [ way ++ [ step ] ]) from ≡ some front)
+          × (get_elem? (ways ++ [ way ++ [ step ] ]) number ≡ some (front ++ [ next ]))
+
+    by_new : (from number : ℕ) (next : Step) (same : _) → is_eq (edge_cmp (from, next) (at, step)) ≡ same
+        → cond same (some (1 + length edges)) none ≡ some number → Known from number next
+    by_new _ _ _ false _ found = absurd (grind only found)
+    by_new from number next true ties found =
+        let one = edge-exact (from, next) (at, step) (tie _ ties) in
+        let number_is : length ways ≡ number = both.many ∙ grind only found in
+        (way,
+          ap (get_elem? (ways ++ [ way ++ [ step ] ])) (ap (λ it. it.0) one) ∙ kept-behind ways _ at is,
+          ap (get_elem? (ways ++ [ way ++ [ step ] ])) (sym number_is) ∙ right-behind ways (way ++ [ step ])
+            ∙ ap (λ it. some (way ++ [ it ])) (sym (ap (λ it. it.1) one)))
+
+    by_old : (from number : ℕ) (next : Step) (old : Option ℕ) → number_of (from, next) edges ≡ old
+        → elim old [
+            | some number ↦ some number
+            | none ↦ cond (is_eq (edge_cmp (from, next) (at, step))) (some (1 + length edges)) none
+          ] ≡ some number
+        → Known from number next
+    by_old from number next (some old) old_is found =
+        let (front, front_is, whole_is) = both.goes_on from number next (old_is ∙ found) in
+        (front, kept-behind ways _ from front_is, kept-behind ways _ number whole_is)
+    by_old from number next none _ found = by_new from number next (is_eq (edge_cmp (from, next) (at, step))) refl found
+
+pub match-grown : (steps : List Step) (edges : List Edge) (ways : List Place) (at : ℕ) (way : Place) → Match edges ways
+    → get_elem? ways at ≡ some way
+    → Match (edges ++ new_edges at (suc (length edges)) steps) (grown ways way steps)
+match-grown [] edges ways _ _ both _ = subst (λ it. Match it ways) (sym (append-nil edges)) both
+match-grown (step ∷ rest) edges ways at way both is =
+    let more = edges ++ [ (at, step) ] in
+    let longer : length more ≡ suc (length edges) = omega (length-append edges [ (at, step) ]) in
+    let next : get_elem? (ways ++ [ way ++ [ step ] ]) (suc (length edges)) ≡ some (way ++ [ step ]) =
+      ap (get_elem? (ways ++ [ way ++ [ step ] ])) (sym both.many) ∙ right-behind ways (way ++ [ step ]) in
+    let after = match-grown rest more (ways ++ [ way ++ [ step ] ]) (suc (length edges)) (way ++ [ step ])
+      (match-one edges ways at way step both is) next in
+    subst (λ it. Match it (grown (ways ++ [ way ++ [ step ] ]) (way ++ [ step ]) rest))
+      (ap (λ it. more ++ new_edges (suc (length edges)) (suc it) rest) longer
+        ∙ append_assoc edges [ (at, step) ] (new_edges (suc (length edges)) (suc (suc (length edges))) rest))
+      after
+
+-- The steps that are left out are those of the way that the short form names.
+pub from-known : (rest : Place) (edges : List Edge) (ways : List Place) (at : ℕ) (way : Place) → Match edges ways
+    → get_elem? ways at ≡ some way
+    → let short = shortened edges at rest in
+      (front : Place) × (get_elem? ways short.from ≡ some front) × (front ++ short.steps ≡ way ++ rest)
+from-known [] _ _ _ way _ is = (way, is, refl)
+from-known (step ∷ rest) edges ways at way both is =
+    by_number (number_of (at, step) edges) refl (λ next front. from-known rest edges ways next front both)
+  where
+    by_number : (number : Option ℕ) → number_of (at, step) edges ≡ number
+        → ((next : ℕ) (way : Place) → get_elem? ways next ≡ some way
+          → let short = shortened edges next rest in
+            (front : Place) × (get_elem? ways short.from ≡ some front) × (front ++ short.steps ≡ way ++ rest))
+        → let short : Short = elim number [
+              | some next ↦ shortened edges next rest
+              | none ↦ record { from = at; steps = step ∷ rest }
+            ] in
+          (front : Place) × (get_elem? ways short.from ≡ some front) × (front ++ short.steps ≡ way ++ step ∷ rest)
+    by_number none _ _ = (way, is, refl)
+    by_number (some next) found later =
+        let (same, same_is, next_is) = both.goes_on at next step found in
+        let way_is : same ≡ way = grind only (same_is, is) in
+        let (front, front_is, whole) = later next (way ++ [ step ])
+          (next_is ∙ ap (λ it. some (it ++ [ step ])) way_is) in
+        (front, front_is, whole ∙ append_assoc way [ step ] rest)
+
+seated-last : (id : Dot) (slot : Slot Place) (done rest : List Seat) → Ascends dot_cmp (done ++ (id, slot) ∷ rest)
+    → seated id slot done ≡ done ++ [ (id, slot) ]
+seated-last id slot done rest rises = inserted-last dot-total id slot done (below done rises)
+  where
+    below : (done : List Seat) → Ascends dot_cmp (done ++ (id, slot) ∷ rest) → Below dot-total id done
+    below [] _ = tt
+    below (first ∷ more) rises = (among more rises.0, below more rises.1)
+      where
+        among : (more : List Seat) → Each (λ (it : Seat). dot_cmp first.0 it.0 ≡ Less) (more ++ (id, slot) ∷ rest)
+            → dot_cmp first.0 id ≡ Less
+        among [] each = each.0
+        among (_ ∷ more) each = among more each.1
+
+pub lengthened-again : (seats done : List Seat) (edges : List Edge) (ways : List Place) → Match edges ways
+    → Ascends dot_cmp (done ++ seats)
+    → lengthened ways (shorts edges seats) done ≡ some (done ++ seats)
+lengthened-again [] done _ _ _ _ = ap some (sym (append-nil done))
+lengthened-again ((id, Removed) ∷ rest) done edges ways both rises =
+    let after = sym (append_assoc done [ (id, Removed) ] rest) in
+    ap (lengthened ways (shorts edges rest)) (seated-last id Removed done rest rises)
+    ∙ lengthened-again rest (done ++ [ (id, Removed) ]) edges ways both (subst (Ascends dot_cmp) after rises)
+    ∙ ap some (sym after)
+lengthened-again ((id, Kept seat) ∷ rest) done edges ways both rises =
+    let short = shortened edges 0 seat.value in
+    let after = sym (append_assoc done [ (id, Kept seat) ] rest) in
+    let (front, front_is, whole) = from-known seat.value edges ways 0 [] both both.root in
+    let entry : Place → Slot Place = λ place. Kept (record { time = seat.time; site = seat.site; value = place }) in
+    ap (λ it. elim it [
+        | some way ↦
+            lengthened (grown ways way short.steps) (shorts (numbered edges short) rest) (seated id (entry (way ++ short.steps)) done)
+        | none ↦ none
+      ]) front_is
+    ∙ ap (λ it. lengthened (grown ways front short.steps) (shorts (numbered edges short) rest) (seated id (entry it) done)) whole
+    ∙ ap (lengthened (grown ways front short.steps) (shorts (numbered edges short) rest))
+        (seated-last id (Kept seat) done rest rises)
+    ∙ lengthened-again rest (done ++ [ (id, Kept seat) ]) (numbered edges short) (grown ways front short.steps)
+        (match-grown short.steps edges ways short.from front both front_is) (subst (Ascends dot_cmp) after rises)
+    ∙ ap some (sym after)
+
+-- What `from_bytes` reads is what `to_bytes` wrote.
+pub reads-back : (seats : List Seat) → Ascends dot_cmp seats → lengthened [ [] ] (shorts [] seats) [] ≡ some seats
+reads-back seats rises = lengthened-again seats [] [] [ [] ] no-match rises
+
+-- ---- Writing: what is kept to find a number
+
+-- The number of a way whose steps all have one.
+abbrev pub walked : List Edge → (at : ℕ) → Place → Option ℕ
+walked _ at [] = some at
+walked edges at (step ∷ rest) = elim (number_of (at, step) edges) [ some next ↦ walked edges next rest | none ↦ none ]
+
+walked-stays : (place : Place) (edges : List Edge) (new : Edge) (at : ℕ) {number : ℕ}
+    → walked edges at place ≡ some number → walked (edges ++ [ new ]) at place ≡ some number
+walked-stays [] _ _ _ is = is
+walked-stays (step ∷ rest) edges new at {number = number} is =
+    by_number (number_of (at, step) edges) refl (λ next. walked-stays rest edges new next) is
+  where
+    by_number : (next : Option ℕ) → number_of (at, step) edges ≡ next
+        → ((next : ℕ) → walked edges next rest ≡ some number → walked (edges ++ [ new ]) next rest ≡ some number)
+        → elim next [ some next ↦ walked edges next rest | none ↦ none ] ≡ some number
+        → walked (edges ++ [ new ]) at (step ∷ rest) ≡ some number
+    by_number none _ _ is = absurd (grind only is)
+    by_number (some next) found later is =
+        ap (λ it. elim it [ some next ↦ walked (edges ++ [ new ]) next rest | none ↦ none ]) (number-stays (at, step) edges new found)
+        ∙ later next is
+
+walked-on : (place : Place) (edges : List Edge) (at : ℕ) (step : Step) {number next : ℕ}
+    → walked edges at place ≡ some number → number_of (number, step) edges ≡ some next
+    → walked edges at (place ++ [ step ]) ≡ some next
+walked-on [] edges at step {next = next} is found =
+    let same : at ≡ _ = grind only is in
+    ap (λ it. elim (number_of (it, step) edges) [ some next ↦ walked edges next [] | none ↦ none ]) same
+    ∙ ap (λ it. elim it [ some next ↦ walked edges next [] | none ↦ none ]) found
+walked-on (first ∷ rest) edges at step {number = number} {next = next} is found =
+    by_number (number_of (at, first) edges) (λ further it. walked-on rest edges further step it found) is
+  where
+    by_number : (further : Option ℕ)
+        → ((further : ℕ) → walked edges further rest ≡ some number → walked edges further (rest ++ [ step ]) ≡ some next)
+        → elim further [ some next ↦ walked edges next rest | none ↦ none ] ≡ some number
+        → elim further [ some next ↦ walked edges next (rest ++ [ step ]) | none ↦ none ] ≡ some next
+    by_number none _ is = absurd (grind only is)
+    by_number (some further) later is = later further is
+
+-- The short form begins at the end of any way that has a number.
+pub shortened-behind : (place rest : Place) (edges : List Edge) (at : ℕ) {number : ℕ}
+    → walked edges at place ≡ some number → shortened edges at (place ++ rest) ≡ shortened edges number rest
+shortened-behind [] rest edges at is = let same : at ≡ _ = grind only is in ap (λ it. shortened edges it rest) same
+shortened-behind (step ∷ more) rest edges at {number = number} is =
+    by_number (number_of (at, step) edges) (λ next. shortened-behind more rest edges next) is
+  where
+    by_number : (next : Option ℕ)
+        → ((next : ℕ) → walked edges next more ≡ some number
+            → shortened edges next (more ++ rest) ≡ shortened edges number rest)
+        → elim next [ some next ↦ walked edges next more | none ↦ none ] ≡ some number
+        → elim next [
+            | some next ↦ shortened edges next (more ++ rest)
+            | none ↦ record { from = at; steps = step ∷ more ++ rest }
+          ] ≡ shortened edges number rest
+    by_number none _ is = absurd (grind only is)
+    by_number (some next) later is = later next is
+
+-- An edge starts at a way that was there before it, so none starts at the last one.
+abbrev pub AreOld : ℕ → List Edge → Type 0
+AreOld count = Each (λ (it : Edge). it.0 < count)
+
+older : (edges : List Edge) (count : ℕ) → AreOld count edges → AreOld (suc count) edges
+older [] _ _ = tt
+older (_ ∷ rest) count each = (let below = each.0 in omega below, older rest count each.1)
+
+none-from : (edges : List Edge) (at start : ℕ) (step : Step) → AreOld at edges → number_from (at, step) start edges ≡ none
+none-from [] _ _ _ _ = refl
+none-from (edge ∷ rest) at start step each =
+    by_first (is_eq (edge_cmp (at, step) edge)) refl (none-from rest at (suc start) step each.1)
+  where
+    by_first : (same : _) → is_eq (edge_cmp (at, step) edge) ≡ same → number_from (at, step) (suc start) rest ≡ none
+        → cond same (some start) (number_from (at, step) (suc start) rest) ≡ none
+    by_first true ties _ =
+        let one : at ≡ edge.0 = ap (λ it. it.0) (edge-exact (at, step) edge (tie _ ties)) in
+        let below = each.0 in
+        absurd (omega (one, below))
+    by_first false _ later = later
+
+-- What is known by address: places with their numbers. `now` is what a place in the code stands for.
+abbrev pub AreNumbered : {A : Type 0} → (now : A → Place) → List Edge → List (ℕ × (A × ℕ)) → Type 0
+AreNumbered {A = A} now edges = Each (λ (it : ℕ × (A × ℕ)). walked edges 0 (now it.1.0) ≡ some it.1.1)
+
+pub are_numbered-still : {A : Type 0} (now : A → Place) (edges : List Edge) (new : Edge) (list : List (ℕ × (A × ℕ)))
+    → AreNumbered now edges list → AreNumbered now (edges ++ [ new ]) list
+are_numbered-still _ _ _ [] _ = tt
+are_numbered-still now edges new (first ∷ rest) each =
+    (walked-stays (now first.1.0) edges new 0 each.0, are_numbered-still now edges new rest each.1)
+
+pub record Holds (edges : List Edge) (by_step : List (Edge × ℕ)) : Type 0 where
+  pub rises : Ascends edge_cmp by_step
+  pub many : length by_step ≡ length edges
+  pub finds : (edge : Edge) → lookup (edge_cmp edge) by_step ≡ number_of edge edges
+  pub are_old : AreOld (length edges) edges
+
+pub holds-nothing : Holds [] []
+holds-nothing = record { rises = tt; many = refl; finds = λ _. refl; are_old = tt }
+
+mod _ {K V : Type 0} (query : K → Ordering) (key : K) (value : V) where
+  longer : (list : List (K × V)) → lookup query list ≡ none
+      → length (altered query (some (key, value)) (some value) list) ≡ suc (length list)
+  longer [] _ = refl
+  longer (first ∷ rest) absent = by_order (query first.0) (longer rest) absent
+    where
+      by_order : (order : Ordering)
+          → (lookup query rest ≡ none → length (altered query (some (key, value)) (some value) rest) ≡ suc (length rest))
+          → pick order none (some first.1) (lookup query rest) ≡ none
+          → length (pick order ((key, value) ∷ first ∷ rest) ((first.0, value) ∷ rest)
+              (first ∷ altered query (some (key, value)) (some value) rest)) ≡ suc (length (first ∷ rest))
+      by_order Less _ _ = refl
+      by_order Equal _ is = absurd (grind only is)
+      by_order Greater later is = ap suc (later is)
+
+  pub each-altered : {P : K × V → Type 0} (list : List (K × V)) → P (key, value) → ((other : K) → P (other, value)) → Each P list
+      → Each P (altered query (some (key, value)) (some value) list)
+  each-altered [] new _ _ = (new, tt)
+  each-altered {P = P} (first ∷ rest) new any each = by_order (query first.0) (each-altered {P = P} rest new any each.1)
+    where
+      by_order : (order : Ordering) → Each P (altered query (some (key, value)) (some value) rest)
+          → Each P (pick order ((key, value) ∷ first ∷ rest) ((first.0, value) ∷ rest)
+              (first ∷ altered query (some (key, value)) (some value) rest))
+      by_order Less _ = (new, each)
+      by_order Equal _ = (any first.0, each.1)
+      by_order Greater later = (each.0, later)
+
+-- A step that has no number yet gets the next one.
+pub holds-one : (edges : List Edge) (by_step : List (Edge × ℕ)) (at : ℕ) (step : Step)
+    → Holds edges by_step
+    → at ≤ length edges
+    → number_of (at, step) edges ≡ none
+    → Holds (edges ++ [ (at, step) ])
+        (altered (edge_cmp (at, step)) (some ((at, step), suc (length edges))) (some (suc (length edges))) by_step)
+holds-one edges by_step at step old here absent =
+    let new : Edge = (at, step) in
+    let next = suc (length edges) in
+    let longer_edges : length (edges ++ [ new ]) ≡ next = omega (length-append edges [ new ]) in
+    record {
+      rises = inserted-ascends edge-total new next by_step old.rises;
+      many = longer (edge_cmp new) new next by_step (old.finds new ∙ absent) ∙ ap suc old.many ∙ sym longer_edges;
+      finds = λ edge.
+          lookup-inserted edge-total new next edge by_step old.rises
+          ∙ by_found edge (number_of edge edges) refl (is_eq (edge_cmp edge new)) refl;
+      are_old = subst (λ it. AreOld it (edges ++ [ new ])) (sym longer_edges)
+        (each-append edges [ new ] (older edges (length edges) old.are_old) (omega here, tt));
+    }
+  where
+    by_found : (edge : Edge) (number : Option ℕ) → number_of edge edges ≡ number
+        → (same : _) → is_eq (edge_cmp edge (at, step)) ≡ same
+        → cond same (some (suc (length edges))) (lookup (edge_cmp edge) by_step) ≡ number_of edge (edges ++ [ (at, step) ])
+    by_found edge _ _ true ties =
+        let one = edge-exact edge (at, step) (tie _ ties) in
+        sym (ap (λ it. number_of it (edges ++ [ (at, step) ])) one ∙ number-new edges (at, step) absent)
+    by_found edge (some number) found false _ = old.finds edge ∙ found ∙ sym (number-stays edge edges (at, step) found)
+    by_found edge none found false apart =
+        old.finds edge ∙ found
+        ∙ sym (number-behind edge (at, step) 1 edges
+          ∙ ap (λ it. elim it [
+              | some number ↦ some number
+              | none ↦ cond (is_eq (edge_cmp edge (at, step))) (some (1 + length edges)) none
+            ]) found
+          ∙ ap (λ it. cond it (some (1 + length edges)) none) apart)
+
+-- ---- Writing one place, step by step. `front` is done, and its number is `at`.
+
+walked-bound : (place : Place) (edges : List Edge) (at : ℕ) {number : ℕ} → at ≤ length edges
+    → walked edges at place ≡ some number → number ≤ length edges
+walked-bound [] edges at {number = number} here is = let same : at ≡ number = grind only is in omega (same, here)
+walked-bound (step ∷ rest) edges at {number = number} here is =
+    by_number (number_of (at, step) edges) refl (λ next. walked-bound rest edges next) is
+  where
+    bound : (sought : Edge) (start : ℕ) (edges : List Edge) {number : ℕ} → number_from sought start edges ≡ some number
+        → suc number ≤ start + length edges
+    bound _ _ [] is = absurd (grind only is)
+    bound sought start (edge ∷ more) is = by_first (is_eq (edge_cmp sought edge)) (bound sought (suc start) more) is
+      where
+        by_first : {number : ℕ} (same : _)
+            → (number_from sought (suc start) more ≡ some number → suc number ≤ suc start + length more)
+            → cond same (some start) (number_from sought (suc start) more) ≡ some number
+            → suc number ≤ start + suc (length more)
+        by_first {number = number} true _ is = let same : start ≡ number = grind only is in omega same
+        by_first false later is = let below = later is in omega below
+
+    by_number : (next : Option ℕ) → number_of (at, step) edges ≡ next
+        → ((next : ℕ) → next ≤ length edges → walked edges next rest ≡ some number → number ≤ length edges)
+        → elim next [ some next ↦ walked edges next rest | none ↦ none ] ≡ some number
+        → number ≤ length edges
+    by_number none _ _ is = absurd (grind only is)
+    by_number (some next) found later is = let below = bound (at, step) 1 edges found in later next (omega below) is
+
+abbrev end_of : (at next : ℕ) → List Step → ℕ
+end_of at _ [] = at
+end_of _ next (_ ∷ rest) = end_of next (suc next) rest
+
+new_edges-behind : (steps : List Step) (step : Step) (at next : ℕ)
+    → new_edges at next (steps ++ [ step ]) ≡ new_edges at next steps ++ [ (end_of at next steps, step) ]
+new_edges-behind [] _ _ _ = refl
+new_edges-behind (first ∷ rest) step at next = ap (λ it. (at, first) ∷ it) (new_edges-behind rest step next (suc next))
+
+end-counts : (first : Step) (rest : List Step) (at next : ℕ) → end_of at next (first ∷ rest) ≡ next + length rest
+end-counts _ [] at next = omega
+end-counts _ (second ∷ rest) at next = end-counts second rest next (suc next) ∙ omega
+
+new_edges-count : (steps : List Step) (at next : ℕ) → length (new_edges at next steps) ≡ length steps
+new_edges-count [] _ _ = refl
+new_edges-count (_ ∷ rest) _ next = ap suc (new_edges-count rest next (suc next))
+
+-- With no new step yet the place goes on from `at`, and with some all that is left is new.
+abbrev Writes : List Edge → (place rest : Place) → (from at : ℕ) → List Step → Type 0
+Writes edges place rest from at [] = (from ≡ at) × (shortened edges 0 place ≡ shortened edges at rest)
+Writes edges place rest from at (step ∷ steps) =
+    (at ≡ length edges + length (step ∷ steps))
+    × (shortened edges 0 place ≡ record { from = from; steps = (step ∷ steps) ++ rest })
+
+pub record IsWriting (edges : List Edge) (place : Place) (from at : ℕ) (steps : List Step) (front rest : Place) : Type 0 where
+  pub splits : place ≡ front ++ rest
+  pub stands : walked (numbered edges (record { from = from; steps = steps })) 0 front ≡ some at
+  pub writes : Writes edges place rest from at steps
+
+no-new-edges : (edges : List Edge) (from : ℕ) → numbered edges (record { from = from; steps = [] }) ≡ edges
+no-new-edges edges _ = append-nil edges
+
+pub starts-writing : (edges : List Edge) (place front rest : Place) (at : ℕ) → place ≡ front ++ rest
+    → walked edges 0 front ≡ some at
+    → IsWriting edges place at at [] front rest
+starts-writing edges place front rest at splits stands = record {
+  splits = splits;
+  stands = ap (λ it. walked it 0 front) (no-new-edges edges at) ∙ stands;
+  writes = (refl, ap (shortened edges 0) splits ∙ shortened-behind front rest edges 0 stands);
+}
+
+-- The step has a number.
+pub writes-old : (edges : List Edge) (place front rest : Place) (from at next : ℕ) (step : Step)
+    → IsWriting edges place from at [] front (step ∷ rest)
+    → number_of (at, step) (numbered edges (record { from = from; steps = [] })) ≡ some next
+    → IsWriting edges place next next [] (front ++ [ step ]) rest
+writes-old edges place front rest from at next step now found =
+    let same = no-new-edges edges from in
+    starts-writing edges place (front ++ [ step ]) rest next (now.splits ∙ sym (append_assoc front [ step ] rest))
+      (walked-on front edges 0 step (ap (λ it. walked it 0 front) (sym same) ∙ now.stands)
+        (ap (number_of (at, step)) (sym same) ∙ found))
+
+-- The step has none, and gets the next one.
+pub writes-new : (edges : List Edge) (place front rest : Place) (from at : ℕ) (step : Step) (steps : List Step)
+    → IsWriting edges place from at steps front (step ∷ rest)
+    → let known = numbered edges (record { from = from; steps = steps }) in
+      number_of (at, step) known ≡ none
+    → (numbered edges (record { from = from; steps = steps ++ [ step ] }) ≡ known ++ [ (at, step) ])
+      × IsWriting edges place from (suc (length known)) (steps ++ [ step ]) (front ++ [ step ]) rest
+writes-new edges place front rest from at step steps now absent = (more_is, record {
+  splits = now.splits ∙ sym (append_assoc front [ step ] rest);
+  stands =
+      ap (λ it. walked it 0 (front ++ [ step ])) more_is
+      ∙ walked-on front (known ++ [ (at, step) ]) 0 step (walked-stays front known (at, step) 0 now.stands)
+          (number-new known (at, step) absent);
+  writes = still steps refl now.writes;
+})
+  where
+    known : List Edge
+    known = numbered edges (record { from = from; steps = steps })
+
+    here : (list : List Step) → Writes edges place (step ∷ rest) from at list → end_of from (suc (length edges)) list ≡ at
+    here [] so_far = so_far.0
+    here (first ∷ more) so_far = end-counts first more from (suc (length edges)) ∙ (let is = so_far.0 in omega is)
+
+    more_is : numbered edges (record { from = from; steps = steps ++ [ step ] }) ≡ known ++ [ (at, step) ]
+    more_is =
+        ap (λ it. edges ++ it) (new_edges-behind steps step from (suc (length edges))
+          ∙ ap (λ it. new_edges from (suc (length edges)) steps ++ [ (it, step) ]) (here steps now.writes))
+        ∙ sym (append_assoc edges (new_edges from (suc (length edges)) steps) [ (at, step) ])
+
+    many : length known ≡ length edges + length steps
+    many = omega (length-append edges (new_edges from (suc (length edges)) steps), new_edges-count steps from (suc (length edges)))
+
+    still : (list : List Step) → steps ≡ list → Writes edges place (step ∷ rest) from at list
+        → Writes edges place rest from (suc (length known)) (steps ++ [ step ])
+    still [] are so_far =
+        subst (λ it. Writes edges place rest from (suc (length known)) (it ++ [ step ])) (sym are)
+          ((let none_yet = ap length are in omega (many, none_yet)),
+            so_far.1
+            ∙ ap (λ it. elim it [
+                | some next ↦ shortened edges next rest
+                | none ↦ record { from = at; steps = step ∷ rest }
+              ]) (ap (λ it. number_of (at, step) it) (sym (ap (λ it. numbered edges (record { from = from; steps = it })) are
+                    ∙ no-new-edges edges from)) ∙ absent)
+            ∙ ap (λ it. record { from = it; steps = step ∷ rest }) (sym so_far.0))
+    still (first ∷ more) are so_far =
+        subst (λ it. Writes edges place rest from (suc (length known)) (it ++ [ step ])) (sym are)
+          ((let some_yet = ap length are in omega (many, some_yet, length-append more [ step ])),
+            so_far.1 ∙ ap (λ it. record { from = from; steps = it }) (sym (append_assoc (first ∷ more) [ step ] rest)))
+
+-- Behind the first new step, no step has a number: its way is new.
+pub none-behind-new : (edges : List Edge) (place front rest : Place) (from at : ℕ) (first step : Step) (steps : List Step)
+    → IsWriting edges place from at (first ∷ steps) front rest
+    → let known = numbered edges (record { from = from; steps = first ∷ steps }) in
+      AreOld (length known) known
+    → number_of (at, step) known ≡ none
+none-behind-new edges _ _ _ from at first step steps now are_old =
+    let known = numbered edges (record { from = from; steps = first ∷ steps }) in
+    let last : length known ≡ at =
+      let is = now.writes.0 in
+      omega (is, length-append edges (new_edges from (suc (length edges)) (first ∷ steps)),
+        new_edges-count (first ∷ steps) from (suc (length edges))) in
+    none-from known at 1 step (subst (λ it. AreOld it known) last are_old)
+
+pub ends-writing : (edges : List Edge) (place front : Place) (from at : ℕ) (steps : List Step)
+    → IsWriting edges place from at steps front []
+    → shortened edges 0 place ≡ record { from = from; steps = steps }
+ends-writing _ _ _ _ _ [] now = now.writes.1 ∙ ap (λ it. record { from = it; steps = [] }) (sym now.writes.0)
+ends-writing _ _ _ from _ (step ∷ steps) now =
+    now.writes.1 ∙ ap (λ it. record { from = from; steps = it }) (append-nil (step ∷ steps))
+
+pub at-bound : {edges : List Edge} {place front rest : Place} {from at : ℕ} {steps : List Step}
+    → IsWriting edges place from at steps front rest
+    → at ≤ length (numbered edges (record { from = from; steps = steps }))
+at-bound {edges = edges} {front = front} {from = from} {steps = steps} now =
+    walked-bound front (numbered edges (record { from = from; steps = steps })) 0 omega now.stands
+
+-- ---- The places above the known one: each is the way before the last step of the one in front of it.
+
+abbrev pub Climbs : (place : Place) → List Place → (at : Place) → Type 0
+Climbs place [] at = place ≡ at
+Climbs place (first ∷ above) at =
+    (first ≡ place) × (before : Place) × (step : Step) × (place ≡ before ++ [ step ]) × Climbs before above at
+
+pub climbs-up : (above : List Place) (place at whole : Place) (step : Step) → whole ≡ at ++ [ step ]
+    → Climbs place above whole
+    → Climbs place (above ++ [ whole ]) at
+climbs-up [] _ at _ step is here = (sym here, at, step, here ∙ is, refl)
+climbs-up (_ ∷ above) _ at whole step is (one, before, last, splits, more) =
+    (one, before, last, splits, climbs-up above before at whole step is more)
+
+climbs-down : (above : List Place) (place at whole : Place) → Climbs place (above ++ [ whole ]) at
+    → (step : Step) × (whole ≡ at ++ [ step ]) × Climbs place above whole
+climbs-down [] _ _ _ (one, before, step, splits, here) = (step, one ∙ splits ∙ ap (λ it. it ++ [ step ]) here, sym one)
+climbs-down (_ ∷ above) _ at whole (one, before, last, splits, more) =
+    let (step, is, less) = climbs-down above before at whole more in
+    (step, is, (one, before, last, splits, less))
+
+climbs-within : (above : List Place) (place at : Place) → Climbs place above at → (rest : Place) × (place ≡ at ++ rest)
+climbs-within [] place at here = ([], here ∙ sym (append-nil at))
+climbs-within (_ ∷ above) _ at (_, before, step, splits, more) =
+    let (rest, is) = climbs-within above before at more in
+    (rest ++ [ step ], splits ∙ ap (λ it. it ++ [ step ]) is ∙ append_assoc at rest [ step ])
+
+same-behind : {A : Type 0} (front xs ys : List A) → front ++ xs ≡ front ++ ys → xs ≡ ys
+same-behind [] _ _ same = same
+same-behind (_ ∷ front) xs ys same = same-behind front xs ys (grind only same)
+
+pub starts-at : (edges : List Edge) (place at : Place) (above : List Place) (number : ℕ) → Climbs place above at
+    → walked edges 0 at ≡ some number
+    → (rest : Place) × IsWriting edges place number number [] at rest
+starts-at edges place at above number climbs stands =
+    let (rest, splits) = climbs-within above place at climbs in
+    (rest, starts-writing edges place at rest number splits stands)
+
+-- The next place down has one step more, and it is the first one that is left.
+pub next-step : (above : List Place) (place front rest whole : Place) → place ≡ front ++ rest
+    → Climbs place (above ++ [ whole ]) front
+    → (step : Step) × (more : Place) × (whole ≡ front ++ [ step ]) × (rest ≡ step ∷ more) × Climbs place above whole
+next-step above place front rest whole splits climbs =
+    let (step, whole_is, less) = climbs-down above place front whole climbs in
+    let (more, place_is) = climbs-within above place whole less in
+    (step, more, whole_is,
+      same-behind front rest (step ∷ more)
+        (sym splits ∙ place_is ∙ ap (λ it. it ++ more) whole_is ∙ append_assoc front [ step ] more),
+      less)
+
+pub last-step : (place front rest : Place) → place ≡ front ++ rest → Climbs place [] front → rest ≡ []
+last-step place front rest splits here = same-behind front rest [] (sym splits ∙ here ∙ sym (append-nil front))
+
+-- ---- The loop of the writer: what it has written, and what it keeps to find a number
+
+pub numbered-there : {A : Type 0} (now : A → Place) (edges : List Edge) (query : ℕ → Ordering) (list : List (ℕ × (A × ℕ)))
+    {place : A} {number : ℕ}
+    → AreNumbered now edges list → lookup query list ≡ some (place, number) → walked edges 0 (now place) ≡ some number
+numbered-there _ _ _ [] _ is = absurd (grind only is)
+numbered-there now edges query (first ∷ rest) {place = place} {number = number} each is =
+    by_order (query first.0) (numbered-there now edges query rest each.1) is
+  where
+    by_order : (order : Ordering)
+        → (lookup query rest ≡ some (place, number) → walked edges 0 (now place) ≡ some number)
+        → pick order none (some first.1) (lookup query rest) ≡ some (place, number)
+        → walked edges 0 (now place) ≡ some number
+    by_order Less _ is = absurd (grind only is)
+    by_order Equal _ is = let same : first.1 ≡ (place, number) = grind only is in subst (λ it. walked edges 0 (now it.0) ≡ some it.1) same each.0
+    by_order Greater later is = later is
+
+mod _ {A : Type 0} (now : A → Place) (edges : List Edge) (place : Place) where
+  pub record IsGoing (from at : ℕ) (steps : List Step) (front rest : Place) (by_step : List (Edge × ℕ))
+      (by_address : List (ℕ × (A × ℕ))) : Type 0 where
+    pub writing : IsWriting edges place from at steps front rest
+    pub holds : Holds (numbered edges (record { from = from; steps = steps })) by_step
+    pub are_numbered : AreNumbered now (numbered edges (record { from = from; steps = steps })) by_address
+
+  -- `whole` is one step further, and gets its number by its address too.
+  abbrev noted : (query : ℕ → Ordering) (address : ℕ) (whole : A) (number : ℕ) → List (ℕ × (A × ℕ)) → List (ℕ × (A × ℕ))
+  noted query address whole number = altered query (some (address, (whole, number))) (some (whole, number))
+
+  pub starts-going : (at : ℕ) (above : List Place) (front : Place) (by_step : List (Edge × ℕ)) (by_address : List (ℕ × (A × ℕ)))
+      → Climbs place above front
+      → walked edges 0 front ≡ some at
+      → Holds edges by_step
+      → AreNumbered now edges by_address
+      → (rest : Place) × IsGoing at at [] front rest by_step by_address
+  starts-going at above front by_step by_address climbs stands holds are =
+      let (rest, writing) = starts-at edges place front above at climbs stands in
+      let same = sym (no-new-edges edges at) in
+      (rest, record {
+        writing = writing;
+        holds = subst (λ it. Holds it by_step) same holds;
+        are_numbered = subst (λ it. AreNumbered now it by_address) same are;
+      })
+
+  pub goes-old : {from at next : ℕ} {front rest : Place} {step : Step} {by_step : List (Edge × ℕ)}
+      {by_address : List (ℕ × (A × ℕ))} (query : ℕ → Ordering) (address : ℕ) (whole : A)
+      → IsGoing from at [] front (step ∷ rest) by_step by_address
+      → now whole ≡ front ++ [ step ]
+      → lookup (edge_cmp (at, step)) by_step ≡ some next
+      → IsGoing next next [] (front ++ [ step ]) rest by_step (noted query address whole next by_address)
+  goes-old {from = from} {at = at} {next = next} {front = front} {rest = rest} {step = step} {by_step = by_step}
+      {by_address = by_address} query address whole going whole_is found =
+      let same = no-new-edges edges from ∙ sym (no-new-edges edges next) in
+      let writing = writes-old edges place front rest from at next step going.writing (sym (going.holds.finds (at, step)) ∙ found) in
+      record {
+        writing = writing;
+        holds = subst (λ it. Holds it by_step) same going.holds;
+        are_numbered =
+            each-altered query address (whole, next) by_address
+              (ap (walked _ 0) whole_is ∙ writing.stands) (λ _. ap (walked _ 0) whole_is ∙ writing.stands)
+              (subst (λ it. AreNumbered now it by_address) same going.are_numbered);
+      }
+
+  pub goes-new : {from at next : ℕ} {steps : List Step} {front rest : Place} {step : Step} {by_step : List (Edge × ℕ)}
+      {by_address : List (ℕ × (A × ℕ))} (query : ℕ → Ordering) (address : ℕ) (whole : A)
+      → IsGoing from at steps front (step ∷ rest) by_step by_address
+      → now whole ≡ front ++ [ step ]
+      → (steps ≡ [] → lookup (edge_cmp (at, step)) by_step ≡ none)
+      → next ≡ suc (length by_step)
+      → IsGoing from next (steps ++ [ step ]) (front ++ [ step ]) rest
+          (altered (edge_cmp (at, step)) (some ((at, step), next)) (some next) by_step)
+          (noted query address whole next by_address)
+  goes-new {from = from} {at = at} {next = next} {steps = steps} {front = front} {rest = rest} {step = step}
+      {by_step = by_step} {by_address = by_address} query address whole going whole_is absent next_is =
+      let (more_is, writing) = writes-new edges place front rest from at step steps going.writing (is_new steps refl) in
+      let next_too : suc (length known) ≡ next = ap suc (sym going.holds.many) ∙ sym next_is in
+      let writing = subst (λ it. IsWriting edges place from it (steps ++ [ step ]) (front ++ [ step ]) rest) next_too writing in
+      record {
+        writing = writing;
+        holds =
+            subst (λ it. Holds it (altered (edge_cmp (at, step)) (some ((at, step), next)) (some next) by_step)) (sym more_is)
+              (subst (λ it. Holds (known ++ [ (at, step) ]) (altered (edge_cmp (at, step)) (some ((at, step), it)) (some it) by_step))
+                next_too (holds-one known by_step at step going.holds (at-bound going.writing) (is_new steps refl)));
+        are_numbered =
+            each-altered query address (whole, next) by_address
+              (ap (walked _ 0) whole_is ∙ writing.stands) (λ _. ap (walked _ 0) whole_is ∙ writing.stands)
+              (subst (λ it. AreNumbered now it by_address) (sym more_is)
+                (are_numbered-still now known (at, step) by_address going.are_numbered));
+      }
+    where
+      known : List Edge
+      known = numbered edges (record { from = from; steps = steps })
+
+      is_new : (list : List Step) → steps ≡ list → number_of (at, step) known ≡ none
+      is_new [] is = sym (going.holds.finds (at, step)) ∙ absent is
+      is_new (first ∷ more) is =
+          subst (λ it. number_of (at, step) (numbered edges (record { from = from; steps = it })) ≡ none) (sym is)
+            (none-behind-new edges place front (step ∷ rest) from at first step more
+              (subst (λ it. IsWriting edges place from at it front (step ∷ rest)) is going.writing)
+              (subst (λ it. let whole = numbered edges (record { from = from; steps = it }) in AreOld (length whole) whole) is going.holds.are_old))
+
+  pub ends-going : {from at : ℕ} {steps : List Step} {front rest : Place} {by_step : List (Edge × ℕ)}
+      {by_address : List (ℕ × (A × ℕ))}
+      → IsGoing from at steps front rest by_step by_address
+      → Climbs place [] front
+      → shortened edges 0 place ≡ record { from = from; steps = steps }
+  ends-going {from = from} {at = at} {steps = steps} {front = front} {rest = rest} going climbs =
+      ends-writing edges place front from at steps
+        (subst (IsWriting edges place from at steps front) (last-step place front rest going.writing.splits climbs) going.writing)

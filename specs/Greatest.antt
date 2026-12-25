@@ -5,9 +5,10 @@ from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 
 mod _ {K V : Type 0} (key_cmp : K → K → Ordering) (value_cmp : V → V → Ordering) where
+  -- Of two equal values the one that is here stays, so nothing is copied for what is known.
   abbrev pub better : Option V → V → V
   better none value = value
-  better (some old) value = greatest value_cmp old value
+  better (some old) value = greatest value_cmp value old
 
   abbrev pub raised : K → V → List (K × V) → List (K × V)
   raised key value list =

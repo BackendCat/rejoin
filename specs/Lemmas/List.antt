@@ -1,6 +1,6 @@
 -- What a reader of a list sees after an edit, and that merging lists is a semilattice.
 from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
-from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself
 from Rattle.core.specs.Traits.Cmp use
     Equal, Greater, IsTotalOrder, Less, Ordering, is_eq, is_lt, nat_cmp, reversed
 from Rattle.rejoin.specs.Greatest use better, joined, raised
@@ -10,15 +10,15 @@ use Rattle.rejoin.specs.Lemmas.Greatest as greatest_lemmas
 from Rattle.rejoin.specs.Lemmas.Place use IsBetween, between-them, dot-total, leads-between, place-exact, place-total
 from Rattle.rejoin.specs.Lemmas.Register use written-exact, written-total
 from Rattle.rejoin.specs.Lemmas.Shown use
-    Stands, altered-at, altered-between, around, at_place, each-at, filed-ascends, found-at, if_there, is-same, one-index,
+    Stands, altered-at, altered-between, around, at_place, filed-ascends, found-at, if_there, is-same, one-index,
     same-is, shown-ascends, shown-at, stands, stands-somewhere
 from Rattle.rejoin.specs.List use
-    AllFit, Edits, HasSeen, Inserts, IsValid, ItemFits, Kept, Moves, Removed, Removes, SeatFits, Sets, Slot, State,
-    assignment, entries, id_at, insertion, moved, movement, new_place, nothing, place_at, place_before, removal, reset,
-    shown, slot_cmp, value_of, without
+    HasSeen, Inserts, IsValid, ItemFits, Kept, Moves, Removed, Removes, SeatFits, Sets, Slot, State, assignment,
+    entries, id_at, insertion, moved, movement, new_place, nothing, place_at, place_before, removal, reset, shown,
+    slot_cmp, value_of, without
 use Rattle.rejoin.specs.List as list
 from Rattle.rejoin.specs.OrSet use Dot
-from Rattle.rejoin.specs.Place use Left, Place, Right, Side, Step, item_of, new_step, place_cmp, way_to
+from Rattle.rejoin.specs.Place use Place, Step, item_of, place_cmp, way_to
 from Rattle.rejoin.specs.Register use Written
 from Rattle.rejoin.specs.Semilattice use IsSemilattice
 from Rattle.std.specs.Lemmas.Ordered use lookup-inserted, lookup-removed
@@ -32,7 +32,7 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Merging
 
-slot-total : {T : Type 0} {cmp : T → T → Ordering} → IsTotalOrder cmp → IsTotalOrder (slot_cmp cmp)
+pub slot-total : {T : Type 0} {cmp : T → T → Ordering} → IsTotalOrder cmp → IsTotalOrder (slot_cmp cmp)
 slot-total {T} {cmp} order = record { antisymm = flips; trans = follows; congr = agrees }
   where
     flips : (x y : Slot T) → slot_cmp cmp x y ≡ reversed (slot_cmp cmp y x)
@@ -55,7 +55,7 @@ slot-total {T} {cmp} order = record { antisymm = flips; trans = follows; congr =
     agrees Removed (Kept _) _ tie = absurd (grind only tie)
     agrees Removed Removed _ _ = refl
 
-slot-exact : {T : Type 0} {cmp : T → T → Ordering} → IsExact cmp → IsExact (slot_cmp cmp)
+pub slot-exact : {T : Type 0} {cmp : T → T → Ordering} → IsExact cmp → IsExact (slot_cmp cmp)
 slot-exact exact (Kept x) (Kept y) tie = ap Kept (written-exact exact x y tie)
 slot-exact _ (Kept _) Removed tie = absurd (grind only tie)
 slot-exact _ Removed (Kept _) tie = absurd (grind only tie)
@@ -75,11 +75,11 @@ mod _ {K V : Type 0} {key_cmp : K → K → Ordering} (value_cmp : V → V → O
           → P (key, better key_cmp value_cmp (lookup (key_cmp key) rest) value)
           → P (key, better key_cmp value_cmp (pick order none (some first.1) (lookup (key_cmp key) rest)) value)
       by_order Less _ _ = here
-      by_order Equal tie _ = by_test (is_lt (some (value_cmp value first.1)))
+      by_order Equal tie _ = by_test (is_lt (some (value_cmp first.1 value)))
         where
-          by_test : (loses : Bool) → P (key, cond loses first.1 value)
-          by_test true = subst (λ it. P (it, first.1)) (sym (exact key first.0 tie)) each.0
-          by_test false = here
+          by_test : (wins : Bool) → P (key, cond wins value first.1)
+          by_test true = here
+          by_test false = subst (λ it. P (it, first.1)) (sym (exact key first.0 tie)) each.0
       by_order Greater _ later = later
 
   altered-holds : (key : K) (value : V) (items : List (K × V))
@@ -293,7 +293,7 @@ later-wins : {T : Type 0} (cmp : T → T → Ordering) (old new : Written T)
     → old.time < new.time
     → better dot_cmp (slot_cmp cmp) (some (Kept old)) (Kept new) ≡ Kept new
 later-wins _ old new later =
-    let after : nat_cmp new.time old.time ≡ Greater = grind (later) in
+    let after : nat_cmp old.time new.time ≡ Less = grind (later) in
     rw after
 
 mod _ {T : Type 0} (state : State T) (is_valid : IsValid state) where

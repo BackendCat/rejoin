@@ -9,6 +9,7 @@ pub mod LwwMap
 pub mod Greatest
 pub mod Place
 pub mod List
+pub mod Seats
 pub mod Stored
 pub mod Examples
 pub mod Lemmas
@@ -24,4 +25,5 @@ pub use Rattle.rejoin.specs.PnCounter as pn_counter
 pub use Rattle.rejoin.specs.Register as register
 pub use Rattle.rejoin.specs.Replica as replica
 pub from Rattle.rejoin.specs.Semilattice use IsSemilattice
+pub use Rattle.rejoin.specs.Seats as seats
 pub use Rattle.rejoin.specs.Stored as stored
