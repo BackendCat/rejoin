@@ -1,0 +1,180 @@
+#![targets("x86_64-linux")]
+
+//! Makes the measurements of lists in `docs/api.md`. Every change is merged into the other sites at once, and each text has 12
+//! bytes. The bytes come out the same in each run; the times and the memory depend on the machine.
+
+use std::fs;
+use std::hint::black_box;
+use std::mem;
+use std::string::String;
+use std::time::Instant;
+use std::vec::Vec;
+
+use rejoin::{List, Replica, Stored};
+
+type Texts = List<String>;
+
+/// SplitMix64, by Sebastiano Vigna (public domain).
+#[derive(Drop)]
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, bound: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d049bb133111eb);
+        ((mixed ^ (mixed >> 31)) % bound as u64) as usize
+    }
+}
+
+#[derive(Drop)]
+struct Sites {
+    replicas: Vec<Replica<Texts>>,
+    /// Of the changes that were sent, in bytes.
+    last_change: usize,
+    longest_change: usize,
+}
+
+impl Sites {
+    fn new(count: usize) -> Sites {
+        let mut replicas = Vec::new();
+        for site in 0..count {
+            replicas.push(Replica::claim(site as u64 + 1, Texts::new()));
+        }
+        Sites { replicas, last_change: 0, longest_change: 0 }
+    }
+
+    /// Of `len` items that the first site puts in.
+    fn with_items(count: usize, len: usize) -> Sites {
+        let mut sites = Sites::new(count);
+        for index in 0..len {
+            sites.insert(0, index, index);
+        }
+        sites
+    }
+
+    fn insert(&mut self, site: usize, index: usize, number: usize) {
+        let change = self.replicas[site].insert(index, text(number)).unwrap();
+        self.send(site, &change);
+    }
+
+    fn move_to(&mut self, site: usize, from: usize, to: usize) {
+        let change = self.replicas[site].move_to(from, to).unwrap();
+        self.send(site, &change);
+    }
+
+    fn send(&mut self, from: usize, change: &Texts) {
+        self.last_change = change.to_bytes().len();
+        self.longest_change = self.longest_change.max(self.last_change);
+        for site in 0..self.replicas.len() {
+            if site != from {
+                self.replicas[site].merge(change);
+            }
+        }
+    }
+
+    fn report(self, name: &str) {
+        let state = self.replicas[0].state().clone();
+        let bytes = state.to_bytes();
+        assert!(Texts::from_bytes(&bytes).as_ref() == Some(&state));
+        let len = state.len();
+        let read = micros(20, |_| { black_box(state.items().len()); });
+        let mut site = Replica::claim(9, state.clone());
+        let insert = micros(20, |round| { black_box(site.insert(len / 2, text(round)).is_ok()); });
+        let mut site = Replica::claim(9, state.clone());
+        let moved = micros(20, |round| { black_box(site.move_to(round % len, len / 2).is_ok()); });
+        println!(
+            "| {name} | {len} | {read} | {insert} | {moved} | {} | {} | {} | {} |",
+            bytes.len(),
+            self.last_change,
+            self.longest_change,
+            memory_of_a_copy(&state, bytes.len()),
+        );
+    }
+}
+
+fn text(number: usize) -> String {
+    format!("item {number:07}")
+}
+
+/// The mean of some rounds.
+fn micros(rounds: usize, mut act: impl FnMut(usize) + Drop) -> u128 {
+    let start = Instant::now();
+    for round in 0..rounds {
+        act(round);
+    }
+    start.elapsed().as_micros() / rounds as u128
+}
+
+/// In bytes, by how much the program grows with a hundred megabytes of copies. They stay, so that the next ones need new memory.
+fn memory_of_a_copy(state: &Texts, bytes: usize) -> usize {
+    let count = (100_000_000 / bytes).max(5);
+    let before = resident();
+    let mut copies = Vec::new();
+    for _ in 0..count {
+        copies.push(state.clone());
+    }
+    let after = resident();
+    mem::forget(copies);
+    after.saturating_sub(before) / count
+}
+
+/// The memory that the program has now.
+fn resident() -> usize {
+    let pages = fs::read_to_string("/proc/self/statm").unwrap();
+    pages.split(' ').nth(1).unwrap().parse::<usize>().unwrap() * 4096
+}
+
+fn main() {
+    println!("| Edits | Items | items() us | insert us | move us | State bytes | Last change | Longest change | Memory of a copy |");
+    println!("|---|---|---|---|---|---|---|---|---|");
+    for len in [1000, 5000] {
+        Sites::with_items(1, len).report("one site, each item behind the last");
+        for (name, back) in [("two in turns, at the end", 0), ("two in turns, before the last item", 1)] {
+            let mut sites = Sites::new(2);
+            for turn in 0..len {
+                sites.insert(turn % 2, turn.saturating_sub(back), turn);
+            }
+            sites.report(name);
+        }
+        let mut sites = Sites::new(2);
+        for turn in 0..len {
+            sites.insert(turn % 2, 0, turn);
+        }
+        sites.report("two in turns, on top");
+
+        let mut sites = Sites::new(3);
+        let mut random = Random(7);
+        for turn in 0..2 * len {
+            let (site, shown) = (random.below(3), turn.div_ceil(2));
+            if turn % 2 == 0 {
+                sites.insert(site, random.below(shown + 1), turn);
+            } else {
+                sites.move_to(site, random.below(shown), random.below(shown));
+            }
+        }
+        sites.report("three sites, anywhere, as many moves as items");
+    }
+
+    let mut sites = Sites::with_items(2, 10);
+    let mut random = Random(7);
+    for turn in 0..2000 {
+        sites.move_to(turn % 2, random.below(10), random.below(10));
+    }
+    sites.report("2,000 moves of 10 items to random places, two in turns");
+
+    for moves in [1000, 10_000] {
+        let mut sites = Sites::with_items(2, 3);
+        for turn in 0..moves {
+            sites.move_to(turn % 2, if turn % 2 == 0 { 2 } else { 0 }, 1);
+        }
+        sites.report(&format!("{moves} moves of 3 items to the middle, two in turns"));
+    }
+
+    let mut sites = Sites::new(2);
+    for turn in 0..1000 {
+        sites.insert(turn % 2, turn / 2, turn);
+    }
+    sites.report("two in turns, in the exact middle");
+}

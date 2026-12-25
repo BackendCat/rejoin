@@ -108,9 +108,10 @@ step "examples in the README and docs/ are lines of built files" "" examples_mat
 step "AnTT check of the specs, and the stand-ins against upstream" "$antt_skip" check/check.sh --no-cache
 step "self-test: changed stand-ins are refused" "$(absent "$upstream")" tests/refused/stand_ins.sh
 step "self-test: broken specs are refused" "$antt_skip" tests/refused/specs.sh
+# The program that measures is built without proofs, and only to see that it still builds.
 step "proved build of the crate and its examples" "$proved_skip" \
   $RATTLE_BUILD "$MODULE//:rejoin" "$MODULE//examples/agree:agree" "$MODULE//examples/element:element" "$MODULE//examples/exchange:exchange" "$MODULE//examples/hello:hello" "$MODULE//examples/restore:restore" \
-  "$MODULE//examples/settings:settings" "$MODULE//examples/shopping:shopping" "$MODULE//examples/sites:sites"
+  "$MODULE//examples/settings:settings" "$MODULE//examples/shopping:shopping" "$MODULE//examples/sites:sites" "$MODULE//bench/lists:lists"
 step "the examples print what the documents say" "$(absent "$run_command" "$compiler")" examples_print
 step "tests" "$tests_skip" $test_command "$MODULE//:test"
 step "self-test: broken code is refused by the proved build" "$proved_skip" tests/refused/code.sh

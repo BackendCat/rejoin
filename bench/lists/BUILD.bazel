@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "lists",
+    o3 = True,
+    proved = False,
+    deps = [
+        "//:rejoin",
+        "@rattle//library/std",
+    ],
+)
