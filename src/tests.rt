@@ -229,13 +229,13 @@ fn a_last_time_of_a_key_stops_that_key_alone() {
 #[test]
 fn small_lists_obey_the_laws() {
     let states = grow::<List<u8>>(2, &[
-        |site| assert!(site.insert(0, 1).is_ok()),
-        |site| { let end = site.state().len(); assert!(site.insert(end, 2).is_ok()); },
+        |site| { assert!(site.insert(0, 1).is_ok()); assert!(site.insert(1, 2).is_ok()); },
         |site| { let _ = site.set(0, 3); },
         |site| { let _ = site.move_to(0, 1); },
+        |site| { let _ = site.move_to(1, 0); },
         |site| { let _ = site.remove(0); },
     ]);
-    assert!(states.len() == 27);
+    assert!(states.len() == 21);
     obeys_the_laws(&states);
     let states = grow::<List<u8>>(3, &[
         |site| assert!(site.insert(0, 1).is_ok()),
@@ -270,11 +270,12 @@ fn an_item_that_two_sites_move_lands_once() {
     assert!(one.move_to(0, 3).is_ok());
     assert!(other.move_to(0, 1).is_ok());
     assert!(values(one.state()) == "bcda" && values(other.state()) == "bacd");
+    // Both moves are of time 5, so the greater site decides, whichever state comes first.
+    assert!(values(&merged_lists(one.state(), other.state())) == "bacd");
+    assert!(values(&merged_lists(other.state(), one.state())) == "bacd");
     one.merge(other.state());
     other.merge(one.state());
     assert!(one.state() == other.state());
-    let both = values(one.state());
-    assert!(both == "bcda" || both == "bacd");
     // A later move of the item wins over both.
     assert!(other.move_to(other.state().index_of(Dot { site: 1, count: 1 }).unwrap(), 0).is_ok());
     one.merge(other.state());
@@ -320,6 +321,28 @@ fn what_two_sites_write_into_one_gap_stays_together() {
     }
 }
 
+#[test]
+fn what_two_sites_move_into_one_gap_stays_together() {
+    for backwards in [false, true] {
+        let start = listing(1, "()abcwxyz");
+        let mut sites = Vec::new();
+        for (id, text) in [(1, "abc"), (2, "xyz")] {
+            let mut site = Replica::claim(id, start.state().clone());
+            let mut to = 1;
+            for value in text.chars() {
+                let from = values(site.state()).find(value).unwrap();
+                assert!(site.move_to(from, to).is_ok());
+                if !backwards {
+                    to += 1;
+                }
+            }
+            sites.push(site);
+        }
+        let both = values(&merged_lists(sites[0].state(), sites[1].state()));
+        assert!(both == if backwards { "(zyxcba)w" } else { "(xyzabc)w" });
+    }
+}
+
 /// Taking turns is what a shared list is for, so its places must not get longer with each turn.
 #[test]
 fn places_stay_short_when_two_sites_take_turns() {
@@ -327,12 +350,24 @@ fn places_stay_short_when_two_sites_take_turns() {
         let mut sites = [Replica::claim(1, List::new()), Replica::claim(2, List::new())];
         for turn in 0..200 {
             let Ok(change) = sites[turn % 2].insert(index_of_turn(turn), 'x') else { panic!("the edit was refused") };
-            assert!(change.to_bytes().len() < 200);
+            assert!(change.to_bytes().len() <= 103 + 4 * 33);
             sites[1 - turn % 2].merge(&change);
         }
         assert!(sites[0].state().len() == 200);
-        assert!(sites[0].state().to_bytes().len() < 200 * 200);
     }
+}
+
+/// The places that items had before are not kept, so a list doesn't grow with its moves.
+#[test]
+fn a_list_that_is_reordered_stays_small() {
+    let start = listing(1, "abc");
+    let mut sites = [Replica::claim(1, start.state().clone()), Replica::claim(2, start.state().clone())];
+    for turn in 0..200 {
+        let Ok(change) = sites[turn % 2].move_to(if turn % 4 < 2 { 0 } else { 2 }, 1) else { panic!("the edit was refused") };
+        sites[1 - turn % 2].merge(&change);
+    }
+    assert!(sites[0].state() == sites[1].state());
+    assert!(sites[0].state().to_bytes().len() < 25_000);
 }
 
 fn merged_lists(one: &List<char>, other: &List<char>) -> List<char> {
@@ -341,9 +376,9 @@ fn merged_lists(one: &List<char>, other: &List<char>) -> List<char> {
     site.state().clone()
 }
 
-/// The item leaves its seat, and the site then goes on from the item before. The old seat must not be given out again.
+/// The item leaves its place, others come there, and then an older state brings the item's old place again.
 #[test]
-fn a_seat_that_an_item_left_is_not_reused() {
+fn an_older_state_does_not_bring_an_old_place_back() {
     let mut site = listing(1, "abc");
     let old = site.state().clone();
     assert!(site.move_to(1, 0).is_ok());
@@ -361,10 +396,59 @@ fn a_change_stays_small_while_a_site_goes_on() {
     let mut back = Replica::claim(2, List::new());
     for index in 0..300 {
         let Ok(change) = forth.insert(index, 1u8) else { panic!() };
-        assert!(change.to_bytes().len() == 108);
+        assert!(change.to_bytes().len() == 133);
         let Ok(change) = back.insert(0, 1u8) else { panic!() };
-        assert!(change.to_bytes().len() == 108);
+        // The first item is right of the start, and all others left of the first.
+        assert!(change.to_bytes().len() <= 133 + 33);
     }
+}
+
+/// Site 1 hears of the edit at time 4, but not yet of the one at time 3. What it writes then is later than both.
+#[test]
+fn a_change_that_comes_late_loses_to_what_was_written_after_a_later_one() {
+    let mut other = Replica::claim(2, List::new());
+    assert!(other.insert(0, 10u8).is_ok());
+    assert!(other.insert(1, 20).is_ok());
+    let mut site = Replica::claim(1, other.state().clone());
+    let Ok(late) = other.set(0, 30) else { panic!() };
+    let Ok(quick) = other.set(1, 40) else { panic!() };
+    site.merge(&quick);
+    // The removal takes away the write of time 4, but not what the site knows of the time.
+    assert!(site.remove(1).is_ok());
+    let Ok(answer) = site.set(0, 50) else { panic!() };
+    assert!(answer.to_bytes()[1] == 5);
+    site.merge(&late);
+    assert!(site.state().get(0) == Some(&50));
+}
+
+/// A drag that ends where it began.
+#[test]
+fn a_move_to_the_same_index_changes_nothing() {
+    let mut one = listing(1, "abc");
+    let mut other = Replica::claim(2, one.state().clone());
+    let before = one.state().clone();
+    assert!(one.move_to(2, 2) == Ok(List::new()));
+    assert!(one.state() == &before);
+    assert!(other.move_to(2, 0).is_ok());
+    one.merge(other.state());
+    assert!(values(one.state()) == "cab");
+    assert!(one.move_to(3, 3) == Err(EditError::OutOfRange));
+}
+
+#[test]
+fn a_full_clock_of_a_list_is_an_error_and_changes_nothing() {
+    let mut bytes = listing(1, "ab").state().to_bytes();
+    bytes[1..9].fill(0xff);
+    let Some(full) = List::<char>::from_bytes(&bytes) else { panic!() };
+    let mut site = Replica::claim(2, full.clone());
+    assert!(site.insert(0, 'x') == Err(EditError::Overflow));
+    assert!(site.set(0, 'x') == Err(EditError::Overflow));
+    assert!(site.move_to(0, 1) == Err(EditError::Overflow));
+    assert!(site.insert(3, 'x') == Err(EditError::OutOfRange));
+    assert!(site.move_to(1, 1) == Ok(List::new()));
+    assert!(site.state() == &full);
+    assert!(site.remove(0).is_ok());
+    assert!(values(site.state()) == "b");
 }
 
 #[test]

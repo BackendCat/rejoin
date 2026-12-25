@@ -3,12 +3,12 @@ Refused: `place-impl-Place-between` has goals
 
 --- a/src/place.rt
 +++ b/src/place.rt
-@@ -154,7 +154,7 @@
-         {
-             return next;
-         }
--        if hangs(low, high) {
-+        if false {
-             Place::next_to(Side::Left, run, site, low, high, steps_of(high), steps_of(low))
+@@ -153,7 +153,7 @@
+     pub(crate) fn between(write: Dot, item: Dot, low: Option<&Place>, high: Option<&Place>) -> Place
+         ensures { result ≡ specs.place.between write item (seen low) (seen high) }
+     {
+-        if goes_right(low, high) {
++        if true {
+             Place::beside(Step { side: Side::Right, write, item }, steps_of(low), steps_of(high))
          } else {
-             Place::next_to(Side::Right, run, site, low, high, steps_of(low), steps_of(high))
+             Place::beside(Step { side: Side::Left, write, item }, steps_of(high), steps_of(low))

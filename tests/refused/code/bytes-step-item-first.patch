@@ -1,0 +1,15 @@
+Bytes of a step with its item before its write, which other builds read the other way round. Reading is swapped too, so a round trip shows nothing.
+Refused: `place-impl-Pack-for-Step-pack` has goals
+
+--- a/src/place.rt
++++ b/src/place.rt
+@@ -269,8 +269,8 @@
+ 
+     fn pack(&self, to: &mut Vec<u8>) {
+         self.side.pack(to);
+-        self.write.pack(to);
+         self.item.pack(to);
++        self.write.pack(to);
+     }
+ 
+     fn unpack(from: &[u8]) -> Option<(Step, &[u8])> {

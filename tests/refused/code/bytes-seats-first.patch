@@ -1,15 +1,14 @@
-Bytes of a list with its seats before its items, which `from_bytes` and other builds read the other way round.
+Bytes of a list with its places before its items, which `from_bytes` and other builds read the other way round.
 Refused: `list-impl-Stored-for-List-T-to_bytes` has goals
 
 --- a/src/list.rt
 +++ b/src/list.rt
-@@ -319,8 +319,8 @@
-     ghost bytes = { specs.stored.list_state_bytes T-Pack.bytes };
+@@ -297,8 +297,8 @@
  
      fn to_bytes(&self) -> Vec<u8> {
--        let mut to = tagged(6, &self.items);
--        self.seats.pack(&mut to);
-+        let mut to = tagged(6, &self.seats);
+         let mut to = tagged(6, &self.clock);
+-        self.items.pack(&mut to);
+         self.seats.pack(&mut to);
 +        self.items.pack(&mut to);
          to
      }

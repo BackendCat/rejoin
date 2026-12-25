@@ -7,6 +7,7 @@ from Rattle.rejoin.specs.Counts use joined, total
 from Rattle.rejoin.specs.Lemmas.Exact use nat_exact
 use Rattle.rejoin.specs.Lemmas.OrSet as set_lemmas
 use Rattle.rejoin.specs.List as list
+from Rattle.rejoin.specs.List use Kept, Removed
 use Rattle.rejoin.specs.LwwMap as map
 use Rattle.rejoin.specs.OrSet as set
 from Rattle.rejoin.specs.OrSet use Dot, IsValid, State, added, has_value, removed
@@ -143,7 +144,7 @@ unfolding shared empty
 each_value_once = refl
 
 no_items : list.State ℕ
-no_items = record { items = []; seats = [] }
+no_items = list.nothing
 
 -- What an edit of a list leaves at its site: the change is merged into what was there.
 after : list.State ℕ → list.State ℕ → list.State ℕ
@@ -165,14 +166,14 @@ put_in_order : values three ≡ 10 ∷ 20 ∷ 30 ∷ []
 unfolding after values three no_items
 put_in_order = refl
 
--- Site 1 moves the 10 to the end while site 2 moves it one on. It lands once, in the greater place of the two.
+-- Site 1 moves the 10 to the end while site 2 moves it one on. It lands once, where the greater site put it.
 moved_twice :
     values (after (after three (list.movement 1 first_item 0 2 three)) (list.movement 2 first_item 0 1 three))
-    ≡ 20 ∷ 30 ∷ 10 ∷ []
+    ≡ 20 ∷ 10 ∷ 30 ∷ []
 unfolding after values three no_items first_item
 moved_twice = refl
 
--- To the end and back: the second move is the later one, though the first has the greater place.
+-- To the end and back: the second move is the later one.
 moved_back :
     let moved = after three (list.movement 1 first_item 0 2 three) in
     values (after moved (list.movement 1 first_item 2 0 moved)) ≡ 10 ∷ 20 ∷ 30 ∷ []
@@ -181,27 +182,34 @@ moved_back = refl
 
 -- A removal and a move of one item at two sites.
 removal_wins :
-    values (after (list.movement 2 first_item 0 2 three) (after three (list.removal first_item))) ≡ 20 ∷ 30 ∷ []
+    values (after (list.movement 2 first_item 0 2 three) (after three (list.removal first_item three))) ≡ 20 ∷ 30 ∷ []
 unfolding after values three no_items first_item
 removal_wins = refl
+
+-- A site that has seen the number 9 gives its next edit 10, also if all it saw with that number was a removal.
+seen_is_passed :
+    let nine : list.State ℕ = list.removal first_item (record { clock = 9; items = []; seats = [] }) in
+    (list.assignment 2 first_item 50 (after three nine)).clock ≡ 10
+unfolding after three no_items first_item
+seen_is_passed = refl
 
 -- Two sites put two items each into one gap, site 1 going on forwards and site 2 backwards: each pair stays together.
 one_gap :
     let ahead = after three (list.insertion 1 1 11 three) in
     let behind = after three (list.insertion 2 1 13 three) in
     values (after (after ahead (list.insertion 1 2 12 ahead)) (after behind (list.insertion 2 1 14 behind)))
-    ≡ 10 ∷ 11 ∷ 12 ∷ 14 ∷ 13 ∷ 20 ∷ 30 ∷ []
+    ≡ 10 ∷ 14 ∷ 13 ∷ 11 ∷ 12 ∷ 20 ∷ 30 ∷ []
 unfolding after values three no_items
 one_gap = refl
 
--- Two sites add an item each, twice, and no place gets longer with the turns.
+-- Two sites add an item each, twice, and the places of a site are no longer in the second turn.
 steps_of_places : list.State ℕ → List ℕ
-steps_of_places state = each (λ seat. length seat.0) state.seats
+steps_of_places state = each (λ seat. elim seat.1 [ Kept at ↦ length at.value | Removed ↦ 0 ]) state.seats
 
 in_turns_at_the_end :
     let two = after three (list.insertion 2 3 40 three) in
     let more = after two (list.insertion 1 4 50 two) in
-    steps_of_places (after more (list.insertion 2 5 60 more)) ≡ 1 ∷ 1 ∷ 1 ∷ 1 ∷ 1 ∷ 1 ∷ []
+    steps_of_places (after more (list.insertion 2 5 60 more)) ≡ 1 ∷ 1 ∷ 1 ∷ 2 ∷ 1 ∷ 1 ∷ []
 unfolding steps_of_places after three no_items
 in_turns_at_the_end = refl
 
@@ -209,7 +217,7 @@ in_turns_on_top :
     let one = after three (list.insertion 2 0 40 three) in
     let two = after one (list.insertion 1 0 50 one) in
     let more = after two (list.insertion 2 0 60 two) in
-    steps_of_places (after more (list.insertion 1 0 70 more)) ≡ 2 ∷ 2 ∷ 2 ∷ 2 ∷ 1 ∷ 1 ∷ 1 ∷ []
+    steps_of_places (after more (list.insertion 1 0 70 more)) ≡ 1 ∷ 1 ∷ 1 ∷ 3 ∷ 3 ∷ 2 ∷ 2 ∷ []
 unfolding steps_of_places after three no_items
 in_turns_on_top = refl
 
@@ -245,20 +253,26 @@ taken_after_added :
 taken_after_added = refl
 
 removed_as_bytes :
-    list_state_bytes (little_endian 1) (list.removal first_item)
-    ≡ 6 ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+    list_state_bytes (little_endian 1) (list.removal first_item three)
+    ≡ 6 ∷ 3 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+      ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
       ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
-      ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ []
-unfolding first_item
+      ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+      ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ []
+unfolding after three no_items first_item
 removed_as_bytes = refl
 
+-- Site 2 moves the 20 to the end: the clock, no values, one place. That is a write at time 4 by site 2, of one step: right,
+-- written by site 2 at 4, the item (1, 2).
 moved_as_bytes :
-    list_state_bytes (little_endian 1) (list.movement 2 first_item 0 0 no_items)
-    ≡ 6 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+    list_state_bytes (little_endian 1) (list.movement 2 (record { site = 1; count = 2 }) 1 2 three)
+    ≡ 6 ∷ 4 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+      ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
       ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+      ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 2 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+      ∷ 1 ∷ 4 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 2 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
       ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
-      ∷ 1 ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 2 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 128
-      ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
-      ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ []
-unfolding first_item no_items
+      ∷ 1 ∷ 2 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 4 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+      ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 2 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ []
+unfolding after three no_items
 moved_as_bytes = refl

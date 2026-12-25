@@ -1,0 +1,15 @@
+A merge that leaves the clock as it is, so the next edit can lose to one that this site has seen.
+Refused: seen_is_passed
+Refused: laws
+
+--- a/specs/List.antt
++++ b/specs/List.antt
+@@ -85,7 +85,7 @@
+ mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
+   abbrev pub joined : State T → State T → State T
+   joined one other = record {
+-    clock = max one.clock other.clock;
++    clock = one.clock;
+     items = greatest.joined dot_cmp (slot_cmp value_cmp) one.items other.items;
+     seats = greatest.joined dot_cmp (slot_cmp place_cmp) one.seats other.seats;
+   }

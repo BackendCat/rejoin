@@ -22,26 +22,30 @@ const TWO_KEYS: [u8; 68] = [
     0x00, // None: a removal
 ];
 
-// `docs/format.md` shows this list too: site 1 put in "m", and site 2 put "b" before it and then removed "m".
-const TWO_SEATS: [u8; 210] = [
+// `docs/format.md` shows this list too: site 2 put in "m" and "n", and site 1 moved "m" behind "n" and then removed "n".
+const MOVED_ONCE: [u8; 203] = [
     0x06, // a List
+    0x03, 0, 0, 0, 0, 0, 0, 0, // the clock: the greatest number is 3
     0x02, 0, 0, 0, 0, 0, 0, 0, // two items
-    0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // the one that site 1 made, with the count 1
-    0x00, // it is removed
-    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // the one that site 2 made, with the count 2
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // the one that site 2 made, with the count 1
     0x01, // it is kept
-    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // its value is of time 2, by site 2
-    0x62, 0, 0, 0, // "b"
-    0x02, 0, 0, 0, 0, 0, 0, 0, // two seats
-    0x02, 0, 0, 0, 0, 0, 0, 0, // the first has a place of two steps
-    0x01, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, // right, run 1, site 1, middle
-    0x00, 0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, // left, run 2, site 2, middle
-    0x02, 0, 0, 0, 0, 0, 0, 0, // taken at time 2
-    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // by the item of site 2 with the count 2
-    0x01, 0, 0, 0, 0, 0, 0, 0, // the second has a place of one step
-    0x01, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, // right, run 1, site 1, middle
-    0x01, 0, 0, 0, 0, 0, 0, 0, // taken at time 1
-    0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // by the item of site 1 with the count 1
+    0x01, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // its value was written at time 1, by site 2
+    0x6d, 0, 0, 0, // "m"
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // the one that site 2 made, with the count 2
+    0x00, // it is removed
+    0x02, 0, 0, 0, 0, 0, 0, 0, // the places of two items
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // the item of site 2 with the count 1
+    0x01, // it has a place
+    0x03, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // since time 3, by site 1
+    0x02, 0, 0, 0, 0, 0, 0, 0, // a place of two steps
+    0x01, // right
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // put there by site 2 at time 2
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // the item of site 2 with the count 2
+    0x01, // right of that
+    0x01, 0, 0, 0, 0, 0, 0, 0, 0x03, 0, 0, 0, 0, 0, 0, 0, // put there by site 1 at time 3
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // the item of site 2 with the count 1
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // the item of site 2 with the count 2
+    0x00, // it has none, since it is removed
 ];
 
 fn is_refused<S: Stored + Drop>(bytes: &[u8]) -> bool {
@@ -154,7 +158,7 @@ fn mangled_bytes_are_refused_or_read_as_what_they_say() {
     mangled_runs_say_what_they_are::<List<u8>>(&mut random);
     mangled_bytes_say_what_they_are(&[two_texts()], &OrSet::<String>::new(), &mut random);
     mangled_bytes_say_what_they_are(&[Vec::from(TWO_KEYS)], &LwwMap::<String, bool>::new(), &mut random);
-    mangled_bytes_say_what_they_are(&[Vec::from(TWO_SEATS)], &List::<char>::new(), &mut random);
+    mangled_bytes_say_what_they_are(&[Vec::from(MOVED_ONCE)], &List::<char>::new(), &mut random);
 }
 
 #[test]
@@ -166,13 +170,47 @@ fn the_examples_of_the_format_are_what_to_bytes_gives() {
     assert!(wide.state().to_bytes() == TWO_KEYS);
     assert!(LwwMap::from_bytes(&TWO_KEYS) == Some(wide.state().clone()));
 
-    let mut one = Replica::claim(1, List::new());
-    assert!(one.insert(0, 'm').is_ok());
-    let mut other = Replica::claim(2, one.state().clone());
-    assert!(other.insert(0, 'b').is_ok());
-    assert!(other.remove(1).is_ok());
-    assert!(other.state().to_bytes() == TWO_SEATS);
-    assert!(List::from_bytes(&TWO_SEATS) == Some(other.state().clone()));
+    let mut first = Replica::claim(2, List::new());
+    assert!(first.insert(0, 'm').is_ok());
+    assert!(first.insert(1, 'n').is_ok());
+    let mut second = Replica::claim(1, first.state().clone());
+    assert!(second.move_to(0, 1).is_ok());
+    assert!(second.remove(0).is_ok());
+    assert!(second.state().to_bytes() == MOVED_ONCE);
+    assert!(List::from_bytes(&MOVED_ONCE) == Some(second.state().clone()));
+}
+
+/// `MOVED_ONCE` with one other byte.
+fn altered(at: usize, byte: u8) -> Vec<u8> {
+    let mut bytes = Vec::from(&MOVED_ONCE);
+    bytes[at] = byte;
+    bytes
+}
+
+#[test]
+fn a_number_past_the_clock_of_a_list_is_refused() {
+    // The counts of the removed item, the times of the value and of the place, and in the first step of the place the time
+    // and the count.
+    for at in [62, 34, 194, 96, 129, 145] {
+        let mut bytes = altered(at, 9);
+        assert!(is_refused::<List<char>>(&bytes));
+        bytes[1] = 9;
+        assert!(!is_refused::<List<char>>(&bytes));
+    }
+    assert!(is_refused::<List<char>>(&altered(1, 2)));
+}
+
+#[test]
+fn a_place_that_names_another_item_is_refused() {
+    assert!(is_refused::<List<char>>(&altered(170, 1)));
+    assert!(is_refused::<List<char>>(&altered(178, 2)));
+    let empty_place = {
+        let mut bytes = Vec::from(&MOVED_ONCE[..112]);
+        put(&mut bytes, &[0]);
+        bytes.extend_from_copies(&MOVED_ONCE[186..]);
+        bytes
+    };
+    assert!(is_refused::<List<char>>(&empty_place));
 }
 
 /// Numbers of eight bytes, lowest byte first. They are written here without `Pack`, which is what the tests check.
@@ -295,8 +333,8 @@ fn the_bytes_of_a_map_and_the_order_of_its_keys_stay() {
     assert!(is_refused::<LwwMap<i64, (String, bool)>>(&two_keys(&one, &minus_one)));
 }
 
-fn step(side: Side, run: u64, site: u64, offset: u64) -> Step {
-    Step { side, run, site, offset }
+fn step(side: Side, write: (u64, u64), item: (u64, u64)) -> Step {
+    Step { side, write: Dot { site: write.0, count: write.1 }, item: Dot { site: item.0, count: item.1 } }
 }
 
 fn place(steps: &[Step]) -> Place {
@@ -306,15 +344,22 @@ fn place(steps: &[Step]) -> Place {
 /// Left of an item, the item, and right of it. Then the way decides from its start, not its length.
 #[test]
 fn the_order_of_places_stays() {
-    let root = step(Side::Right, 5, 5, 5);
-    is_below(place(&[root, step(Side::Left, 9, 9, 9)]), place(&[root]));
-    is_below(place(&[root]), place(&[root, step(Side::Right, 0, 0, 0)]));
-    is_below(place(&[step(Side::Left, 9, 9, 9)]), place(&[]));
-    is_below(place(&[root, step(Side::Right, 9, 9, 9)]), place(&[step(Side::Right, 5, 5, 256)]));
-    is_below(place(&[step(Side::Left, 9, 9, 9)]), place(&[root]));
-    is_below(place(&[step(Side::Right, 4, 9, 9)]), place(&[root]));
-    is_below(place(&[step(Side::Right, 5, 4, 9)]), place(&[root]));
-    is_below(place(&[step(Side::Right, 5, 5, 4)]), place(&[root]));
+    let root = step(Side::Right, (5, 5), (5, 5));
+    is_below(place(&[root, step(Side::Left, (9, 9), (9, 9))]), place(&[root]));
+    is_below(place(&[root]), place(&[root, step(Side::Right, (0, 0), (0, 0))]));
+    is_below(place(&[step(Side::Left, (9, 9), (9, 9))]), place(&[]));
+    is_below(place(&[root, step(Side::Right, (9, 9), (9, 9))]), place(&[step(Side::Right, (5, 256), (0, 0))]));
+    is_below(place(&[step(Side::Left, (9, 9), (9, 9))]), place(&[root]));
+    // On the right by site, time and item, and on the left the other way round.
+    for (low, high) in [
+        (((4, 9), (9, 9)), ((5, 5), (5, 5))),
+        (((5, 4), (9, 9)), ((5, 5), (5, 5))),
+        (((5, 5), (4, 9)), ((5, 5), (5, 5))),
+        (((5, 5), (5, 5)), ((5, 5), (5, 256))),
+    ] {
+        is_below(place(&[step(Side::Right, low.0, low.1)]), place(&[step(Side::Right, high.0, high.1)]));
+        is_below(place(&[step(Side::Left, high.0, high.1)]), place(&[step(Side::Left, low.0, low.1)]));
+    }
 }
 
 /// A set of these two is read with `low` first and refused with `high` first.
@@ -426,6 +471,8 @@ fn the_bytes_of_each_value_stay() {
     is_packed_as(String::from(""), &[0, 0, 0, 0, 0, 0, 0, 0]);
     is_packed_as(String::from("\u{e9}t"), &[3, 0, 0, 0, 0, 0, 0, 0, 0xc3, 0xa9, 0x74]);
     is_packed_as(Dot { site: 3, count: 256 }, &[3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+    let one_step = step(Side::Left, (3, 258), (4, 5));
+    is_packed_as(one_step, &[0, 3, 0, 0, 0, 0, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0]);
     is_packed_as(None::<u16>, &[0]);
     is_packed_as(Some(5u16), &[1, 5, 0]);
     is_packed_as((7u8, false), &[7, 0]);

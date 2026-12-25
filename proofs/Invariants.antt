@@ -10,19 +10,20 @@ from Rattle.rejoin.crate.given use
     stored-impl-Pack-for-BTreeMap-K-V-unpack-given, stored-impl-Pack-for-BTreeSet-T-pack-given,
     stored-impl-Pack-for-BTreeSet-T-unpack-given, stored-impl-Pack-for-Vec-T-pack-given,
     stored-impl-Pack-for-Vec-T-unpack-given, place-impl-Ord-for-Place-cmp-given,
-    place-impl-Place-is_right_of-given, place-impl-Place-beside-given, list-impl-List-T-items-given, list-impl-List-T-placed-given, list-impl-List-T-index_of-given,
-    list-impl-List-T-clock-given, list-latest_seats-given, list-first_after-given, list-keep_greatest-given
+    place-impl-Place-hangs-given, place-impl-Place-beside-given, place-impl-Place-is_of-given,
+    list-impl-List-T-items-given, list-impl-List-T-placed-given, list-impl-List-T-index_of-given, list-all_fit-given,
+    list-keep_greatest-given
+from Rattle.rejoin.crate.proofs.Placed use plain
 from Rattle.rejoin.crate.proofs.Sets use run_of, unkeyed
 from Rattle.rejoin.specs.Counts use joined, total, valid
 use Rattle.rejoin.specs.Greatest as greatest
-from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp
-from Rattle.rejoin.specs.Lemmas.List use later_of, shifted
+from Rattle.rejoin.specs.Lemmas.List use shifted
 from Rattle.rejoin.specs.Lemmas.Stored use IsReading
 use Rattle.rejoin.specs.List as list
 use Rattle.rejoin.specs.LwwMap as lww_map
 from Rattle.rejoin.specs.OrSet use
     AreCovered, Dot, arrived, distinct, entries_of, entry_cmp, removed_there, taken_out
-from Rattle.rejoin.specs.Place use beside, is_right_of, place_cmp, turned
+from Rattle.rejoin.specs.Place use beside, hangs, place_cmp, turned
 from Rattle.rejoin.specs.Stored use all_bytes, list_bytes, map_bytes, pair_bytes, pair_fits
 from Rattle.std.contracts use
     collections-btree_map-BTreeMap-kept_invariants-Hidden,
@@ -233,17 +234,19 @@ abbrev pub list-impl-List-T-items {𝓁} :
     → (g : _)
     → list-impl-List-T-items-given {𝓁, _} g
 list-impl-List-T-items g = record {
-  loop-placed = λ now. now.items ++ map (λ it. it.1) now.placed-iterator ≡ list.entries now.self.now;
+  loop-item = λ now. now.items ++ map (λ it. it.1) (plain now.item-iterator) ≡ list.entries now.self.now;
 }
 
+-- The seats that are left, put into what is placed already, give the whole.
 abbrev pub list-impl-List-T-placed {𝓁} :
     ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
     ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ (g : _)
     → list-impl-List-T-placed-given {𝓁, _} g
 list-impl-List-T-placed g = record {
-  loop-place = λ now.
-      (now.shown ++ list.gathered (list.held now.self.now) now.place-iterator.left ≡ list.shown now.self.now)
-      × IsExact now.place-iterator;
+  loop-id = λ now.
+      (list.arranged now.self.now.items now.id-iterator.left (plain now.placed) ≡ list.shown now.self.now)
+      × Ascends (λ x y. place_cmp x.now y.now) now.placed
+      × IsExact now.id-iterator;
 }
 
 abbrev pub list-impl-List-T-index_of {𝓁} :
@@ -256,35 +259,18 @@ list-impl-List-T-index_of g = record {
       ≡ list.index_of now.id (list.entries now.self.now);
 }
 
-abbrev pub list-impl-List-T-clock {𝓁} :
+abbrev pub list-all_fit {𝓁} :
     ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
     ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ (g : _)
-    → list-impl-List-T-clock-given {𝓁, _} g
-list-impl-List-T-clock g = record {
+    → list-all_fit-given {𝓁, _} g
+list-all_fit g = record {
   loop-id = λ now.
-      (max now.greatest (list.items_clock now.id-iterator.left) ≡ list.items_clock now.self.now.items)
+      (Each (list.ItemFits now.clock) now.id-iterator.left ↔ Each (list.ItemFits now.clock) now.items.now)
       × IsExact now.id-iterator;
-  loop-seat = λ now.
-      (max now.greatest (list.seats_clock now.seat-iterator.left) ≡ list.clock now.self.now)
-      × IsExact now.seat-iterator;
-}
-
-abbrev pub list-latest_seats {𝓁} : list-latest_seats-given {𝓁, _}
-list-latest_seats = record {
-  loop-place = λ now.
-      ((item : Dot) → later_of
-          (elim (lookup (dot_cmp item) now.latest) [ some it ↦ some (it.0.now, it.1) | none ↦ none ])
-          (list.latest item now.place-iterator.left)
-        ≡ list.latest item now.seats.now)
-      × Ascends dot_cmp now.latest
-      × IsExact now.place-iterator;
-}
-
-abbrev pub list-first_after {𝓁} : list-first_after-given {𝓁, _}
-list-first_after = record {
-  loop-place = λ now.
-      (list.first_after (seen now.low) now.place-iterator.left ≡ list.first_after (seen now.low) now.seats.now)
-      × IsExact now.place-iterator;
+  loop-id-2 = λ now.
+      (Each (list.SeatFits now.clock) now.id-iterator.left ↔ Each (list.SeatFits now.clock) now.seats.now)
+      × Each (list.ItemFits now.clock) now.items.now
+      × IsExact now.id-iterator;
 }
 
 -- What is left to merge gives, from here, what the whole gave at the start.
@@ -307,15 +293,21 @@ place-impl-Ord-for-Place-cmp = record {
   loop-ours-measure = λ now. length now.ours;
 }
 
-abbrev pub place-impl-Place-is_right_of {𝓁} : place-impl-Place-is_right_of-given {𝓁, _}
-place-impl-Place-is_right_of = record {
-  loop-above = λ now. is_right_of now.above now.below ≡ is_right_of now.root.now now.self.now;
+abbrev pub place-impl-Place-hangs {𝓁} : place-impl-Place-hangs-given {𝓁, _}
+place-impl-Place-hangs = record {
+  loop-above = λ now. hangs now.side now.above now.below ≡ hangs now.side now.root.now now.self.now;
   loop-above-measure = λ now. length now.above;
 }
 
 abbrev pub place-impl-Place-beside {𝓁} : place-impl-Place-beside-given {𝓁, _}
 place-impl-Place-beside = record {
   loop-step = λ now.
-      now.way ++ cond now.is_shared (beside now.new.side now.new now.step-iterator now.others) (turned now.new.side now.new now.step-iterator)
-      ≡ beside now.new.side now.new now.args.steps.now now.other.now;
+      now.way ++ cond now.is_shared (beside now.new now.step-iterator now.others) (turned now.new now.step-iterator)
+      ≡ beside now.new now.args.steps.now now.other.now;
+}
+
+abbrev pub place-impl-Place-is_of {𝓁} : place-impl-Place-is_of-given {𝓁, _}
+place-impl-Place-is_of = record {
+  loop-step = λ now.
+      Each (list.HasSeen now.clock) now.step-iterator ↔ Each (list.HasSeen now.clock) now.self.now;
 }

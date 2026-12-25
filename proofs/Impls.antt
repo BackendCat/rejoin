@@ -133,7 +133,7 @@ mod _ {𝓁} (T : Type 0) (T-PartialEq : core.cmp-PartialEq-Members {𝓁} T)
       IsSemilattice (or_set.IsValid T-Ord.cmp) (or_set.joined T-Ord.cmp)
   or_set-impl-Merge-for-OrSet-T-laws = set_lemmas.laws T-Ord.total T-Element.exact
 
-  pub list-impl-Merge-for-List-T-laws : IsSemilattice list.valid (list.joined T-Ord.cmp)
+  pub list-impl-Merge-for-List-T-laws : IsSemilattice list.IsValid (list.joined T-Ord.cmp)
   list-impl-Merge-for-List-T-laws = list_lemmas.laws T-Ord.total T-Element.exact
 
 mod _ {𝓁} (K V : Type 0) (K-PartialEq : core.cmp-PartialEq-Members {𝓁} K)

@@ -26,12 +26,12 @@ and the constructors `from_counts` and `from_parts` promise it of what they buil
 | A state that the remover had already merged cannot bring the value back. | `removal-stays-merged` |
 | A map after a `set` or `remove` that returned `Ok` is the map before, merged with the change. The key reads as written, every other key as before, and an error means that no later time fits. | `writes`, the clause `outcome` of `set` and `remove` |
 | `changed_by` lists exactly the keys that read differently after the merge, ascending, each once. | `are-changed`, the clause of `changed_by` |
-| A list after `insert`, `set`, `move_to` or `remove` that returned `Ok` reads as the old one with that edit at the index that the caller gave, and is the old one merged with the change. The item of an `insert` has a new id of this site. | `inserts`, `sets`, `moves`, `removes`; the clauses `outcome`, which name `Inserts`, `reset`, `moved` and `without` of `specs/List.antt` |
+| A list after `insert`, `set`, `move_to` or `remove` that returned `Ok` reads as the old one with that edit at the index that the caller gave, and is the old one merged with the change. The change is the one of `specs/List.antt`, the index was in range, and the item of an `insert` has a new id of this site. | `inserts`, `sets`, `moves`, `removes`; the clauses `outcome`, with `Inserts`, `Sets`, `Moves` and `Removes` of `specs/List.antt` |
 | `items()`, `len()`, `get`, `id_at` and `index_of` read one and the same list. | their clauses, all about `entries` |
-| A list shows an item once, whoever moved it. An item that was put somewhere and not removed is shown. | `shown-once`, `living-is-shown` |
+| A list shows an item once, whoever moved it. An item with a value and a place that was not removed is shown. | `shown-once`, `living-is-shown` |
 | An item that one side removed is in no merge with that side. | `removal-stays` |
 | The place of a new item is after its lower neighbour and before the higher one, whatever the two are. | `between-them` |
-| Two sites put items between the same two neighbours of a list, each site forwards or backwards. Then all places of one site are before all places of the other. This is about places and has a premise, see "Histories". | `written-in-one-run`, `gaps-do-not-mix` |
+| Two sites insert and move items into one gap of a list, each in any order, next to the ends of the gap or to what it put there itself. Then all places of one site are before all places of the other. The numbers in the two ends are at most the clock with which they start, and neither hears of the other's items. | `gaps-do-not-mix` |
 | The `change()` of a counter, merged into any valid state, gives the larger of the two counts of this site and leaves the other sites' counts. | `share-brings`, the clause `brings` of `change` |
 | A change counts as seen like a whole state does, so sites that have heard the same changes and states hold equal states. | `change-reaches` |
 | `from_bytes` of what `to_bytes` gave is that state. What it accepts is valid, and the input is exactly the bytes of what it returns, so each state has one byte string. | the clauses `back` and `accepts` of `Stored`; `written_and_read` and `received` in `examples/restore` |
@@ -77,15 +77,15 @@ pub fn exchange<S: Merge>(one: &mut S, other: &mut S)
 }
 ```
 
-`check/all.sh` fails if the code in the README or in this file drifts from the files that are built.
+`check/all.sh` fails if a block of code in the README or in `docs/` that names its file drifts from it. The workflow on GitHub leaves that comparison out, and with it the check of what
+the examples print, the AnTT check and the broken definitions: run `check/all.sh` before a release.
 
 ## Histories
 
-Three facts about arbitrary whole histories are tested and not proved: that a counter's value is the sum of all increments it
-has seen, that a set holds exactly the values with a seen add that no seen removal observed, and that what each site writes into one gap of a list
-stays together (`what_two_sites_write_into_one_gap_stays_together`, and `one_gap` in `specs/Examples.antt`). Of the third, the part about places is
-proved in `specs/Lemmas/Gaps.antt`, from the premise `Knows`: the site still holds all places that it made, its clock is ahead of them, and there are
-numbers left for the new items. Not proved are that the edits of a site keep that premise, and the step from places to the merged list. The first two are tested on every
+Two facts about arbitrary whole histories are tested and not proved: that a counter's value is the sum of all increments it
+has seen, and that a set holds exactly the values with a seen add that no seen removal observed. For lists, `gaps-do-not-mix` speaks of the places that two sites
+give out in one gap. That the merged list then shows two blocks follows, since it shows items by their places, but it is only tested as a whole
+(`what_two_sites_write_into_one_gap_stays_together`, `what_two_sites_move_into_one_gap_stays_together`, and `one_gap` in `specs/Examples.antt`). Both are tested on every
 history of up to five steps with two sites and a few values (`check/src/history.antt`, in AnTT against a log of all updates),
 and on random histories of three to five sites against a log, in `src/tests/` (`counters_agree_with_the_log`,
 `registers_agree_with_the_log`, `sets_agree_with_the_log`, `maps_agree_with_the_log`, `lists_agree_with_the_log`). For a map the log also decides the time and the site of each key's
@@ -110,7 +110,7 @@ without `Pack`. It cuts and mangles the bytes of random states: what is accepted
   it is lost, come back under a new id and merge a whole state of another site before you edit. A change alone is not a backup: it lacks
   all else that the site knew, and an older write that arrives late then stays (`a_site_restored_from_its_last_change_forgets_a_removal`).
 - Growth. Each id stays in a counter and in a set's context for ever, and each key in a map. Entries of a set go when they are removed. A list keeps a mark
-  for each removed item and every place that an `insert` or a `move_to` gave out.
+  for each removed item.
 - What the bytes mean. They carry no checksum, no signature and no name of the element type. That `docs/format.md` says in words what
   `specs/Stored.antt` says in AnTT is checked by tests of fixed bytes, not proved. The proofs hold for any format in which each state has bytes of its own,
   so they would not notice a change of the format: those tests and the closed cases in `specs/Examples.antt` do.
@@ -126,8 +126,8 @@ without `Pack`. It cuts and mangles the bytes of random states: what is accepted
 - The costs count comparisons and copies of keys and values. One of a `String` takes time in its length.
 - Costs in a map of n keys: `get`, `set` and `remove` take O(log n). `merge` and `changed_by` look up each key of the other map, and `newest_time` reads
   the whole map. `to_bytes` and `from_bytes` take each entry once, and `from_bytes` inserts it into a tree.
-- Costs in a list with n items and m places, old ones too: every reader and every edit takes O(m log n), and compares places, which costs their length. `docs/api.md`
-  has measurements.
+- Costs in a list that knows n items, removed ones too, whose places have p steps in all: every reader and every edit takes O(n log n + p), as long as the places share little of their way. Two
+  places are compared step by step, so with long shared ways it is O(n log n) times their length. `docs/api.md` has measurements.
 - Costs in a set of n entries: `contains` takes O(log n), `add` and `remove` O(log n) for each entry of that value, and a
   merge reads both sets whole. The first three clone the value to look it up.
 - A `Replica` of your own `Merge` type can only merge and be read. Edits need a method of this crate.
@@ -154,7 +154,7 @@ whose imports or whole declarations differ from upstream's. The proved build doe
 
 ## Planted bugs
 
-Twenty-four planted bugs in the code and twenty in the definitions are refused, each where its patch says (`tests/refused/`). The
+Planted bugs in the code and in the definitions are refused, each where its patch says (`tests/refused/`). The
 examples are proved: `sites` has a verdict about what a set and a counter hold after late and repeated deliveries, and
 `restore` shows that a caller gets the validity of a rebuilt set and the meaning of `==` (its proofs take upstream's rule set
 `with_lists`).

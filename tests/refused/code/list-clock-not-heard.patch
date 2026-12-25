@@ -1,0 +1,14 @@
+A merge that leaves the clock as it is, so the next edit can lose to one that this site has seen.
+Refused: `known.fields_of-self` (expected) and the other has `known.fields_of-other` (found)
+
+--- a/src/list.rt
++++ b/src/list.rt
+@@ -150,7 +150,7 @@
+     ghost join = { specs.list.joined T-Ord.cmp };
+ 
+     fn merge(&mut self, other: &List<T>) {
+-        self.clock = self.clock.max(other.clock);
++        self.clock = self.clock.max(self.clock);
+         keep_greatest(&mut self.items, &other.items);
+         keep_greatest(&mut self.seats, &other.seats);
+     }

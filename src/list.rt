@@ -13,22 +13,10 @@ use crate::register::Written;
 use crate::replica::Replica;
 use crate::stored::{Pack, Stored, tagged, untagged};
 
-ghost { from Rattle.std.specs.Collections.BTree use Ascends, lookup, seen };
-ghost { from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp };
+ghost { from Rattle.std.specs.Collections.BTree use Ascends };
+ghost { from std.List use map };
 
-/// Who put an item in a place, and when: the latest seat of an item is where it stands.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Seat {
-    pub(crate) time: u64,
-    pub(crate) item: Dot,
-}
-
-impl Model for Seat {
-    ghost Value = { specs.list.Seat };
-    ghost Seat = { λ time item. record { time = time; item = item } };
-}
-
-/// What is known of an item. A removal is the greatest, so it is final.
+/// What is known of the value or the place of an item. A removal is the greatest, so it is final.
 #[derive(Clone, Drop, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Slot<T> {
     Kept(Written<T>),
@@ -41,17 +29,20 @@ impl<T> Model for Slot<T> {
     ghost Removed = { specs.list.Removed };
 }
 
-/// Keeps every place that an item was ever put in, and a mark for each removed item: without them, an older change could
+/// Keeps the last value and the last place of each item, and a mark for each removed one: without it, an older change could
 /// bring back what a later one took away.
 #[derive(Clone, Drop, PartialEq, Eq)]
-pub struct List<T> {
+pub struct List<T: ExactClone> {
+    /// The greatest number that this site has seen. An edit gets the next one, so it wins over all that the site knew of.
+    clock: u64,
     items: BTreeMap<Dot, Slot<T>>,
-    seats: BTreeMap<Place, Seat>,
+    seats: BTreeMap<Dot, Slot<Place>>,
+    ghost all_fit: { specs.list.AllFit clock items seats },
 }
 
-impl<T> Model for List<T> {
+impl<T: ExactClone> Model for List<T> {
     ghost Value = { specs.list.State T };
-    ghost List = { λ items seats. record { items = items; seats = seats } };
+    ghost List = { λ clock items seats. record { clock = clock; items = items; seats = seats } };
 }
 
 /// An item of a list. Its id stays when the item moves or gets another value, and no other item ever has it.
@@ -64,17 +55,6 @@ pub struct Item<'a, T> {
 impl<'a, T> Model for Item<'a, T> {
     ghost Value = { specs.or_set.Dot × T };
     ghost Item = { λ id value. (id, value.now) };
-}
-
-#[derive(Drop)]
-struct Placed<'a, T> {
-    place: &'a Place,
-    item: Item<'a, T>,
-}
-
-impl<'a, T> Model for Placed<'a, T> {
-    ghost Value = { specs.place.Place × (specs.or_set.Dot × T) };
-    ghost Placed = { λ place item. (place.now, item) };
 }
 
 /// Why a list wasn't edited. It is as it was.
@@ -93,9 +73,9 @@ impl Model for EditError {
 
 impl<T: Element + Drop> List<T> {
     pub fn new() -> List<T>
-        ensures { result ≡ record { items = []; seats = [] } }
+        ensures { result ≡ specs.list.nothing }
     {
-        List { items: BTreeMap::new(), seats: BTreeMap::new() }
+        List { clock: 0, items: BTreeMap::new(), seats: BTreeMap::new() }
     }
 
     /// The whole list, in order. The other readers each make this first, so to show a list, ask for it once.
@@ -103,28 +83,26 @@ impl<T: Element + Drop> List<T> {
         ensures { result ≡ specs.list.entries self.now }
     {
         let mut items = Vec::new();
-        for placed in self.placed() {
-            items.push(placed.item);
+        for (_, item) in self.placed() {
+            items.push(item);
         }
         items
     }
 
-    fn placed(&self) -> Vec<Placed<'_, T>>
-        ensures { result ≡ specs.list.shown self.now }
-        ensures is_valid { specs.list.valid self.now }
+    fn placed(&self) -> Vec<(&Place, Item<'_, T>)>
+        ensures { map (λ it. (it.0.now, it.1)) result ≡ specs.list.shown self.now }
+        ensures is_valid { specs.list.IsValid self.now }
     {
         maps_ascend(self);
-        let latest = latest_seats(&self.seats);
-        let mut shown = Vec::new();
-        for (place, seat) in self.seats.iter() {
-            if let Some((at, _)) = latest.get(&seat.item)
-                && *at == place
-                && let Some(Slot::Kept(written)) = self.items.get(&seat.item)
+        let mut placed = BTreeMap::new();
+        for (id, seat) in self.seats.iter() {
+            if let Slot::Kept(seat) = seat
+                && let Some(Slot::Kept(written)) = self.items.get(id)
             {
-                shown.push(Placed { place, item: Item { id: seat.item, value: &written.value } });
+                placed.insert(&seat.value, Item { id: *id, value: &written.value });
             }
         }
-        shown
+        placed.into_iter().collect()
     }
 
     pub fn len(&self) -> usize
@@ -153,7 +131,7 @@ impl<T: Element + Drop> List<T> {
         Some(item.id)
     }
 
-    /// Where an item stands now. `None` if it was removed or never seen.
+    /// Where an item stands now. `None` if it isn't shown.
     pub fn index_of(&self, id: Dot) -> Option<usize>
         ensures { result ≡ specs.list.index_of id (specs.list.entries self.now) }
     {
@@ -165,30 +143,14 @@ impl<T: Element + Drop> List<T> {
         }
         None
     }
-
-    /// The greatest number that any edit was given.
-    fn clock(&self) -> u64
-        ensures { result ≡ specs.list.clock self.now }
-    {
-        let mut greatest = 0;
-        for (id, slot) in self.items.iter() {
-            greatest = greatest.max(id.count);
-            if let Slot::Kept(written) = slot {
-                greatest = greatest.max(written.time);
-            }
-        }
-        for (_, seat) in self.seats.iter() {
-            greatest = greatest.max(seat.item.count).max(seat.time);
-        }
-        greatest
-    }
 }
 
 impl<T: Element + Drop> Merge for List<T> {
-    ghost valid = { specs.list.valid };
+    ghost valid = { specs.list.IsValid };
     ghost join = { specs.list.joined T-Ord.cmp };
 
     fn merge(&mut self, other: &List<T>) {
+        self.clock = self.clock.max(other.clock);
         keep_greatest(&mut self.items, &other.items);
         keep_greatest(&mut self.seats, &other.seats);
     }
@@ -208,28 +170,28 @@ impl<T: Element + Drop> Replica<List<T>> {
         }
         ensures id { self.new.id ≡ self.old.id }
     {
-        let items = self.state.placed();
-        if items.len() < index {
+        let placed = self.state.placed();
+        if placed.len() < index {
             return Err(EditError::OutOfRange);
         }
-        let Some(time) = self.state.clock().checked_add(1) else { return Err(EditError::Overflow) };
+        let Some(time) = self.state.clock.checked_add(1) else { return Err(EditError::Overflow) };
         let id = Dot { site: self.id, count: time };
-        let place = new_place(time, self.id, index, &items, &self.state.seats);
+        let place = new_place(id, id, index, &placed);
         let change = List {
+            clock: time,
             items: one(id, Slot::Kept(Written { time, site: self.id, value })),
-            seats: one(place, Seat { time, item: id }),
+            seats: one(id, Slot::Kept(Written { time, site: self.id, value: place })),
         };
         self.state.merge(&change);
         Ok(change)
     }
 
-    /// Gives the item at `index` another value. If two sites do so at once, the later one wins.
+    /// Gives the item at `index` another value. If two sites do so at once, the later one wins. The value that it has already
+    /// is a write too, and wins over an earlier one.
     pub fn set(&mut self, index: usize, value: T) -> Result<List<T>, EditError>
         ensures outcome {
             elim result [
-                | Ok change ↦
-                    specs.list.Edits T-Ord.cmp self.old.state change self.new.state
-                      (specs.list.reset index value (specs.list.entries self.old.state))
+                | Ok change ↦ specs.list.Sets T-Ord.cmp self.old.id index value self.old.state change self.new.state
                 | Err error ↦
                     specs.list.Refused (length (specs.list.entries self.old.state) ≤ index) self.old.state error
                       × (self.new ≡ self.old)
@@ -237,9 +199,11 @@ impl<T: Element + Drop> Replica<List<T>> {
         }
         ensures id { self.new.id ≡ self.old.id }
     {
+        maps_ascend(&self.state);
         let Some(id) = self.state.id_at(index) else { return Err(EditError::OutOfRange) };
-        let Some(time) = self.state.clock().checked_add(1) else { return Err(EditError::Overflow) };
+        let Some(time) = self.state.clock.checked_add(1) else { return Err(EditError::Overflow) };
         let change = List {
+            clock: time,
             items: one(id, Slot::Kept(Written { time, site: self.id, value })),
             seats: BTreeMap::new(),
         };
@@ -248,13 +212,12 @@ impl<T: Element + Drop> Replica<List<T>> {
     }
 
     /// Takes the item at `from` out, and puts it at `to` of the list that is left. If two sites move one item at once, it
-    /// ends where the later one put it, and only there.
+    /// ends where the later one put it, and only there. With `from` equal to `to`, the change is empty: a drag that ends
+    /// where it began doesn't undo another site's move.
     pub fn move_to(&mut self, from: usize, to: usize) -> Result<List<T>, EditError>
         ensures outcome {
             elim result [
-                | Ok change ↦
-                    specs.list.Edits T-Ord.cmp self.old.state change self.new.state
-                      (specs.list.moved from to (specs.list.entries self.old.state))
+                | Ok change ↦ specs.list.Moves T-Ord.cmp self.old.id from to self.old.state change self.new.state
                 | Err error ↦
                     let len = length (specs.list.entries self.old.state) in
                     specs.list.Refused ((len ≤ from) ⊎ (len ≤ to)) self.old.state error × (self.new ≡ self.old)
@@ -262,14 +225,21 @@ impl<T: Element + Drop> Replica<List<T>> {
         }
         ensures id { self.new.id ≡ self.old.id }
     {
-        let mut items = self.state.placed();
-        if items.len() <= from || items.len() <= to {
+        let mut placed = self.state.placed();
+        if placed.len() <= from || placed.len() <= to {
             return Err(EditError::OutOfRange);
         }
-        let Some(time) = self.state.clock().checked_add(1) else { return Err(EditError::Overflow) };
-        let id = items.remove(from).item.id;
-        let place = new_place(time, self.id, to, &items, &self.state.seats);
-        let change = List { items: BTreeMap::new(), seats: one(place, Seat { time, item: id }) };
+        if from == to {
+            return Ok(List::new());
+        }
+        let Some(time) = self.state.clock.checked_add(1) else { return Err(EditError::Overflow) };
+        let (_, item) = placed.remove(from);
+        let place = new_place(Dot { site: self.id, count: time }, item.id, to, &placed);
+        let change = List {
+            clock: time,
+            items: BTreeMap::new(),
+            seats: one(item.id, Slot::Kept(Written { time, site: self.id, value: place })),
+        };
         self.state.merge(&change);
         Ok(change)
     }
@@ -278,9 +248,7 @@ impl<T: Element + Drop> Replica<List<T>> {
     pub fn remove(&mut self, index: usize) -> Result<List<T>, EditError>
         ensures outcome {
             elim result [
-                | Ok change ↦
-                    specs.list.Edits T-Ord.cmp self.old.state change self.new.state
-                      (specs.list.without index (specs.list.entries self.old.state))
+                | Ok change ↦ specs.list.Removes T-Ord.cmp index self.old.state change self.new.state
                 | Err error ↦
                     (error ≡ specs.list.OutOfRange) × (length (specs.list.entries self.old.state) ≤ index)
                       × (self.new ≡ self.old)
@@ -288,26 +256,15 @@ impl<T: Element + Drop> Replica<List<T>> {
         }
         ensures id { self.new.id ≡ self.old.id }
     {
+        maps_ascend(&self.state);
         let Some(id) = self.state.id_at(index) else { return Err(EditError::OutOfRange) };
-        let change = List { items: one(id, Slot::Removed), seats: BTreeMap::new() };
+        let change = List {
+            clock: self.state.clock,
+            items: one(id, Slot::Removed),
+            seats: one(id, Slot::Removed),
+        };
         self.state.merge(&change);
         Ok(change)
-    }
-}
-
-impl Pack for Seat {
-    ghost fits = { specs.stored.seat_fits };
-    ghost bytes = { specs.stored.seat_bytes };
-
-    fn pack(&self, to: &mut Vec<u8>) {
-        self.time.pack(to);
-        self.item.pack(to);
-    }
-
-    fn unpack(from: &[u8]) -> Option<(Seat, &[u8])> {
-        let (time, rest) = u64::unpack(from)?;
-        let (item, rest) = Dot::unpack(rest)?;
-        Some((Seat { time, item }, rest))
     }
 }
 
@@ -339,54 +296,55 @@ impl<T: Element + Pack + Drop> Stored for List<T> {
     ghost bytes = { specs.stored.list_state_bytes T-Pack.bytes };
 
     fn to_bytes(&self) -> Vec<u8> {
-        let mut to = tagged(6, &self.items);
+        let mut to = tagged(6, &self.clock);
+        self.items.pack(&mut to);
         self.seats.pack(&mut to);
         to
     }
 
     fn from_bytes(from: &[u8]) -> Option<List<T>> {
-        let (items, seats) = untagged(6, from)?;
-        Some(List { items, seats })
+        let (clock, (items, seats)) = untagged(6, from)?;
+        if !all_fit(clock, &items, &seats) {
+            return None;
+        }
+        Some(List { clock, items, seats })
     }
 }
 
-/// Where each item was put last, and when.
-fn latest_seats(seats: &BTreeMap<Place, Seat>) -> BTreeMap<Dot, (&Place, u64)>
-    ensures {
-        (item : _) → elim (lookup (dot_cmp item) result) [ Some it ↦ Some (it.0.now, it.1) | None ↦ None ]
-        ≡ specs.list.latest item seats.now
-    }
+/// Whether `clock` is at least every number of the two maps, and each place names the item that has it.
+fn all_fit<T: Element + Drop>(clock: u64, items: &BTreeMap<Dot, Slot<T>>, seats: &BTreeMap<Dot, Slot<Place>>) -> bool
+    ensures { (result ≡ true) ↔ specs.list.AllFit clock items.now seats.now }
 {
-    let mut latest: BTreeMap<Dot, (&Place, u64)> = BTreeMap::new();
-    for (place, seat) in seats.iter() {
-        if let Some((_, time)) = latest.get(&seat.item)
-            && seat.time < *time
+    for (id, slot) in items.iter() {
+        let time = match slot {
+            Slot::Kept(written) => written.time,
+            Slot::Removed => 0,
+        };
+        if clock < id.count.max(time) {
+            return false;
+        }
+    }
+    for (id, slot) in seats.iter() {
+        if clock < id.count {
+            return false;
+        }
+        if let Slot::Kept(seat) = slot
+            && (clock < seat.time || !seat.value.is_of(*id, clock))
         {
-            continue;
-        }
-        latest.insert(seat.item, (place, seat.time));
-    }
-    latest
-}
-
-/// A place for an item at `index` of what is shown. The seats that show nothing count as neighbours too.
-fn new_place<T: Drop>(time: u64, site: u64, index: usize, items: &[Placed<'_, T>], seats: &BTreeMap<Place, Seat>) -> Place
-    requires { index ≤ length items.now }
-    ensures { result ≡ specs.list.new_place time site index items.now seats.now }
-{
-    let low = if index == 0 { None } else { Some(items[index - 1].place) };
-    Place::between(time, site, low, first_after(low, seats))
-}
-
-fn first_after<'a>(low: Option<&Place>, seats: &'a BTreeMap<Place, Seat>) -> Option<&'a Place>
-    ensures { seen result ≡ specs.list.first_after (seen low) seats.now }
-{
-    for (place, _) in seats.iter() {
-        if place.is_after(low) {
-            return Some(place);
+            return false;
         }
     }
-    None
+    true
+}
+
+/// A place for `item` at `index` of what is shown.
+fn new_place<T: Drop>(write: Dot, item: Dot, index: usize, placed: &[(&Place, Item<'_, T>)]) -> Place
+    requires { index ≤ length placed.now }
+    ensures { result ≡ specs.list.new_place write item index (map (λ it. (it.0.now, it.1)) placed.now) }
+{
+    let low = if index == 0 { None } else { Some(placed[index - 1].0) };
+    let high = if index == placed.len() { None } else { Some(placed[index].0) };
+    Place::between(write, item, low, high)
 }
 
 /// Keeps the greater of two values that both maps have of a key, and all that only one of them has.
@@ -419,9 +377,9 @@ fn one<K: Ord + Drop, V: Drop>(key: K, value: V) -> BTreeMap<K, V>
     map
 }
 
-/// The keys of both maps ascend, but a proof learns that only from a call.
+/// Every list is valid, but a proof learns only from a call that the keys of a map ascend.
 fn maps_ascend<T: Element + Drop>(list: &List<T>)
-    ensures { specs.list.valid list.now }
+    ensures { specs.list.IsValid list.now }
 {
     list.items.len();
     list.seats.len();

@@ -81,11 +81,11 @@ pub text_map_exchange : (one other : lww_map.State (List ℕ) (List ℕ))
       ≡ lww_map.joined (list_cmp nat_cmp) (list_cmp nat_cmp) one other
 text_map_exchange = exchanged (map_lemmas.laws text_total text_exact text_total text_exact)
 
-pub list_exchange : (one other : list.State ℕ) → list.valid one → list.valid other
+pub list_exchange : (one other : list.State ℕ) → list.IsValid one → list.IsValid other
     → list.joined nat_cmp other (list.joined nat_cmp one other) ≡ list.joined nat_cmp one other
 list_exchange = exchanged (list_lemmas.laws nat_total nat_exact)
 
-pub text_list_exchange : (one other : list.State (List ℕ)) → list.valid one → list.valid other
+pub text_list_exchange : (one other : list.State (List ℕ)) → list.IsValid one → list.IsValid other
     → list.joined (list_cmp nat_cmp) other (list.joined (list_cmp nat_cmp) one other)
       ≡ list.joined (list_cmp nat_cmp) one other
 text_list_exchange = exchanged (list_lemmas.laws text_total text_exact)

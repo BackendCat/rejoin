@@ -1,0 +1,15 @@
+Bytes with a number past the clock are read, so the next edit can lose to what is in the list already.
+Refused: all_fit
+
+--- a/src/list.rt
++++ b/src/list.rt
+@@ -304,9 +304,6 @@
+ 
+     fn from_bytes(from: &[u8]) -> Option<List<T>> {
+         let (clock, (items, seats)) = untagged(6, from)?;
+-        if !all_fit(clock, &items, &seats) {
+-            return None;
+-        }
+         Some(List { clock, items, seats })
+     }
+ }

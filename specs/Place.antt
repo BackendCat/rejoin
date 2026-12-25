@@ -1,10 +1,13 @@
 -- Where an item of a list stands: the way to it in a tree in which each item hangs left or right of another. The left ones
 -- come before it and the right ones after it, so the order of two items depends on nothing but their two places.
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌^◌
-from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, is_lt, nat_cmp
-from native.Bool use eqb, leb, ltb
+from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, is_lt, reversed
+from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp
+from Rattle.rejoin.specs.OrSet use Dot
+from native.Bool use leb
+from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, true, ◌&&◌
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 
@@ -16,19 +19,15 @@ abbrev pub Side-fields : Side → Unit {0} ⊎ (Unit {0} ⊎ ⊥)
 Side-fields Left = inl tt
 Side-fields Right = inr (inl tt)
 
--- One child, and how far its site went on from it: `middle` is the child, `middle + 1` what the site put after it,
--- `middle - 1` what it put before it. So what a site puts in one after the other costs one step for all.
+-- One child: the item that stands there, and the write that put it there, by its site and the clock of the site then.
 pub record Step : Type 0 where
   pub side : Side
-  pub run : ℕ
-  pub site : ℕ
-  pub offset : ℕ
+  pub write : Dot
+  pub item : Dot
 
+-- The last step names the item that the place belongs to, so two items never have one place.
 abbrev pub Place : Type 0
 Place = List Step
-
-abbrev pub middle : ℕ
-middle = 2 ^ 63
 
 abbrev pub side_cmp : Side → Side → Ordering
 side_cmp Left Left = Equal
@@ -36,17 +35,20 @@ side_cmp Left Right = Less
 side_cmp Right Left = Greater
 side_cmp Right Right = Equal
 
--- Of two right children the newer comes last, and of two left children the newer comes first: always the outer one. So a new
--- item can stand beside its neighbour in the tree and need not hang from it.
-abbrev pub turn_cmp : Side → ℕ → Side → ℕ → Ordering
-turn_cmp Left x Left y = nat_cmp y x
-turn_cmp Left _ Right _ = Less
-turn_cmp Right _ Left _ = Greater
-turn_cmp Right x Right y = nat_cmp x y
+-- How two steps compare if `outer` is how what is on them does. Of two right children the outer one comes last, and of two left
+-- ones it comes first. So a new item can stand beside its neighbour in the tree and need not hang from it.
+abbrev pub turn_cmp : (x y : Side) → (outer : Ordering) → Ordering
+turn_cmp Left Left outer = reversed outer
+turn_cmp Left Right _ = Less
+turn_cmp Right Left _ = Greater
+turn_cmp Right Right outer = outer
+
+-- Children on one side stand by site, and those of one site by time. So what a site puts there has nothing of others between.
+abbrev pub outer_cmp : Step → Step → Ordering
+outer_cmp x y = and_then (dot_cmp x.write y.write) (dot_cmp x.item y.item)
 
 abbrev pub step_cmp : Step → Step → Ordering
-step_cmp x y =
-    and_then (turn_cmp x.side x.run y.side y.run) (and_then (nat_cmp x.site y.site) (and_then (nat_cmp x.offset y.offset) Equal))
+step_cmp x y = turn_cmp x.side y.side (outer_cmp x y)
 
 -- How an item compares with those that hang from it on one side, and they with it.
 abbrev pub to_child : Side → Ordering
@@ -63,49 +65,22 @@ place_cmp [] (y ∷ _) = to_child y.side
 place_cmp (x ∷ _) [] = from_child x.side
 place_cmp (x ∷ xs) (y ∷ ys) = and_then (step_cmp x y) (place_cmp xs ys)
 
-abbrev pub is_empty : Place → Bool
-is_empty [] = true
-is_empty (_ ∷ _) = false
+abbrev pub last_step : Place → Option Step
+last_step place = get_elem? place (length place - 1)
 
-abbrev pub is_right : Side → Bool
-is_right Left = false
-is_right Right = true
+-- The item whose place this is.
+abbrev pub item_of : Place → Option Dot
+item_of place = elim (last_step place) [ none ↦ none | some last ↦ some last.item ]
 
--- Whether the site of `x` went on to `y` after it.
-abbrev pub goes_on : Step → Step → Bool
-goes_on x y =
-    is_eq (side_cmp x.side y.side) && eqb x.run y.run && eqb x.site y.site && leb middle x.offset && ltb x.offset y.offset
+-- When an item was put into this place.
+abbrev pub age : Place → ℕ
+age place = elim (last_step place) [ none ↦ 0 | some last ↦ last.write.count ]
 
--- Whether `place` hangs right of `root`, or its site went on to it from there.
-abbrev pub is_right_of : (root place : Place) → Bool
-is_right_of _ [] = false
-is_right_of [] (y ∷ _) = is_right y.side
-is_right_of (x ∷ xs) (y ∷ ys) =
-    cond (is_eq (step_cmp x y)) (is_right_of xs ys) (is_empty xs && goes_on x y)
-
-abbrev pub up : ℕ → Option ℕ
-up offset = cond (ltb (offset + 1) (2 ^ 64)) (some (offset + 1)) none
-
-abbrev pub down : ℕ → Option ℕ
-down offset = cond (ltb 0 offset) (some (offset - 1)) none
-
--- A site goes on up behind an item, and down before it.
-abbrev pub toward : Side → ℕ → Option ℕ
-toward Left = down
-toward Right = up
-
--- The place next to one that `site` made, with another offset in its last step. There is none if another site made it.
-abbrev pub gone_on : (move : ℕ → Option ℕ) (site : ℕ) → Place → Option Place
-gone_on _ _ [] = none
-gone_on move site (x ∷ []) =
-    cond (eqb x.site site)
-      (elim (move x.offset) [
-        | none ↦ none
-        | some offset ↦ some [ record { side = x.side; run = x.run; site = x.site; offset = offset } ]
-      ])
-      none
-gone_on move site (x ∷ y ∷ rest) =
-    elim (gone_on move site (y ∷ rest)) [ none ↦ none | some place ↦ some (x ∷ place) ]
+-- Whether `place` hangs from `root` on that side.
+abbrev pub hangs : Side → (root place : Place) → Bool
+hangs _ _ [] = false
+hangs side [] (y ∷ _) = is_eq (side_cmp y.side side)
+hangs side (x ∷ xs) (y ∷ ys) = is_eq (step_cmp x y) && hangs side xs ys
 
 abbrev pub is_after : Option Place → Place → Bool
 is_after none _ = true
@@ -115,52 +90,37 @@ abbrev pub is_before : Place → Option Place → Bool
 is_before _ none = true
 is_before place (some high) = is_lt (some (place_cmp place high))
 
-abbrev pub new_step : Side → (run site : ℕ) → Step
-new_step side run site = record { side = side; run = run; site = site; offset = middle }
+abbrev pub new_step : Side → (write item : Dot) → Step
+new_step side write item = record { side = side; write = write; item = item }
 
-abbrev pub child : Side → (run site : ℕ) → Place → Place
-child side run site parent = parent ++ [ new_step side run site ]
+abbrev pub is_outer : (new old : Step) → Bool
+is_outer new old = is_eq (side_cmp old.side new.side) && is_lt (some (outer_cmp old new))
 
--- The place cut where it first turns to `side`, with a new step there.
-abbrev pub turned : Side → Step → Place → Place
-turned _ new [] = [ new ]
-turned side new (x ∷ xs) = cond (is_eq (side_cmp x.side side)) [ new ] (x ∷ turned side new xs)
+-- The place cut at the first step that `new` can stand beside as the outer one, with `new` there.
+abbrev pub turned : Step → Place → Place
+turned new [] = [ new ]
+turned new (x ∷ xs) = cond (is_outer new x) [ new ] (x ∷ turned new xs)
 
--- The same, but only after the place has left the way to `other`. If the run of `new` is the newest, this stands between the
--- two, and as near to the root as a place there can.
-abbrev pub beside : Side → Step → (place other : Place) → Place
-beside _ new [] _ = [ new ]
-beside side new (x ∷ xs) [] = turned side new (x ∷ xs)
-beside side new (x ∷ xs) (y ∷ ys) = x ∷ cond (is_eq (step_cmp x y)) (beside side new xs ys) (turned side new xs)
+-- The same, but only after the place has left the way to `other`. This is as near to the root as a place next to it can be.
+abbrev pub beside : Step → (place other : Place) → Place
+beside new [] _ = [ new ]
+beside new (x ∷ xs) [] = turned new (x ∷ xs)
+beside new (x ∷ xs) (y ∷ ys) = x ∷ cond (is_eq (step_cmp x y)) (beside new xs ys) (turned new xs)
 
 abbrev pub way_to : Option Place → Place
 way_to none = []
 way_to (some place) = place
 
-abbrev pub is_between : (low : Option Place) → Place → (high : Option Place) → Bool
-is_between low place high = is_after low place && is_before place high
+-- Whether a new item goes next to the lower neighbour. If one of the two hangs from the other, it goes next to that one, and
+-- else next to the newer one: a site that puts in a few items then stays with what it wrote last.
+abbrev pub goes_right : (low high : Option Place) → Bool
+goes_right _ none = true
+goes_right none (some _) = false
+goes_right (some low) (some high) =
+    cond (hangs Right low high) false (cond (hangs Left high low) true (leb (age high) (age low)))
 
-abbrev pub if_between : (low high found : Option Place) → Place → Place
-if_between _ _ none other = other
-if_between low high (some place) other = cond (is_between low place high) place other
-
-abbrev pub hangs : (low high : Option Place) → Bool
-hangs _ none = false
-hangs none (some _) = true
-hangs (some low) (some high) = is_right_of low high
-
--- The new child is for a state from elsewhere, which can have runs that are newer than its own clock.
-abbrev pub next_to : Side → (run site : ℕ) → (low high : Option Place) → (place other : Place) → Place
-next_to side run site low high place other =
-    if_between low high (some (beside side (new_step side run site) place other)) (child side run site place)
-
--- The place of a new item between two places that stand next to each other. `none` is an end. A site goes on its own run if
--- it can. If not, the item goes left of the higher place if that hangs right of the lower, and right of the lower if it
--- doesn't: two sites that fill one gap then don't mix what they put there.
-abbrev pub between : (run site : ℕ) (low high : Option Place) → Place
-between run site low high =
-    if_between low high (gone_on up site (way_to low))
-      (if_between low high (gone_on down site (way_to high))
-        (cond (hangs low high)
-          (next_to Left run site low high (way_to high) (way_to low))
-          (next_to Right run site low high (way_to low) (way_to high))))
+-- The place of an item that is put between two places. `none` is an end of the list.
+abbrev pub between : (write item : Dot) → (low high : Option Place) → Place
+between write item low high =
+    cond (goes_right low high) (beside (new_step Right write item) (way_to low) (way_to high))
+      (beside (new_step Left write item) (way_to high) (way_to low))

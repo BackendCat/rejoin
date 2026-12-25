@@ -1,10 +1,10 @@
 A merge in which a new value wins over a removal, so an item that one site removed comes back.
-Refused: removes
+Refused: removal-wins
 Refused: removal_wins
 
 --- a/specs/List.antt
 +++ b/specs/List.antt
-@@ -99,8 +99,8 @@
+@@ -78,8 +78,8 @@
  mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
    abbrev pub slot_cmp : Slot T → Slot T → Ordering
    slot_cmp (Kept x) (Kept y) = written_cmp value_cmp x y
@@ -14,4 +14,4 @@ Refused: removal_wins
 +  slot_cmp Removed (Kept _) = Less
    slot_cmp Removed Removed = Equal
  
-   abbrev pub joined : State T → State T → State T
+ mod _ {T : Type 0} (value_cmp : T → T → Ordering) where

@@ -12,7 +12,7 @@ pub mod LwwMap
 pub mod Greatest
 pub mod Place
 pub mod Gaps
-pub mod Seats
+pub mod Shown
 pub mod List
 pub mod Stored
 pub mod Auto

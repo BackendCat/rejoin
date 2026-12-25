@@ -1,0 +1,380 @@
+-- What a list shows: at each place the item that the place names, if it still stands there and has a value.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq, is_lt
+from Rattle.rejoin.specs.Lemmas.Entries use inserted-ascends, none-above
+from Rattle.rejoin.specs.Lemmas.Exact use dot-exact, dot_cmp
+from Rattle.rejoin.specs.Lemmas.Place use AreApart, dot-total, place-exact, place-total
+from Rattle.rejoin.specs.List use
+    IsValid, Kept, Removed, SeatFits, Slot, State, arranged, filed, place_at, place_before, placed, shown, value_of
+from Rattle.rejoin.specs.OrSet use Dot
+from Rattle.rejoin.specs.Place use Place, is_after, is_before, item_of, place_cmp
+from Rattle.rejoin.specs.Register use Written
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, keyed, lookup, pick, put
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub less-of : (order : Ordering) → is_lt (some order) ≡ true → order ≡ Less
+less-of Less _ = refl
+less-of Equal is = absurd (grind only is)
+less-of Greater is = absurd (grind only is)
+
+pub apart-from : (one other : Place) → place_cmp one other ≡ Less → one ≢ other
+apart-from one other less same =
+    absurd (grind only (less, ap (place_cmp one) (sym same) ∙ equals_itself place-total one))
+
+pub is-same : (one other : Place) → is_eq (place_cmp one other) ≡ true → one ≡ other
+is-same one other is = by_order (place_cmp one other) refl is
+  where
+    by_order : (order : Ordering) → place_cmp one other ≡ order → is_eq order ≡ true → one ≡ other
+    by_order Less _ is = absurd (grind only is)
+    by_order Equal tie _ = place-exact one other tie
+    by_order Greater _ is = absurd (grind only is)
+
+pub same-is : (place : Place) → is_eq (place_cmp place place) ≡ true
+same-is place = ap is_eq (equals_itself place-total place)
+
+-- ---- Lists in the order of their places
+
+pub each-at : {A : Type 0} {P : A → Type 0} (list : List A) (index : ℕ) (value : A)
+    → Each P list
+    → get_elem? list index ≡ some value
+    → P value
+each-at [] _ _ _ is = absurd (grind only is)
+each-at {P = P} (first ∷ _) zero value each is = let same : first ≡ value = grind only is in subst P same each.0
+each-at {P = P} (_ ∷ rest) (suc index) value each is = each-at {P = P} rest index value each.1 is
+
+mod _ {A : Type 0} where
+  -- What a change at a place that is there does to the list.
+  pub altered-at : (list : List (Place × A)) (index : ℕ) (place : Place) (was : A) (added : Option (Place × A)) (value : Option A)
+      → Ascends place_cmp list
+      → get_elem? list index ≡ some (place, was)
+      → altered (place_cmp place) added value list ≡ take index list ++ put (keyed place value) (drop (suc index) list)
+  altered-at [] _ _ _ _ _ _ is = absurd (grind only is)
+  altered-at (first ∷ rest) zero place was added value _ is =
+      let same : first.0 ≡ place = ap (λ (it : Option (Place × A)). elim it [ none ↦ place | some it ↦ it.0 ]) is in
+      ap (λ it. pick it (put added (first ∷ rest)) (put (keyed first.0 value) rest)
+          (first ∷ altered (place_cmp place) added value rest))
+        (ap (place_cmp place) same ∙ equals_itself place-total place)
+      ∙ ap (λ it. put (keyed it value) rest) same
+  altered-at (first ∷ rest) (suc index) place was added value rises is =
+      let after : place_cmp place first.0 ≡ Greater =
+        flipped place-total {x = first.0} {y = place} (each-at rest index (place, was) rises.0 is) in
+      ap (λ it. pick it (put added (first ∷ rest)) (put (keyed first.0 value) rest)
+          (first ∷ altered (place_cmp place) added value rest)) after
+      ∙ ap (λ it. first ∷ it) (altered-at rest index place was added value rises.1 is)
+
+  -- The place at an index is one of the list.
+  pub at-some : (P : Place → Type 0) (list : List (Place × A)) (index : ℕ)
+      → Each (λ (it : Place × A). P it.0) list
+      → index < length list
+      → (place : Place) × (place_at index list ≡ some place) × P place
+  at-some _ [] _ _ fits = absurd (omega fits)
+  at-some _ (first ∷ _) zero each _ = (first.0, refl, each.0)
+  at-some P (_ ∷ rest) (suc index) each fits = at-some P rest index each.1 (omega fits)
+
+  -- The two that stand around an index are in order.
+  pub around : (list : List (Place × A)) (index : ℕ)
+      → Ascends place_cmp list
+      → index ≤ length list
+      → AreApart (place_before index list) (place_at index list)
+  around _ zero _ _ = tt
+  around [] (suc _) _ fits = absurd (omega fits)
+  around (_ ∷ []) (suc zero) _ _ = refl
+  around (_ ∷ []) (suc (suc _)) _ fits = absurd (omega fits)
+  around (first ∷ second ∷ _) (suc zero) rises _ = ap (λ it. is_lt (some it)) rises.0.0
+  around (_ ∷ second ∷ rest) (suc (suc index)) rises fits = around (second ∷ rest) (suc index) rises.1 (omega fits)
+
+  -- A place between the two that stand around an index goes in there.
+  pub altered-between : (list : List (Place × A)) (index : ℕ) (place : Place) (value : A)
+      → Ascends place_cmp list
+      → index ≤ length list
+      → is_after (place_before index list) place ≡ true
+      → is_before place (place_at index list) ≡ true
+      → altered (place_cmp place) (some (place, value)) (some value) list ≡ take index list ++ (place, value) ∷ drop index list
+  altered-between [] zero _ _ _ _ _ _ = refl
+  altered-between [] (suc _) _ _ _ fits _ _ = absurd (omega fits)
+  altered-between (first ∷ rest) zero place value _ _ _ below =
+      ap (λ it. pick it ((place, value) ∷ first ∷ rest) ((first.0, value) ∷ rest)
+          (first ∷ altered (place_cmp place) (some (place, value)) (some value) rest))
+        (less-of (place_cmp place first.0) below)
+  altered-between (first ∷ rest) (suc index) place value rises fits above below =
+      ap (λ it. pick it ((place, value) ∷ first ∷ rest) ((first.0, value) ∷ rest)
+          (first ∷ altered (place_cmp place) (some (place, value)) (some value) rest))
+        (flipped place-total {x = first.0} {y = place} (past index fits above).0)
+      ∙ ap (λ it. first ∷ it)
+          (altered-between rest index place value rises.1 (omega fits) (past index fits above).1 below)
+    where
+      past : (index : ℕ)
+          → suc index ≤ length (first ∷ rest)
+          → is_after (place_at index (first ∷ rest)) place ≡ true
+          → (place_cmp first.0 place ≡ Less) × (is_after (place_before index rest) place ≡ true)
+      past zero _ above = (less-of (place_cmp first.0 place) above, refl)
+      past (suc index) fits above =
+          let (low, low_is, before) = at-some (λ it. place_cmp first.0 it ≡ Less) rest index rises.0 (omega fits) in
+          (place-total.trans first.0 low place before
+              (less-of (place_cmp low place) (ap (λ it. is_after it place) (sym low_is) ∙ above)),
+            above)
+
+  -- What stands at an index is found by its place, and what is found stands at an index.
+  pub found-at : (list : List (Place × A)) (index : ℕ) (place : Place) (value : A)
+      → Ascends place_cmp list
+      → get_elem? list index ≡ some (place, value)
+      → lookup (place_cmp place) list ≡ some value
+  found-at [] _ _ _ _ is = absurd (grind only is)
+  found-at (first ∷ rest) zero place value _ is =
+      let same : first ≡ (place, value) = grind only is in
+      (λ i. pick (place_cmp place (same i).0) none (some (same i).1) (lookup (place_cmp place) rest))
+      ∙ ap (λ it. pick it none (some value) (lookup (place_cmp place) rest)) (equals_itself place-total place)
+  found-at (first ∷ rest) (suc index) place value rises is =
+      ap (λ it. pick it none (some first.1) (lookup (place_cmp place) rest))
+        (flipped place-total {x = first.0} {y = place} (each-at rest index (place, value) rises.0 is))
+      ∙ found-at rest index place value rises.1 is
+
+  pub stands-somewhere : (list : List (Place × A)) (place : Place) (value : A)
+      → lookup (place_cmp place) list ≡ some value
+      → (index : ℕ) × (get_elem? list index ≡ some (place, value))
+  stands-somewhere [] _ _ is = absurd (grind only is)
+  stands-somewhere (first ∷ rest) place value is =
+      by_order (place_cmp place first.0) refl is (stands-somewhere rest place value)
+    where
+      by_order : (order : Ordering)
+          → place_cmp place first.0 ≡ order
+          → pick order none (some first.1) (lookup (place_cmp place) rest) ≡ some value
+          → (lookup (place_cmp place) rest ≡ some value → (index : ℕ) × (get_elem? rest index ≡ some (place, value)))
+          → (index : ℕ) × (get_elem? (first ∷ rest) index ≡ some (place, value))
+      by_order Less _ at _ = absurd (grind only at)
+      by_order Equal tie at _ =
+          let same : first.1 ≡ value = grind only at in
+          (0, λ i. some (sym (place-exact place first.0 tie) i, same i))
+      by_order Greater _ at later = let (index, there) = later at in (suc index, there)
+
+  pub one-index : (list : List (Place × A)) (index other : ℕ) (one two : Place × A)
+      → Ascends place_cmp list
+      → get_elem? list index ≡ some one
+      → get_elem? list other ≡ some two
+      → one.0 ≡ two.0
+      → index ≡ other
+  one-index [] _ _ _ _ _ is _ _ = absurd (grind only is)
+  one-index (_ ∷ _) zero zero _ _ _ _ _ _ = refl
+  one-index (first ∷ rest) zero (suc other) one two rises is is_too same =
+      let here : first ≡ one = grind only is in
+      absurd (apart-from first.0 two.0 (each-at rest other two rises.0 is_too) (ap (λ it. it.0) here ∙ same))
+  one-index (first ∷ rest) (suc index) zero one two rises is is_too same =
+      let here : first ≡ two = grind only is_too in
+      absurd (apart-from first.0 one.0 (each-at rest index one rises.0 is) (ap (λ it. it.0) here ∙ sym same))
+  one-index (_ ∷ rest) (suc index) (suc other) one two rises is is_too same =
+      ap suc (one-index rest index other one two rises.1 is is_too same)
+
+  pub filed-ascends : (entry : Option (Place × A)) (list : List (Place × A))
+      → Ascends place_cmp list → Ascends place_cmp (filed entry list)
+  filed-ascends none _ rises = rises
+  filed-ascends (some entry) list rises = inserted-ascends place-total entry.0 entry.1 list rises
+
+-- ---- What is found at a place
+
+mod _ {T : Type 0} where
+  abbrev pub if_there : Place → Dot → Option (Slot Place) → Option T → Option (Dot × T)
+  if_there _ _ none _ = none
+  if_there _ _ (some Removed) _ = none
+  if_there _ _ (some (Kept _)) none = none
+  if_there place id (some (Kept seat)) (some value) = cond (is_eq (place_cmp place seat.value)) (some (id, value)) none
+
+  abbrev pub at_place : List (Dot × Slot T) → List (Dot × Slot Place) → Place → Option Dot → Option (Dot × T)
+  at_place _ _ _ none = none
+  at_place items seats place (some id) =
+      if_there place id (lookup (dot_cmp id) seats) (value_of (lookup (dot_cmp id) items))
+
+  abbrev over : Option (Dot × T) → Option (Dot × T) → Option (Dot × T)
+  over none other = other
+  over (some entry) _ = some entry
+
+  over-none : (entry : Option (Dot × T)) → over entry none ≡ entry
+  over-none none = refl
+  over-none (some _) = refl
+
+  arranged-ascends : (items : List (Dot × Slot T)) (seats : List (Dot × Slot Place)) (list : List (Place × (Dot × T)))
+      → Ascends place_cmp list → Ascends place_cmp (arranged items seats list)
+  arranged-ascends _ [] _ rises = rises
+  arranged-ascends items (first ∷ rest) list rises =
+      arranged-ascends items rest (filed (placed items first) list) (filed-ascends (placed items first) list rises)
+
+  pub shown-ascends : (state : State T) → Ascends place_cmp (shown state)
+  shown-ascends state = arranged-ascends state.items state.seats [] tt
+
+  -- A place belongs to one item, so a seat that goes in changes what is found at its own place and nowhere else.
+  arranged-at : (items : List (Dot × Slot T)) (clock : ℕ) (seats : List (Dot × Slot Place)) (list : List (Place × (Dot × T)))
+      (place : Place)
+      → Ascends dot_cmp seats
+      → Each (SeatFits clock) seats
+      → Ascends place_cmp list
+      → lookup (place_cmp place) (arranged items seats list)
+        ≡ over (at_place items seats place (item_of place)) (lookup (place_cmp place) list)
+  arranged-at items _ [] list place _ _ _ = by_name (item_of place)
+    where
+      by_name : (name : Option Dot)
+          → lookup (place_cmp place) list ≡ over (at_place items [] place name) (lookup (place_cmp place) list)
+      by_name none = refl
+      by_name (some _) = refl
+  arranged-at items clock ((id, Removed) ∷ rest) list place rises fits list_rises =
+      arranged-at items clock rest list place rises.1 fits.1 list_rises ∙ by_name (item_of place)
+    where
+      by_name : (name : Option Dot)
+          → over (at_place items rest place name) (lookup (place_cmp place) list)
+            ≡ over (at_place items ((id, Removed) ∷ rest) place name) (lookup (place_cmp place) list)
+      by_name none = refl
+      by_name (some other) = by_order (dot_cmp other id) refl
+        where
+          value : Option T
+          value = value_of (lookup (dot_cmp other) items)
+
+          by_order : (order : Ordering)
+              → dot_cmp other id ≡ order
+              → over (if_there place other (lookup (dot_cmp other) rest) value) (lookup (place_cmp place) list)
+                ≡ over (if_there place other (pick order none (some Removed) (lookup (dot_cmp other) rest)) value)
+                    (lookup (place_cmp place) list)
+          by_order Less is =
+              ap (λ it. over (if_there place other it value) (lookup (place_cmp place) list))
+                (none-above dot-total other id rest (inl is) rises.0)
+          by_order Equal is =
+              ap (λ it. over (if_there place other it value) (lookup (place_cmp place) list))
+                (none-above dot-total other id rest (inr is) rises.0)
+          by_order Greater _ = refl
+  arranged-at items clock ((id, Kept seat) ∷ rest) list place rises fits list_rises =
+      arranged-at items clock rest (filed (placed items (id, Kept seat)) list) place rises.1 fits.1
+        (filed-ascends (placed items (id, Kept seat)) list list_rises)
+      ∙ by_name (item_of place) refl
+    where
+      named : item_of seat.value ≡ some id
+      named = fits.0.3
+
+      ends : Option T → Option (Place × (Dot × T))
+      ends found = elim found [ none ↦ none | some value ↦ some (seat.value, (id, value)) ]
+
+      -- At another place the list is as it was.
+      elsewhere : (found : Option T)
+          → is_eq (place_cmp place seat.value) ≡ false
+          → lookup (place_cmp place) (filed (ends found) list) ≡ lookup (place_cmp place) list
+      elsewhere none _ = refl
+      elsewhere (some value) apart =
+          lookup-inserted place-total seat.value (id, value) place list list_rises
+          ∙ ap (λ it. cond it (some (id, value)) (lookup (place_cmp place) list)) apart
+
+      foreign : (name : Option Dot) → item_of place ≡ name → name ≢ some id → is_eq (place_cmp place seat.value) ≡ false
+      foreign name is differs = by_test (is_eq (place_cmp place seat.value)) refl
+        where
+          by_test : (same : Bool) → is_eq (place_cmp place seat.value) ≡ same → same ≡ false
+          by_test true same = absurd (differs (sym is ∙ ap item_of (is-same place seat.value same) ∙ named))
+          by_test false _ = refl
+
+      by_name : (name : Option Dot)
+          → item_of place ≡ name
+          → over (at_place items rest place name) (lookup (place_cmp place) (filed (placed items (id, Kept seat)) list))
+            ≡ over (at_place items ((id, Kept seat) ∷ rest) place name) (lookup (place_cmp place) list)
+      by_name none is =
+          elsewhere (value_of (lookup (dot_cmp id) items)) (foreign none is (λ same. absurd (grind only same)))
+      by_name (some other) is = by_order (dot_cmp other id) refl
+        where
+          value : Option T
+          value = value_of (lookup (dot_cmp other) items)
+
+          differs : (order : Ordering) → dot_cmp other id ≡ order → is_eq order ≡ false → some other ≢ some id
+          differs order at apart same =
+              let one : other ≡ id = grind only same in
+              absurd (grind only (sym at ∙ ap (λ it. dot_cmp it id) one ∙ equals_itself dot-total id, apart))
+
+          stays : is_eq (place_cmp place seat.value) ≡ false
+              → lookup (place_cmp place) (filed (placed items (id, Kept seat)) list) ≡ lookup (place_cmp place) list
+          stays = elsewhere (value_of (lookup (dot_cmp id) items))
+
+          -- The item's own seat, with nothing more of it in the rest.
+          here : (found : Option T)
+              → lookup (place_cmp place) (filed (ends found) list)
+                ≡ over (if_there place id (some (Kept seat)) found) (lookup (place_cmp place) list)
+          here none = refl
+          here (some value) =
+              lookup-inserted place-total seat.value (id, value) place list list_rises
+              ∙ by_test (is_eq (place_cmp place seat.value))
+            where
+              by_test : (same : Bool)
+                  → cond same (some (id, value)) (lookup (place_cmp place) list)
+                    ≡ over (cond same (some (id, value)) none) (lookup (place_cmp place) list)
+              by_test true = refl
+              by_test false = refl
+
+          by_order : (order : Ordering)
+              → dot_cmp other id ≡ order
+              → over (if_there place other (lookup (dot_cmp other) rest) value)
+                  (lookup (place_cmp place) (filed (placed items (id, Kept seat)) list))
+                ≡ over (if_there place other (pick order none (some (Kept seat)) (lookup (dot_cmp other) rest)) value)
+                    (lookup (place_cmp place) list)
+          by_order Less at =
+              ap (λ it. over (if_there place other it value) (lookup (place_cmp place) (filed (placed items (id, Kept seat)) list)))
+                (none-above dot-total other id rest (inl at) rises.0)
+              ∙ stays (foreign (some other) is (differs Less at refl))
+          by_order Greater at =
+              ap (over (if_there place other (lookup (dot_cmp other) rest) value))
+                (stays (foreign (some other) is (differs Greater at refl)))
+          by_order Equal at =
+              ap (λ it. over (if_there place other it value) (lookup (place_cmp place) (filed (placed items (id, Kept seat)) list)))
+                (none-above dot-total other id rest (inr at) rises.0)
+              ∙ here (value_of (lookup (dot_cmp id) items))
+              ∙ (λ i. let same = sym (dot-exact other id at) i in
+                  over (if_there place same (some (Kept seat)) (value_of (lookup (dot_cmp same) items)))
+                    (lookup (place_cmp place) list))
+
+  pub shown-at : (state : State T) (place : Place)
+      → IsValid state
+      → lookup (place_cmp place) (shown state) ≡ at_place state.items state.seats place (item_of place)
+  shown-at state place is_valid =
+      arranged-at state.items state.clock state.seats [] place is_valid.seats_ascend is_valid.all_fit.1 tt
+      ∙ over-none (at_place state.items state.seats place (item_of place))
+
+  -- What is known of an item that is shown.
+  pub record Stands (state : State T) (place : Place) (id : Dot) (value : T) : Type 0 where
+    pub seat : Written Place
+    pub written : Written T
+    pub seated : lookup (dot_cmp id) state.seats ≡ some (Kept seat)
+    pub at_seat : seat.value ≡ place
+    pub kept : lookup (dot_cmp id) state.items ≡ some (Kept written)
+    pub its_value : written.value ≡ value
+
+  pub stands : (state : State T) (place : Place) (entry : Dot × T)
+      → IsValid state
+      → lookup (place_cmp place) (shown state) ≡ some entry
+      → Stands state place entry.0 entry.1
+  stands state place entry is_valid is = by_name (item_of place) (sym (shown-at state place is_valid) ∙ is)
+    where
+      by_name : (name : Option Dot) → at_place state.items state.seats place name ≡ some entry → Stands state place entry.0 entry.1
+      by_name none is = absurd (grind only is)
+      by_name (some id) is =
+          by_slots (lookup (dot_cmp id) state.seats) (lookup (dot_cmp id) state.items) refl refl is
+        where
+          by_slots : (seat : Option (Slot Place)) (slot : Option (Slot T))
+              → lookup (dot_cmp id) state.seats ≡ seat
+              → lookup (dot_cmp id) state.items ≡ slot
+              → if_there place id seat (value_of slot) ≡ some entry
+              → Stands state place entry.0 entry.1
+          by_slots none _ _ _ is = absurd (grind only is)
+          by_slots (some Removed) _ _ _ is = absurd (grind only is)
+          by_slots (some (Kept _)) none _ _ is = absurd (grind only is)
+          by_slots (some (Kept _)) (some Removed) _ _ is = absurd (grind only is)
+          by_slots (some (Kept seat)) (some (Kept written)) seat_is slot_is is =
+              by_test (is_eq (place_cmp place seat.value)) refl is
+            where
+              by_test : (same : Bool)
+                  → is_eq (place_cmp place seat.value) ≡ same
+                  → cond same (some (id, written.value)) none ≡ some entry
+                  → Stands state place entry.0 entry.1
+              by_test true same is =
+                  let whole : ◌≡◌ {A = Dot × T} (id, written.value) entry = grind only is in
+                  subst (λ (it : Dot × T). Stands state place it.0 it.1) whole (record {
+                    seat = seat; written = written; seated = seat_is; at_seat = sym (is-same place seat.value same);
+                    kept = slot_is; its_value = refl;
+                  })
+              by_test false _ is = absurd (grind only is)

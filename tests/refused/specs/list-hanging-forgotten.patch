@@ -1,0 +1,14 @@
+A new item goes next to the newer neighbour, though the other one hangs there already, so it can land behind both.
+Refused: between-them
+
+--- a/specs/Place.antt
++++ b/specs/Place.antt
+@@ -117,7 +117,7 @@
+ goes_right _ none = true
+ goes_right none (some _) = false
+ goes_right (some low) (some high) =
+-    cond (hangs Right low high) false (cond (hangs Left high low) true (leb (age high) (age low)))
++    leb (age high) (age low)
+ 
+ -- The place of an item that is put between two places. `none` is an end of the list.
+ abbrev pub between : (write item : Dot) → (low high : Option Place) → Place

@@ -2,16 +2,16 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.contracts use cmp-PartialEq-Members
 from Rattle.core.specs.Lemmas.Auto use auto, with_lists
-from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, nat_total
 from Rattle.core.specs.Lemmas.Traits.CmpLists use list_eq_itself, same_if_list_eq
 from Rattle.core.specs.Traits.Cmp use is_eq
 from Rattle.rejoin.contracts use
     list-List-impl-PartialEq-members, list-List-kept_invariants-Hidden, list-List-read-Hidden,
-    list-Seat-impl-PartialEq-members, list-Slot-impl-PartialEq-members, or_set-Dot-impl-PartialEq-members
+    list-Slot-impl-PartialEq-members, or_set-Dot-impl-PartialEq-members, place-impl-PartialEq-for-Place-members
 from Rattle.rejoin.specs.Lemmas.Place use place-exact, place-total
-from Rattle.rejoin.specs.List use Kept, Removed, Seat, Slot
+from Rattle.rejoin.specs.List use Kept, Removed, Slot
 from Rattle.rejoin.specs.OrSet use Dot
-from Rattle.rejoin.specs.Place use Place, place_cmp
+from Rattle.rejoin.specs.Place use Place
 from Rattle.restore.crate.needs use same_lists-returns-goal
 from Rattle.std.specs.Collections.BTree use entry_eq
 from std.Bool use Bool, true, ◌&&◌
@@ -22,9 +22,6 @@ pub ruleset default_tactic = (with_lists)
 -- The comparison goes through the parts that a list keeps, so each kind of part needs that equal means the same.
 same-dot {𝓁} : (x y : Dot) → (or_set-Dot-impl-PartialEq-members {𝓁}).eq x y ≡ true → x ≡ y
 same-dot x y tie = grind
-
-same-seat {𝓁} : (x y : Seat) → (list-Seat-impl-PartialEq-members {𝓁}).eq x y ≡ true → x ≡ y
-same-seat x y tie = grind
 
 same-slot {𝓁} : {T : Type 0} (T-PartialEq : cmp-PartialEq-Members {𝓁} T)
     → ((x y : T) → T-PartialEq.eq x y ≡ true → x ≡ y)
@@ -42,25 +39,30 @@ same_lists-returns g known =
       λ x y tie. g.T-Element.exact x y (grind (auto, g.T-Ord.matches_eq x y)) in
     let same_items : Dot × Slot g.T.Value → Dot × Slot g.T.Value → Bool =
       entry_eq (or_set-Dot-impl-PartialEq-members {𝓁}).eq (list-Slot-impl-PartialEq-members g.T.Value g.T-PartialEq).eq in
-    let same_seats : Place × Seat → Place × Seat → Bool =
-      entry_eq (λ x y. is_eq (place_cmp x y)) (list-Seat-impl-PartialEq-members {𝓁}).eq in
+    let same_seats : Dot × Slot Place → Dot × Slot Place → Bool =
+      entry_eq (or_set-Dot-impl-PartialEq-members {𝓁}).eq
+        (list-Slot-impl-PartialEq-members Place (place-impl-PartialEq-for-Place-members {𝓁})).eq in
     let reads : known.eq.result ≡ _ = known.eq.ensures.value in
     (λ equal.
         let both = sym reads ∙ equal in
+        let clock_is : known.args.one.now.clock ≡ known.args.other.now.clock = grind both in
         let items_are : known.args.one.now.items ≡ known.args.other.now.items =
           same_if_list_eq same_items _ _ (grind both) (λ x y tie. λ i.
             (same-dot {𝓁} x.0 y.0 (grind tie) i, same-slot {𝓁} g.T-PartialEq of_eq x.1 y.1 (grind tie) i)) in
         let seats_are : known.args.one.now.seats ≡ known.args.other.now.seats =
           same_if_list_eq same_seats _ _ (grind both) (λ x y tie. λ i.
-            (place-exact x.0 y.0 (grind tie) i, same-seat {𝓁} x.1 y.1 (grind tie) i)) in
-        λ i. record { items = items_are i; seats = seats_are i },
+            (same-dot {𝓁} x.0 y.0 (grind tie) i,
+              same-slot {𝓁} (place-impl-PartialEq-for-Place-members {𝓁}) (λ one other it. place-exact one other (grind it)) x.1 y.1
+                (grind tie) i)) in
+        λ i. record { clock = clock_is i; items = items_are i; seats = seats_are i },
       λ same.
         let itself : (x : g.T.Value) → g.T-PartialEq.eq x x ≡ true =
           λ x. grind (auto, g.T-Ord.matches_eq x x, equals_itself g.T-Ord.total x) in
         let item_itself : (id : Dot) (slot : Slot g.T.Value) → same_items (id, slot) (id, slot) ≡ true =
           λ id. elim [ Kept written ↦ grind (auto, itself written.value) | Removed ↦ grind ] in
-        let seat_itself : (place : Place) (seat : Seat) → same_seats (place, seat) (place, seat) ≡ true =
-          λ place seat. grind (auto, equals_itself place-total place) in
-        reads ∙ ap (λ it. (list-List-impl-PartialEq-members g.T.Value g.T-PartialEq).eq it known.args.other.now) same
-          ∙ λ i. list_eq_itself same_items known.args.other.now.items (λ it. item_itself it.0 it.1) i
-              && (list_eq_itself same_seats known.args.other.now.seats (λ it. seat_itself it.0 it.1) i && true))
+        let seat_itself : (id : Dot) (slot : Slot Place) → same_seats (id, slot) (id, slot) ≡ true =
+          λ id. elim [ Kept written ↦ grind (auto, equals_itself place-total written.value) | Removed ↦ grind ] in
+        let clock_itself = ap is_eq (equals_itself nat_total known.args.other.now.clock) in
+        reads ∙ ap (λ it. (list-List-impl-PartialEq-members g.T.Value g.T-ExactClone g.T-PartialEq).eq it known.args.other.now) same
+          ∙ λ i. clock_itself i && (list_eq_itself same_items known.args.other.now.items (λ it. item_itself it.0 it.1) i
+              && (list_eq_itself same_seats known.args.other.now.seats (λ it. seat_itself it.0 it.1) i && true)))

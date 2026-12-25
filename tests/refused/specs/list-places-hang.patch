@@ -4,12 +4,12 @@ Refused: in_turns_on_top
 
 --- a/specs/Place.antt
 +++ b/specs/Place.antt
-@@ -152,7 +152,7 @@
- -- The new child is for a state from elsewhere, which can have runs that are newer than its own clock.
- abbrev pub next_to : Side → (run site : ℕ) → (low high : Option Place) → (place other : Place) → Place
- next_to side run site low high place other =
--    if_between low high (some (beside side (new_step side run site) place other)) (child side run site place)
-+    child side run site place
+@@ -99,7 +99,7 @@
+ -- The place cut at the first step that `new` can stand beside as the outer one, with `new` there.
+ abbrev pub turned : Step → Place → Place
+ turned new [] = [ new ]
+-turned new (x ∷ xs) = cond (is_outer new x) [ new ] (x ∷ turned new xs)
++turned new (x ∷ xs) = x ∷ turned new xs
  
- -- The place of a new item between two places that stand next to each other. `none` is an end. A site goes on its own run if
- -- it can. If not, the item goes left of the higher place if that hangs right of the lower, and right of the lower if it
+ -- The same, but only after the place has left the way to `other`. This is as near to the root as a place next to it can be.
+ abbrev pub beside : Step → (place other : Place) → Place

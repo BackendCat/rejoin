@@ -1,0 +1,16 @@
+Children stand by time and then by site, so what two sites put into one gap at once comes out mixed.
+Refused: steps-aside
+
+--- a/specs/Place.antt
++++ b/specs/Place.antt
+@@ -45,7 +45,9 @@
+ 
+ -- Children on one side stand by site, and those of one site by time. So what a site puts there has nothing of others between.
+ abbrev pub outer_cmp : Step → Step → Ordering
+-outer_cmp x y = and_then (dot_cmp x.write y.write) (dot_cmp x.item y.item)
++outer_cmp x y =
++    and_then (dot_cmp (record { site = x.write.count; count = x.write.site }) (record { site = y.write.count; count = y.write.site }))
++      (dot_cmp x.item y.item)
+ 
+ abbrev pub step_cmp : Step → Step → Ordering
+ step_cmp x y = turn_cmp x.side y.side (outer_cmp x y)

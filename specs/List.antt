@@ -1,27 +1,21 @@
--- A list that several sites edit. `items` has the value of each item, and `seats` every place that was ever given out, with
--- the item that was put there and when. An item is shown at its latest seat and nowhere else, so two sites that move one
--- item don't make two of it. An old seat stays, or a site could give out its place again.
-from Prim.Native.Nat use max, suc, zero, ℕ, ◌-◌, ◌^◌
-from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, nat_cmp
+-- A list that several sites edit: two maps from items, to their values and to their places. Each keeps the last write, or that
+-- the item is removed. An item is in one place only, so two sites that move it don't make two of it.
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq
 use Rattle.rejoin.specs.Greatest as greatest
 from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp
 from Rattle.rejoin.specs.OrSet use Dot
-from Rattle.rejoin.specs.Place use Place, between, is_after, place_cmp
+from Rattle.rejoin.specs.Place use Place, Step, between, item_of, place_cmp
 from Rattle.rejoin.specs.Register use Written, written_cmp
-from Rattle.std.specs.Collections.BTree use Ascends, keyed, lookup, put
-from native.Bool use ltb
-from native.List use drop, get_elem?, take
-from std.Bool use Bool, cond, false
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, lookup
+from native.List use drop, get_elem?, length, take
+from std.Bool use cond
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
-pub record Seat : Type 0 where
-  pub time : ℕ
-  pub item : Dot
-
--- What is known of an item. A removal is final: it wins over every value.
+-- What is known of the value or the place of an item. A removal is final: it wins over every write.
 pub data Slot (T : Type 0) : Type 0 where
   Kept : Written T → Slot T
   Removed : Slot T
@@ -31,37 +25,18 @@ abbrev pub Slot-fields : {T : Type 0} → Slot T → (Written T × Unit {0}) ⊎
 Slot-fields (Kept written) = inl (written, tt)
 Slot-fields Removed = inr (inl tt)
 
-abbrev pub Seats : Type 0
-Seats = List (Place × Seat)
-
+-- `clock` is the greatest number that the site has seen. The next edit gets the one after it.
 pub record State (T : Type 0) : Type 0 where
+  pub clock : ℕ
   pub items : List (Dot × Slot T)
-  pub seats : Seats
-
-abbrev pub seat_cmp : Seat → Seat → Ordering
-seat_cmp x y = and_then (nat_cmp x.time y.time) (and_then (dot_cmp x.item y.item) Equal)
+  pub seats : List (Dot × Slot Place)
 
 -- ---- What a reader sees
 
-abbrev pub last_of : Place × ℕ → Option (Place × ℕ) → Place × ℕ
-last_of seat none = seat
-last_of seat (some other) = cond (ltb other.1 seat.1) seat other
-
--- Where an item was put last, and when. Of two seats with one time, the later place counts.
-abbrev pub latest : Dot → Seats → Option (Place × ℕ)
-latest _ [] = none
-latest item (first ∷ rest) =
-    let later = latest item rest in
-    cond (is_eq (dot_cmp item first.1.item)) (some (last_of (first.0, first.1.time) later)) later
-
-abbrev pub is_at : Place → Option (Place × ℕ) → Bool
-is_at _ none = false
-is_at place (some seat) = is_eq (place_cmp seat.0 place)
-
--- What the seats hold, with their places, for those that hold something.
-abbrev pub gathered : {A : Type 0} → (Place × Seat → Option A) → Seats → List (Place × A)
-gathered _ [] = []
-gathered look (first ∷ rest) = put (keyed first.0 (look first)) (gathered look rest)
+-- Puts an entry where its key belongs, in the place of one that is there.
+abbrev pub filed : {A : Type 0} → Option (Place × A) → List (Place × A) → List (Place × A)
+filed none list = list
+filed (some entry) list = altered (place_cmp entry.0) (some entry) (some entry.1) list
 
 mod _ {T : Type 0} where
   abbrev pub value_of : Option (Slot T) → Option T
@@ -69,15 +44,19 @@ mod _ {T : Type 0} where
   value_of (some (Kept written)) = some written.value
   value_of (some Removed) = none
 
-  -- The item in a seat and its value, if this is the item's latest seat and the item was not removed.
-  abbrev pub held : State T → Place × Seat → Option (Dot × T)
-  held state seat =
-      cond (is_at seat.0 (latest seat.1.item state.seats))
-        (keyed seat.1.item (value_of (lookup (dot_cmp seat.1.item) state.items)))
-        none
+  -- An item with its place, if both the place and a value are known.
+  abbrev pub placed : List (Dot × Slot T) → Dot × Slot Place → Option (Place × (Dot × T))
+  placed _ (_, Removed) = none
+  placed items (id, Kept seat) =
+      elim (value_of (lookup (dot_cmp id) items)) [ none ↦ none | some value ↦ some (seat.value, (id, value)) ]
+
+  -- The seats go in one at a time, as in the loop of the code.
+  abbrev pub arranged : List (Dot × Slot T) → List (Dot × Slot Place) → List (Place × (Dot × T)) → List (Place × (Dot × T))
+  arranged _ [] list = list
+  arranged items (first ∷ rest) list = arranged items rest (filed (placed items first) list)
 
   abbrev pub shown : State T → List (Place × (Dot × T))
-  shown state = gathered (held state) state.seats
+  shown state = arranged state.items state.seats []
 
   -- The list: each item with its name.
   abbrev pub entries : State T → List (Dot × T)
@@ -103,77 +82,81 @@ mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
   slot_cmp Removed (Kept _) = Greater
   slot_cmp Removed Removed = Equal
 
+mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
   abbrev pub joined : State T → State T → State T
   joined one other = record {
-    items = greatest.joined dot_cmp slot_cmp one.items other.items;
-    seats = greatest.joined place_cmp seat_cmp one.seats other.seats;
+    clock = max one.clock other.clock;
+    items = greatest.joined dot_cmp (slot_cmp value_cmp) one.items other.items;
+    seats = greatest.joined dot_cmp (slot_cmp place_cmp) one.seats other.seats;
   }
 
-abbrev pub valid : {T : Type 0} → State T → Type 0
-valid state = Ascends dot_cmp state.items × Ascends place_cmp state.seats
+-- ---- What every state obeys: its clock has seen all numbers in it, and each place belongs to its item.
+
+abbrev pub HasSeen : (clock : ℕ) → Step → Type 0
+HasSeen clock step = (step.write.count ≤ clock) × (step.item.count ≤ clock)
+
+abbrev pub ItemFits : {T : Type 0} → (clock : ℕ) → Dot × Slot T → Type 0
+ItemFits clock (id, Kept written) = (id.count ≤ clock) × (written.time ≤ clock)
+ItemFits clock (id, Removed) = id.count ≤ clock
+
+abbrev pub SeatFits : (clock : ℕ) → Dot × Slot Place → Type 0
+SeatFits clock (id, Kept seat) =
+    (id.count ≤ clock) × (seat.time ≤ clock) × Each (HasSeen clock) seat.value × (item_of seat.value ≡ some id)
+SeatFits clock (id, Removed) = id.count ≤ clock
+
+abbrev pub AllFit : {T : Type 0} → (clock : ℕ) → List (Dot × Slot T) → List (Dot × Slot Place) → Type 0
+AllFit clock items seats = Each (ItemFits clock) items × Each (SeatFits clock) seats
+
+pub record IsValid {T : Type 0} (state : State T) : Type 0 where
+  pub items_ascend : Ascends dot_cmp state.items
+  pub seats_ascend : Ascends dot_cmp state.seats
+  pub all_fit : AllFit state.clock state.items state.seats
 
 -- ---- Edits
 
-abbrev pub seats_clock : Seats → ℕ
-seats_clock [] = 0
-seats_clock (first ∷ rest) = max (max first.1.item.count first.1.time) (seats_clock rest)
-
-abbrev pub first_after : Option Place → Seats → Option Place
-first_after _ [] = none
-first_after low (first ∷ rest) = cond (is_after low first.0) (some first.0) (first_after low rest)
-
 mod _ {A : Type 0} where
+  abbrev pub place_at : ℕ → List (Place × A) → Option Place
+  place_at index list = elim (get_elem? list index) [ none ↦ none | some it ↦ some it.0 ]
+
   abbrev pub place_before : ℕ → List (Place × A) → Option Place
   place_before zero _ = none
-  place_before (suc index) list = elim (get_elem? list index) [ none ↦ none | some it ↦ some it.0 ]
+  place_before (suc index) list = place_at index list
 
-  -- The place of an item that is put at `index` of what is shown. Old seats count as neighbours too.
-  abbrev pub new_place : (run site index : ℕ) → List (Place × A) → Seats → Place
-  new_place run site index list seats =
-      let low = place_before index list in between run site low (first_after low seats)
+  abbrev pub new_place : (write item : Dot) → (index : ℕ) → List (Place × A) → Place
+  new_place write item index list = between write item (place_before index list) (place_at index list)
 
   abbrev pub without : ℕ → List A → List A
   without index list = take index list ++ drop (suc index) list
 
 mod _ {T : Type 0} where
-  abbrev pub slot_time : Slot T → ℕ
-  slot_time (Kept written) = written.time
-  slot_time Removed = 0
-
-  abbrev pub items_clock : List (Dot × Slot T) → ℕ
-  items_clock [] = 0
-  items_clock (first ∷ rest) = max (max first.0.count (slot_time first.1)) (items_clock rest)
-
-  -- The greatest number that any edit in the state was given. The next edit gets the one after it.
-  abbrev pub clock : State T → ℕ
-  clock state = max (items_clock state.items) (seats_clock state.seats)
+  -- What is merged with this stays as it is.
+  abbrev pub nothing : State T
+  nothing = record { clock = 0; items = []; seats = [] }
 
   abbrev pub insertion : (site index : ℕ) → T → State T → State T
   insertion site index value state =
-      let next = suc (clock state) in
+      let next = suc state.clock in
       let item : Dot = record { site = site; count = next } in
       record {
+        clock = next;
         items = [ (item, Kept (record { time = next; site = site; value = value })) ];
-        seats = [ (new_place next site index (shown state) state.seats, record { time = next; item = item }) ];
+        seats = [ (item, Kept (record { time = next; site = site; value = new_place item item index (shown state) })) ];
       }
 
   abbrev pub assignment : (site : ℕ) (item : Dot) → T → State T → State T
-  assignment site item value state = record {
-    items = [ (item, Kept (record { time = suc (clock state); site = site; value = value })) ];
-    seats = [];
-  }
+  assignment site item value state =
+      let next = suc state.clock in
+      record { clock = next; items = [ (item, Kept (record { time = next; site = site; value = value })) ]; seats = [] }
 
   abbrev pub movement : (site : ℕ) (item : Dot) (from to : ℕ) → State T → State T
   movement site item from to state =
-      let next = suc (clock state) in
-      record {
-        items = [];
-        seats =
-            [ (new_place next site to (without from (shown state)) state.seats, record { time = next; item = item }) ];
-      }
+      let next = suc state.clock in
+      let place = new_place (record { site = site; count = next }) item to (without from (shown state)) in
+      record { clock = next; items = []; seats = [ (item, Kept (record { time = next; site = site; value = place })) ] }
 
-  abbrev pub removal : Dot → State T
-  removal item = record { items = [ (item, Removed) ]; seats = [] }
+  -- Both the value and the place go, and only the name is left.
+  abbrev pub removal : (item : Dot) → State T → State T
+  removal item state = record { clock = state.clock; items = [ (item, Removed) ]; seats = [ (item, Removed) ] }
 
   -- ---- What an edit does to the list that a reader sees
 
@@ -190,16 +173,45 @@ mod _ {T : Type 0} where
 mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
   -- An edit gives a change, and `after` is what the site's list then reads as.
   pub record Edits (old change new : State T) (after : List (Dot × T)) : Type 0 where
-    pub is_valid : valid change
+    pub is_valid : IsValid change
     pub merges : joined value_cmp old change ≡ new
     pub reads : entries new ≡ after
 
-  -- The item has a name that the old state knows nothing of.
+  -- The new item has a name that the old state knows nothing of.
   pub record Inserts (site index : ℕ) (value : T) (old change new : State T) : Type 0 where
+    pub in_range : index ≤ length (entries old)
+    pub has_number : old.clock < 2 ^ 64 - 1
+    pub gives : change ≡ insertion site index value old
+    pub is_new : lookup (dot_cmp (record { site = site; count = suc old.clock })) old.items ≡ none
+    pub edits :
+      Edits old change new
+        (take index (entries old) ++ (record { site = site; count = suc old.clock }, value) ∷ drop index (entries old))
+
+  pub record Sets (site index : ℕ) (value : T) (old change new : State T) : Type 0 where
+    pub in_range : index < length (entries old)
+    pub has_number : old.clock < 2 ^ 64 - 1
     pub item : Dot
-    pub is_own : item.site ≡ site
-    pub is_new : lookup (dot_cmp item) old.items ≡ none
-    pub edits : Edits old change new (take index (entries old) ++ (item, value) ∷ drop index (entries old))
+    pub is_there : id_at index (entries old) ≡ some item
+    pub gives : change ≡ assignment site item value old
+    pub edits : Edits old change new (reset index value (entries old))
+
+  -- An item that is put where it is stays, and nothing is written.
+  pub record Moves (site from to : ℕ) (old change new : State T) : Type 0 where
+    pub from_in_range : from < length (entries old)
+    pub to_in_range : to < length (entries old)
+    pub item : Dot
+    pub is_there : id_at from (entries old) ≡ some item
+    pub gives :
+      ((from ≡ to) × (change ≡ nothing) × (new ≡ old))
+      ⊎ ((from ≡ to → ⊥) × (old.clock < 2 ^ 64 - 1) × (change ≡ movement site item from to old))
+    pub edits : Edits old change new (moved from to (entries old))
+
+  pub record Removes (index : ℕ) (old change new : State T) : Type 0 where
+    pub in_range : index < length (entries old)
+    pub item : Dot
+    pub is_there : id_at index (entries old) ≡ some item
+    pub gives : change ≡ removal item old
+    pub edits : Edits old change new (without index (entries old))
 
 pub data EditError : Type 0 where
   OutOfRange Overflow : EditError
@@ -210,4 +222,4 @@ EditError-fields Overflow = inr (inl tt)
 
 abbrev pub Refused : {T : Type 0} (is_out : Type 0) → State T → EditError → Type 0
 Refused is_out _ OutOfRange = is_out
-Refused _ state Overflow = clock state ≡ 2 ^ 64 - 1
+Refused _ state Overflow = state.clock ≡ 2 ^ 64 - 1

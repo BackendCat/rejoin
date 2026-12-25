@@ -222,34 +222,24 @@ pub struct ListEdit {
     pub change: List<u8>,
 }
 
-/// Each with its time, if it has one.
+/// Each with its time. A removal has none of its own, but tells the greatest that its site has seen.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum EditKind {
     Insert(u64, u8),
     Set(u64, u8),
     Move(u64),
-    Remove,
+    Remove(u64),
+    /// A move to where the item is.
+    Nothing,
 }
 
-fn is_removed(item: Dot, log: &Vec<Logged<ListEdit>>, seen: &Seen) -> bool {
-    for at in seen.iter() {
-        if log[*at].update.item == item && log[*at].update.kind == EditKind::Remove {
-            return true;
-        }
-    }
-    false
-}
-
-/// The number that the next edit gets. Any edit of an item tells the number of its insert. A removal forgets the value,
-/// and so the time of the last `set`.
+/// The number that the next edit gets.
 fn next_time(log: &Vec<Logged<ListEdit>>, seen: &Seen) -> u64 {
     let mut greatest = 0;
     for at in seen.iter() {
-        let edit = &log[*at].update;
-        greatest = greatest.max(edit.item.count).max(match edit.kind {
-            EditKind::Insert(time, _) | EditKind::Move(time) => time,
-            EditKind::Set(time, _) => if is_removed(edit.item, log, seen) { 0 } else { time },
-            EditKind::Remove => 0,
+        greatest = greatest.max(match log[*at].update.kind {
+            EditKind::Insert(time, _) | EditKind::Set(time, _) | EditKind::Move(time) | EditKind::Remove(time) => time,
+            EditKind::Nothing => 0,
         });
     }
     greatest + 1
@@ -271,29 +261,29 @@ fn value_of(item: Dot, log: &Vec<Logged<ListEdit>>, seen: &Seen) -> Option<u8> {
             }
             EditKind::Set(time, value) => greatest = greatest.max(Some((time, log[*at].by, value))),
             EditKind::Move(_) => is_placed = true,
-            EditKind::Remove => return None,
+            EditKind::Remove(_) => return None,
+            EditKind::Nothing => {}
         }
     }
     if is_placed { greatest.map(|(_, _, value)| value) } else { None }
 }
 
-/// A list of what is seen of one item: its values, and only the last of its places. More than one are the last if
-/// several sites moved it at one time.
+/// A list of what is seen of one item: its values, and the last of its places, by time and then by site.
 fn alone(item: Dot, log: &Vec<Logged<ListEdit>>, seen: &Seen) -> List<u8> {
-    let mut last = 0;
+    let mut last = (0, 0);
     for at in seen.iter() {
-        let edit = &log[*at].update;
+        let Logged { update: edit, by, .. } = &log[*at];
         if let EditKind::Insert(time, _) | EditKind::Move(time) = edit.kind
             && edit.item == item
         {
-            last = last.max(time);
+            last = last.max((time, *by));
         }
     }
     let mut alone = List::new();
     for at in seen.iter() {
-        let edit = &log[*at].update;
+        let Logged { update: edit, by, .. } = &log[*at];
         let counts = match edit.kind {
-            EditKind::Move(time) => time == last,
+            EditKind::Move(time) => (time, *by) == last,
             _ => true,
         };
         if edit.item == item && counts {
@@ -339,10 +329,10 @@ impl Subject for List<u8> {
                 let to = random.below(len) as usize;
                 let moved = plain.remove(index);
                 plain.insert(to, moved);
-                (item, EditKind::Move(time), site.move_to(index, to))
+                (item, if to == index { EditKind::Nothing } else { EditKind::Move(time) }, site.move_to(index, to))
             } else {
                 plain.remove(index);
-                (item, EditKind::Remove, site.remove(index))
+                (item, EditKind::Remove(time - 1), site.remove(index))
             }
         };
         let Ok(change) = change else { panic!() };

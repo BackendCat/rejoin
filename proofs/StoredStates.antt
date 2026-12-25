@@ -1,25 +1,29 @@
 -- Answers to the goals of the states that are read in two parts.
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
 from RattleGenerated.Prelude use ThisTarget
 mod StoredStates ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.rejoin.crate.needs use
     counter-impl-Stored-for-PnCounter-from_bytes-returns-goal,
       counter-impl-Stored-for-PnCounter-from_bytes-returns-in_err-added-goal,
-    list-impl-Stored-for-List-T-from_bytes-returns-goal, list-impl-Stored-for-List-T-from_bytes-returns-in_err-items-goal,
+    list-impl-Stored-for-List-T-from_bytes-returns-goal, list-impl-Stored-for-List-T-from_bytes-returns-in_err-clock-goal,
+    list-impl-Stored-for-List-T-from_bytes-returns-then-not-all_fit-goal,
     or_set-impl-Stored-for-OrSet-T-from_bytes-returns-goal,
       or_set-impl-Stored-for-OrSet-T-from_bytes-returns-in_err-entries-goal
 from Rattle.rejoin.crate.proofs.Sets use derived-is, derived_cmp, each-covered
-from Rattle.rejoin.specs.Lemmas.Exact use IsExact
-from Rattle.rejoin.specs.Counts use Counts
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact, dot_cmp
 use Rattle.rejoin.specs.List as list
+from Rattle.rejoin.specs.List use AllFit, Slot
+from Rattle.rejoin.specs.Place use Place
+from Rattle.rejoin.specs.Counts use Counts
 use Rattle.rejoin.specs.OrSet as or_set
 from Rattle.rejoin.specs.OrSet use Dot
 from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering
 from Rattle.std.specs.Collections.BTree use Ascends
 use Rattle.rejoin.specs.PnCounter as pn_counter
 from Rattle.rejoin.specs.Stored use
-    counts_bytes, counts_fits, entry_bytes, entry_fits, list_state_bytes, list_state_fits, map_bytes, map_fits, or_set_bytes, or_set_fits,
+    counts_bytes, counts_fits, dot_fits, entry_bytes, entry_fits, list_state_bytes, pair_fits, place_fits, slot_fits,
+    map_bytes, map_fits, or_set_bytes, or_set_fits,
     pn_counter_bytes, pn_counter_fits
 from Rattle.std.contracts use
     collections-btree_map-BTreeMap-kept_invariants-Hidden, collections-btree_map-BTreeMap-read-Hidden,
@@ -28,9 +32,6 @@ from Rattle.std.contracts use
 from std.List use List, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
-abbrev ListParts : Type 0 → Type 0
-ListParts T = List (Dot × list.Slot T) × list.Seats
 
 some-none : {A : Type 0} {it : A} → none ≡ some it → ⊥
 some-none is = subst (λ option. elim option [ some _ ↦ ⊥ | none ↦ Unit {0} ]) is tt
@@ -72,33 +73,59 @@ counter-impl-Stored-for-PnCounter-from_bytes-returns known =
           ap some (whole ∙ (λ i. record { added = (same i).0; taken = (same i).1 }));
     }
 
-pub list-impl-Stored-for-List-T-from_bytes-returns-in_err-items {𝓁} :
+mod _ {T : Type 0} where
+  abbrev ListParts : Type 0
+  ListParts = ℕ × (List (Dot × Slot T) × List (Dot × Slot Place))
+
+  abbrev list_of : ListParts → list.State T
+  list_of it = record { clock = it.0; items = it.1.0; seats = it.1.1 }
+
+pub list-impl-Stored-for-List-T-from_bytes-returns-in_err-clock {𝓁} :
     ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
     ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
-    → list-impl-Stored-for-List-T-from_bytes-returns-in_err-items-goal {𝓁}
-list-impl-Stored-for-List-T-from_bytes-returns-in_err-items g known = record {
-  accepts = tt;
-  back = λ state fits is.
-      absurd (some-none (sym known.in_err-items.is
-        ∙ known.untagged-items.ensures.back (state.items, state.seats) fits is));
-}
+    → list-impl-Stored-for-List-T-from_bytes-returns-in_err-clock-goal {𝓁}
+list-impl-Stored-for-List-T-from_bytes-returns-in_err-clock g known =
+    record {
+      accepts = tt;
+      back = λ state fits is.
+          absurd (some-none (sym known.in_err-clock.is
+            ∙ known.untagged-clock.ensures.back (state.clock, (state.items, state.seats)) (fits.0, fits.1) is));
+    }
+
+pub list-impl-Stored-for-List-T-from_bytes-returns-then-not-all_fit {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-impl-Stored-for-List-T-from_bytes-returns-then-not-all_fit-goal {𝓁}
+list-impl-Stored-for-List-T-from_bytes-returns-then-not-all_fit g known =
+    record {
+      accepts = tt;
+      back = λ state fits is.
+          let same = some-same (sym known.in_ok-clock.is
+            ∙ known.untagged-clock.ensures.back (state.clock, (state.items, state.seats)) (fits.0, fits.1) is) in
+          let fit = subst (λ it. AllFit it.0 it.1.0 it.1.1) (sym same) fits.2 in
+          let accepted = known.all_fit.ensures.value.1 fit in
+          absurd (grind only (sym known.if-not-all_fit.is ∙ accepted));
+    }
 
 pub list-impl-Stored-for-List-T-from_bytes-returns {𝓁} :
     ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
     ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
     → list-impl-Stored-for-List-T-from_bytes-returns-goal {𝓁}
 list-impl-Stored-for-List-T-from_bytes-returns g known =
-    let whole : ListParts g.T.Value → list.State g.T.Value = λ it. record { items = it.0; seats = it.1 } in
     let read =
-      subst (Holds (λ it. list_state_fits g.T-Pack.fits (whole it)) (λ it. list_state_bytes g.T-Pack.bytes (whole it))
-        known.args.from.now)
-      known.in_ok-items.is known.untagged-items.ensures.accepts in
+      subst (Holds (λ it. (it.0 < 2 ^ 64)
+            × (map_fits dot_cmp (pair_fits dot_fits (slot_fits g.T-Pack.fits)) it.1.0
+              × map_fits dot_cmp (pair_fits dot_fits (slot_fits place_fits)) it.1.1))
+          (λ it. list_state_bytes g.T-Pack.bytes (list_of it)) known.args.from.now)
+        known.in_ok-clock.is known.untagged-clock.ensures.accepts in
+    let fit = known.all_fit.ensures.value.0 known.if-not-all_fit.is in
     record {
-      accepts = ((read.0.0.0, read.0.1.0), read.0, read.1);
+      accepts = (record { items_ascend = read.0.1.0.0; seats_ascend = read.0.1.1.0; all_fit = fit },
+        (read.0.0, read.0.1, fit), read.1);
       back = λ state fits is.
-          ap (λ it. some (whole it))
-            (some-same (sym known.in_ok-items.is
-              ∙ known.untagged-items.ensures.back (state.items, state.seats) fits is));
+          ap (λ it. some (list_of it))
+            (some-same (sym known.in_ok-clock.is
+              ∙ known.untagged-clock.ensures.back (state.clock, (state.items, state.seats)) (fits.0, fits.1) is));
     }
 
 -- What `from_parts` says of its result.

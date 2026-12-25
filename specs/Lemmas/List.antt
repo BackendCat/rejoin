@@ -1,33 +1,32 @@
 -- What a reader of a list sees after an edit, and that merging lists is a semilattice.
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped, nat_total, then_total, total_on
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped
 from Rattle.core.specs.Traits.Cmp use
-    Equal, Greater, IsTotalOrder, Less, Ordering, and_then, is_eq, is_lt, nat_cmp, reversed
+    Equal, Greater, IsTotalOrder, Less, Ordering, is_eq, is_lt, nat_cmp, reversed
 from Rattle.rejoin.specs.Greatest use better, joined, raised
-from Rattle.rejoin.specs.Lemmas.Entries use each-weaker
-from Rattle.rejoin.specs.Lemmas.Exact use IsExact, both-tie, dot-exact, dot_cmp, nat_exact
+from Rattle.rejoin.specs.Lemmas.Entries use ascends-ext, each-weaker
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact, dot-exact, dot_cmp
 use Rattle.rejoin.specs.Lemmas.Greatest as greatest_lemmas
-from Rattle.rejoin.specs.Lemmas.Place use always-tied, place-exact, place-total
+from Rattle.rejoin.specs.Lemmas.Place use IsBetween, between-them, dot-total, leads-between, place-exact, place-total
 from Rattle.rejoin.specs.Lemmas.Register use written-exact, written-total
-from Rattle.rejoin.specs.Lemmas.Seats use
-    Changes, IsNewAt, apart-from, changed-at, dot-total, in-no-seat, lands, latest-kept, latest-moved, new-at,
-    of-a-seat, seen-alike
+from Rattle.rejoin.specs.Lemmas.Shown use
+    Stands, altered-at, altered-between, around, at_place, each-at, filed-ascends, found-at, if_there, is-same, one-index,
+    same-is, shown-ascends, shown-at, stands, stands-somewhere
 from Rattle.rejoin.specs.List use
-    Kept, Removed, Seat, Seats, Slot, State, assignment, clock, entries, gathered, held, insertion, is_at,
-    items_clock, last_of, latest, moved, movement, place_before, removal, reset, seat_cmp, seats_clock, shown,
-    slot_cmp, slot_time, valid, value_of, without
+    AllFit, Edits, HasSeen, Inserts, IsValid, ItemFits, Kept, Moves, Removed, Removes, SeatFits, Sets, Slot, State,
+    assignment, entries, id_at, insertion, moved, movement, new_place, nothing, place_at, place_before, removal, reset,
+    shown, slot_cmp, value_of, without
 use Rattle.rejoin.specs.List as list
 from Rattle.rejoin.specs.OrSet use Dot
-from Rattle.rejoin.specs.Place use Place, place_cmp
+from Rattle.rejoin.specs.Place use Left, Place, Right, Side, Step, item_of, new_step, place_cmp, way_to
 from Rattle.rejoin.specs.Register use Written
 from Rattle.rejoin.specs.Semilattice use IsSemilattice
-from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
-from Rattle.std.specs.Collections.BTree use Ascends, Each, keyed, lookup, pick, put
-from native.Bool use ltb
-from native.List use drop, get_elem?, length, map-drop, map-take, take
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted, lookup-removed
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, lookup, pick
+from native.List use drop, get_elem?, length, lengths, map-drop, map-take, take
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], map, ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Logic use inl, inr, ◌≢◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -62,172 +61,108 @@ slot-exact _ (Kept _) Removed tie = absurd (grind only tie)
 slot-exact _ Removed (Kept _) tie = absurd (grind only tie)
 slot-exact _ Removed Removed _ = refl
 
-seat-total : IsTotalOrder seat_cmp
-seat-total = then_total (total_on (λ it. it.time) nat_total) (then_total (total_on (λ it. it.item) dot-total) always-tied)
+-- What holds of each entry of two maps holds of each entry of the merged one.
+mod _ {K V : Type 0} {key_cmp : K → K → Ordering} (value_cmp : V → V → Ordering) (exact : IsExact key_cmp)
+    (P : K × V → Type 0) where
+  better-holds : (key : K) (value : V) (items : List (K × V))
+      → Each P items → P (key, value) → P (key, better key_cmp value_cmp (lookup (key_cmp key) items) value)
+  better-holds _ _ [] _ here = here
+  better-holds key value (first ∷ rest) each here =
+      by_order (key_cmp key first.0) refl (better-holds key value rest each.1 here)
+    where
+      by_order : (order : Ordering)
+          → key_cmp key first.0 ≡ order
+          → P (key, better key_cmp value_cmp (lookup (key_cmp key) rest) value)
+          → P (key, better key_cmp value_cmp (pick order none (some first.1) (lookup (key_cmp key) rest)) value)
+      by_order Less _ _ = here
+      by_order Equal tie _ = by_test (is_lt (some (value_cmp value first.1)))
+        where
+          by_test : (loses : Bool) → P (key, cond loses first.1 value)
+          by_test true = subst (λ it. P (it, first.1)) (sym (exact key first.0 tie)) each.0
+          by_test false = here
+      by_order Greater _ later = later
 
-seat-exact : IsExact seat_cmp
-seat-exact x y tie =
-    let (time, rest) = both-tie (nat_cmp x.time y.time) _ tie in
-    let (item, _) = both-tie (dot_cmp x.item y.item) Equal rest in
-    λ i. record { time = nat_exact x.time y.time time i; item = dot-exact x.item y.item item i }
+  altered-holds : (key : K) (value : V) (items : List (K × V))
+      → Each P items → P (key, value) → Each P (altered (key_cmp key) (some (key, value)) (some value) items)
+  altered-holds _ _ [] _ here = (here, tt)
+  altered-holds key value (first ∷ rest) each here =
+      by_order (key_cmp key first.0) refl (altered-holds key value rest each.1 here)
+    where
+      by_order : (order : Ordering)
+          → key_cmp key first.0 ≡ order
+          → Each P (altered (key_cmp key) (some (key, value)) (some value) rest)
+          → Each P (pick order ((key, value) ∷ first ∷ rest) ((first.0, value) ∷ rest)
+              (first ∷ altered (key_cmp key) (some (key, value)) (some value) rest))
+      by_order Less _ _ = (here, each)
+      by_order Equal tie _ = (subst (λ it. P (it, value)) (exact key first.0 tie) here, each.1)
+      by_order Greater _ later = (each.0, later)
+
+  joined-holds : (one other : List (K × V)) → Each P one → Each P other → Each P (joined key_cmp value_cmp one other)
+  joined-holds _ [] each _ = each
+  joined-holds one (entry ∷ rest) each others =
+      joined-holds (raised key_cmp value_cmp entry.0 entry.1 one) rest
+        (altered-holds entry.0 (better key_cmp value_cmp (lookup (key_cmp entry.0) one) entry.1) one each
+          (better-holds entry.0 entry.1 one each others.0))
+        others.1
+
+item-later : {T : Type 0} (clock later : ℕ) → clock ≤ later → (it : Dot × Slot T) → ItemFits clock it → ItemFits later it
+item-later _ _ less (_, Kept _) fits = (omega (less, fits.0), omega (less, fits.1))
+item-later _ _ less (_, Removed) fits = omega (less, fits)
+
+step-later : (clock later : ℕ) → clock ≤ later → (it : Step) → HasSeen clock it → HasSeen later it
+step-later _ _ less _ fits = (omega (less, fits.0), omega (less, fits.1))
+
+seat-later : (clock later : ℕ) → clock ≤ later → (it : Dot × Slot Place) → SeatFits clock it → SeatFits later it
+seat-later clock later less (_, Kept seat) fits =
+    (omega (less, fits.0), omega (less, fits.1), each-weaker (step-later clock later less) seat.value fits.2, fits.3)
+seat-later _ _ less (_, Removed) fits = omega (less, fits)
+
+max-left : (x y : ℕ) → x ≤ max x y
+max-left x y = omega
+
+max-right : (x y : ℕ) → y ≤ max x y
+max-right x y = omega
 
 mod _ {T : Type 0} {cmp : T → T → Ordering} (order : IsTotalOrder cmp) (exact : IsExact cmp) where
   items-laws : IsSemilattice (Ascends dot_cmp) (joined dot_cmp (slot_cmp cmp))
   items-laws = greatest_lemmas.laws dot-total dot-exact (slot-total order) (slot-exact exact)
 
-  seats-laws : IsSemilattice (Ascends place_cmp) (joined place_cmp seat_cmp)
-  seats-laws = greatest_lemmas.laws place-total place-exact seat-total seat-exact
+  seats-laws : IsSemilattice (Ascends dot_cmp) (joined dot_cmp (slot_cmp place_cmp))
+  seats-laws = greatest_lemmas.laws dot-total dot-exact (slot-total place-total) (slot-exact place-exact)
 
-  pub laws : IsSemilattice valid (list.joined cmp)
+  pub laws : IsSemilattice (IsValid {T = T}) (list.joined cmp)
   laws = record {
     closed = λ x y vx vy.
-        (items-laws.closed x.items y.items vx.0 vy.0, seats-laws.closed x.seats y.seats vx.1 vy.1);
+        let clock = max x.clock y.clock in
+        let less : x.clock ≤ clock = max-left x.clock y.clock in
+        let less_too : y.clock ≤ clock = max-right x.clock y.clock in
+        record {
+          items_ascend = items-laws.closed x.items y.items vx.items_ascend vy.items_ascend;
+          seats_ascend = seats-laws.closed x.seats y.seats vx.seats_ascend vy.seats_ascend;
+          all_fit =
+            (joined-holds (slot_cmp cmp) dot-exact (ItemFits clock) x.items y.items
+                (each-weaker (item-later x.clock clock less) x.items vx.all_fit.0)
+                (each-weaker (item-later y.clock clock less_too) y.items vy.all_fit.0),
+              joined-holds (slot_cmp place_cmp) dot-exact (SeatFits clock) x.seats y.seats
+                (each-weaker (seat-later x.clock clock less) x.seats vx.all_fit.1)
+                (each-weaker (seat-later y.clock clock less_too) y.seats vy.all_fit.1));
+        };
     commutes = λ x y vx vy i. record {
-      items = items-laws.commutes x.items y.items vx.0 vy.0 i;
-      seats = seats-laws.commutes x.seats y.seats vx.1 vy.1 i;
+      clock = (let same : max x.clock y.clock ≡ max y.clock x.clock = omega in same) i;
+      items = items-laws.commutes x.items y.items vx.items_ascend vy.items_ascend i;
+      seats = seats-laws.commutes x.seats y.seats vx.seats_ascend vy.seats_ascend i;
     };
     associates = λ x y z vx vy vz i. record {
-      items = items-laws.associates x.items y.items z.items vx.0 vy.0 vz.0 i;
-      seats = seats-laws.associates x.seats y.seats z.seats vx.1 vy.1 vz.1 i;
+      clock = (let same : max (max x.clock y.clock) z.clock ≡ max x.clock (max y.clock z.clock) = omega in same) i;
+      items = items-laws.associates x.items y.items z.items vx.items_ascend vy.items_ascend vz.items_ascend i;
+      seats = seats-laws.associates x.seats y.seats z.seats vx.seats_ascend vy.seats_ascend vz.seats_ascend i;
     };
     repeats = λ x vx i. record {
-      items = items-laws.repeats x.items vx.0 i;
-      seats = seats-laws.repeats x.seats vx.1 i;
+      clock = (let same : max x.clock x.clock ≡ x.clock = omega in same) i;
+      items = items-laws.repeats x.items vx.items_ascend i;
+      seats = seats-laws.repeats x.seats vx.seats_ascend i;
     };
   }
-
--- ---- The clock
-
-abbrev Early : ℕ → Place × Seat → Type 0
-Early time it = (it.1.time < time) × (it.1.item.count < time)
-
-seats-early : (time : ℕ) (seats : Seats) → seats_clock seats < time → Each (Early time) seats
-seats-early _ [] _ = tt
-seats-early time (first ∷ rest) is = ((omega is, omega is), seats-early time rest (omega is))
-
-abbrev Old : {T : Type 0} → ℕ → Dot × Slot T → Type 0
-Old time it = (slot_time it.1 < time) × (it.0.count < time)
-
-items-old : {T : Type 0} (time : ℕ) (items : List (Dot × Slot T)) → items_clock items < time → Each (Old time) items
-items-old _ [] _ = tt
-items-old time (first ∷ rest) is = ((omega is, omega is), items-old time rest (omega is))
-
-each-both : {A : Type 0} {P Q : A → Type 0} (items : List A) → Each P items → Each Q items → Each (λ it. P it × Q it) items
-each-both [] _ _ = tt
-each-both (_ ∷ rest) ones others = ((ones.0, others.0), each-both rest ones.1 others.1)
-
-each-of : {A : Type 0} {P : A → Type 0} → ((it : A) → P it) → (items : List A) → Each P items
-each-of _ [] = tt
-each-of all (first ∷ rest) = (all first, each-of all rest)
-
-below-own : (item other : Dot) → other.count < item.count → is_eq (dot_cmp item other) ≡ false
-below-own item other less = by_order (dot_cmp item other) refl
-  where
-    by_order : (order : Ordering) → dot_cmp item other ≡ order → is_eq order ≡ false
-    by_order Less _ = refl
-    by_order Equal tie = absurd (let same = dot-exact item other tie in omega (less, ap (λ it. it.count) same))
-    by_order Greater _ = refl
-
-flip-eq : {one other : Dot} → is_eq (dot_cmp one other) ≡ false → is_eq (dot_cmp other one) ≡ false
-flip-eq {one = one} {other = other} is = by_order (dot_cmp one other) refl is
-  where
-    by_order : (order : Ordering) → dot_cmp one other ≡ order → is_eq order ≡ false → is_eq (dot_cmp other one) ≡ false
-    by_order Less at _ = ap is_eq (flipped dot-total {x = one} {y = other} at)
-    by_order Equal _ is = absurd (grind only is)
-    by_order Greater at _ = ap is_eq (flipped dot-total {x = one} {y = other} at)
-
-tie-is : (one other : Dot) (tied : Bool) → is_eq (dot_cmp one other) ≡ tied → (one ≡ other) ⊎ (is_eq (dot_cmp one other) ≡ false)
-tie-is one other false is = inr is
-tie-is one other true is = inl (dot-exact one other (tied (dot_cmp one other) is))
-  where
-    tied : (order : Ordering) → is_eq order ≡ true → order ≡ Equal
-    tied Less is = absurd (grind only is)
-    tied Equal _ = refl
-    tied Greater is = absurd (grind only is)
-
-no-such-item : {V : Type 0} (item : Dot) (items : List (Dot × V))
-    → Each (λ (it : Dot × V). is_eq (dot_cmp item it.0) ≡ false) items
-    → lookup (dot_cmp item) items ≡ none
-no-such-item _ [] _ = refl
-no-such-item item (first ∷ rest) each = by_order (dot_cmp item first.0) each.0 (no-such-item item rest each.1)
-  where
-    by_order : (order : Ordering)
-        → is_eq order ≡ false
-        → lookup (dot_cmp item) rest ≡ none
-        → pick order none (some first.1) (lookup (dot_cmp item) rest) ≡ none
-    by_order Less _ _ = refl
-    by_order Equal is _ = absurd (grind only is)
-    by_order Greater _ later = later
-
--- ---- What a seat holds
-
-mod _ {T : Type 0} where
-  -- What `held` gives, by whether the seat is the latest and by what is known of the item.
-  abbrev pub holds : Place × Seat → Option (Place × ℕ) → Option (Slot T) → Option (Dot × T)
-  holds seat found slot = cond (is_at seat.0 found) (keyed seat.1.item (value_of slot)) none
-
-  held-is : (state : State T) (seat : Place × Seat) (entry : Dot × T)
-      → held state seat ≡ some entry
-      → (seat.1.item ≡ entry.0) × (is_at seat.0 (latest entry.0 state.seats) ≡ true)
-        × (value_of (lookup (dot_cmp entry.0) state.items) ≡ some entry.1)
-  held-is state seat entry is =
-      by_parts (is_at seat.0 (latest seat.1.item state.seats)) (value_of (lookup (dot_cmp seat.1.item) state.items))
-        refl refl is
-    where
-      by_parts : (here : Bool) (value : Option T)
-          → is_at seat.0 (latest seat.1.item state.seats) ≡ here
-          → value_of (lookup (dot_cmp seat.1.item) state.items) ≡ value
-          → cond here (keyed seat.1.item value) none ≡ some entry
-          → (seat.1.item ≡ entry.0) × (is_at seat.0 (latest entry.0 state.seats) ≡ true)
-            × (value_of (lookup (dot_cmp entry.0) state.items) ≡ some entry.1)
-      by_parts false _ _ _ at = absurd (grind only at)
-      by_parts true none _ _ at = absurd (grind only at)
-      by_parts true (some value) here has at =
-          let same : ◌≡◌ {A = Dot × T} (seat.1.item, value) entry = grind only at in
-          let item : seat.1.item ≡ entry.0 = ap (λ (it : Dot × T). it.0) same in
-          (item, subst (λ it. is_at seat.0 (latest it state.seats) ≡ true) item here,
-            subst (λ it. value_of (lookup (dot_cmp it) state.items) ≡ some value) item has
-              ∙ ap (λ (it : Dot × T). some it.1) same)
-
-  -- An entry of what is shown stands at the latest seat of its item.
-  abbrev pub Stands : State T → Place → Dot × T → Type 0
-  Stands state place entry =
-      (is_at place (latest entry.0 state.seats) ≡ true)
-      × (value_of (lookup (dot_cmp entry.0) state.items) ≡ some entry.1)
-
-  pub stands : (state : State T) (index : ℕ) (place : Place) (entry : Dot × T)
-      → get_elem? (shown state) index ≡ some (place, entry)
-      → Stands state place entry
-  stands state index place entry is =
-      of-a-seat (held state) (Stands state) index state.seats place entry
-        (each-of (λ seat entry is. let (_, here, has) = held-is state seat entry is in (here, has)) state.seats) is
-
-  one-place : (place other : Place) (found : Option (Place × ℕ))
-      → is_at place found ≡ true
-      → is_at other found ≡ true
-      → place ≡ other
-  one-place _ _ none is _ = absurd (grind only is)
-  one-place place other (some seat) is is_too =
-      sym (place-exact seat.0 place (tied (place_cmp seat.0 place) is))
-      ∙ place-exact seat.0 other (tied (place_cmp seat.0 other) is_too)
-    where
-      tied : (order : Ordering) → is_eq order ≡ true → order ≡ Equal
-      tied Less is = absurd (grind only is)
-      tied Equal _ = refl
-      tied Greater is = absurd (grind only is)
-
-  -- Another seat of the item holds nothing.
-  elsewhere : (state : State T) (place : Place) (seat : Place × Seat)
-      → is_at place (latest seat.1.item state.seats) ≡ true
-      → seat.0 ≢ place
-      → (slot : Option (Slot T)) → holds seat (latest seat.1.item state.seats) slot ≡ none
-  elsewhere state place seat is apart slot = by_test (is_at seat.0 (latest seat.1.item state.seats)) refl
-    where
-      by_test : (here : Bool)
-          → is_at seat.0 (latest seat.1.item state.seats) ≡ here
-          → cond here (keyed seat.1.item (value_of slot)) none ≡ none
-      by_test true here = absurd (apart (one-place seat.0 place (latest seat.1.item state.seats) here is))
-      by_test false _ = refl
 
 -- ---- What a reader sees after an edit
 
@@ -272,353 +207,693 @@ mapped-at _ [] _ _ is = absurd (grind only is)
 mapped-at part (_ ∷ _) zero _ is = ap (λ it. elim it [ none ↦ none | some it ↦ some (part it) ]) is
 mapped-at part (_ ∷ rest) (suc index) value is = mapped-at part rest index value is
 
-of-lookup : {V : Type 0} (Holds : V → Type 0) (query : Dot → Ordering) (items : List (Dot × V)) (value : V)
-    → Each (λ (it : Dot × V). Holds it.1) items
-    → lookup query items ≡ some value
-    → Holds value
-of-lookup _ _ [] _ _ is = absurd (grind only is)
-of-lookup {V = V} Holds query (first ∷ rest) value each is =
-    by_order (query first.0) is (of-lookup Holds query rest value each.1)
+each-append : {A : Type 0} {P : A → Type 0} (xs ys : List A) → Each P xs → Each P ys → Each P (xs ++ ys)
+each-append [] _ _ later = later
+each-append (_ ∷ xs) ys each later = (each.0, each-append xs ys each.1 later)
+
+each-take : {A : Type 0} {P : A → Type 0} (count : ℕ) (xs : List A) → Each P xs → Each P (take count xs)
+each-take zero _ _ = tt
+each-take (suc _) [] _ = tt
+each-take (suc count) (_ ∷ xs) each = (each.0, each-take count xs each.1)
+
+each-drop : {A : Type 0} {P : A → Type 0} (count : ℕ) (xs : List A) → Each P xs → Each P (drop count xs)
+each-drop zero _ each = each
+each-drop (suc _) [] _ = tt
+each-drop (suc count) (_ ∷ xs) each = each-drop count xs each.1
+
+each-by-index : {A : Type 0} {P : A → Type 0} (xs : List A)
+    → ((index : ℕ) (x : A) → get_elem? xs index ≡ some x → P x)
+    → Each P xs
+each-by-index [] _ = tt
+each-by-index (x ∷ xs) holds = (holds 0 x refl, each-by-index xs λ index. holds (suc index))
+
+pub map-without : {A B : Type 0} (part : A → B) (index : ℕ) (xs : List A)
+    → map part (without index xs) ≡ without index (map part xs)
+map-without part index xs =
+    map-append part (take index xs) (drop (suc index) xs)
+    ∙ (λ i. map-take part index xs i ++ map-drop part (suc index) xs i)
+
+pub moved-nowhere : {T : Type 0} (list : List (Dot × T)) (index : ℕ) → index < length list → moved index index list ≡ list
+moved-nowhere [] _ fits = absurd (omega fits)
+moved-nowhere (_ ∷ _) zero _ = refl
+moved-nowhere (first ∷ rest) (suc index) fits = ap (λ it. first ∷ it) (moved-nowhere rest index (omega fits))
+
+-- A name with a number past the clock is in no map.
+unseen : {V : Type 0} (clock : ℕ) (id : Dot) (items : List (Dot × V))
+    → clock < id.count
+    → Each (λ (it : Dot × V). it.0.count ≤ clock) items
+    → lookup (dot_cmp id) items ≡ none
+unseen _ _ [] _ _ = refl
+unseen clock id (first ∷ rest) past each = by_order (dot_cmp id first.0) refl (unseen clock id rest past each.1)
   where
     by_order : (order : Ordering)
-        → pick order none (some first.1) (lookup query rest) ≡ some value
-        → (lookup query rest ≡ some value → Holds value)
-        → Holds value
-    by_order Less at _ = absurd (grind only at)
-    by_order Equal at _ = let same : first.1 ≡ value = grind only at in subst Holds same each.0
-    by_order Greater at later = later at
+        → dot_cmp id first.0 ≡ order
+        → lookup (dot_cmp id) rest ≡ none
+        → pick order none (some first.1) (lookup (dot_cmp id) rest) ≡ none
+    by_order Less _ _ = refl
+    by_order Equal tie _ =
+        let same : id.count ≡ first.0.count = ap (λ it. it.count) (dot-exact id first.0 tie) in
+        let least = each.0 in absurd (omega (same, past, least))
+    by_order Greater _ later = later
 
-mod _ {T : Type 0} {cmp : T → T → Ordering} (order : IsTotalOrder cmp) (exact : IsExact cmp) where
-  abbrev merge : State T → State T → State T
-  merge = list.joined cmp
+item-count : {T : Type 0} (clock : ℕ) (it : Dot × Slot T) → ItemFits clock it → it.0.count ≤ clock
+item-count _ (_, Kept _) fits = fits.0
+item-count _ (_, Removed) fits = fits
 
-  -- The value that one more slot of an item leaves for each.
-  find-raised : (state : State T) (item sought : Dot) (slot : Slot T)
-      → valid state
+seat-count : (clock : ℕ) (it : Dot × Slot Place) → SeatFits clock it → it.0.count ≤ clock
+seat-count _ (_, Kept _) fits = fits.0
+seat-count _ (_, Removed) fits = fits
+
+-- What a map has for a name obeys what all its entries do.
+of-lookup : {V : Type 0} (P : Dot × V → Type 0) (id : Dot) (items : List (Dot × V)) (value : V)
+    → Each P items
+    → lookup (dot_cmp id) items ≡ some value
+    → P (id, value)
+of-lookup _ _ [] _ _ is = absurd (grind only is)
+of-lookup {V = V} P id (first ∷ rest) value each is =
+    by_order (dot_cmp id first.0) refl is (of-lookup P id rest value each.1)
+  where
+    by_order : (order : Ordering)
+        → dot_cmp id first.0 ≡ order
+        → pick order none (some first.1) (lookup (dot_cmp id) rest) ≡ some value
+        → (lookup (dot_cmp id) rest ≡ some value → P (id, value))
+        → P (id, value)
+    by_order Less _ at _ = absurd (grind only at)
+    by_order Equal tie at _ =
+        let same : first.1 ≡ value = grind only at in subst P (λ i. (sym (dot-exact id first.0 tie) i, same i)) each.0
+    by_order Greater _ at later = later at
+
+removal-wins : {T : Type 0} (cmp : T → T → Ordering) (known : Option (Slot T))
+    → better dot_cmp (slot_cmp cmp) known Removed ≡ Removed
+removal-wins _ none = refl
+removal-wins _ (some (Kept _)) = refl
+removal-wins _ (some Removed) = refl
+
+later-wins : {T : Type 0} (cmp : T → T → Ordering) (old new : Written T)
+    → old.time < new.time
+    → better dot_cmp (slot_cmp cmp) (some (Kept old)) (Kept new) ≡ Kept new
+later-wins _ old new later =
+    let after : nat_cmp new.time old.time ≡ Greater = grind (later) in
+    rw after
+
+mod _ {T : Type 0} (state : State T) (is_valid : IsValid state) where
+  -- Everything that is shown stands on steps that the clock has seen.
+  shown-fits : Each (λ (it : Place × (Dot × T)). Each (HasSeen state.clock) it.0) (shown state)
+  shown-fits =
+      each-by-index (shown state) λ index it is.
+        let found = stands state it.0 it.1 is_valid (found-at (shown state) index it.0 it.1 (shown-ascends state) is) in
+        let fits = of-lookup (SeatFits state.clock) it.1.0 state.seats (Kept found.seat) is_valid.all_fit.1 found.seated in
+        subst (λ it. Each (HasSeen state.clock) it) found.at_seat fits.2
+
+  -- Of the places of an item, the list shows nothing but at the one that it has.
+  nowhere-else : (id : Dot) (place : Place)
+      → item_of place ≡ some id
+      → ((seat : Written Place) → lookup (dot_cmp id) state.seats ≡ some (Kept seat) → is_eq (place_cmp place seat.value) ≡ false)
+      → lookup (place_cmp place) (shown state) ≡ none
+  nowhere-else id place is differs =
+      shown-at state place is_valid ∙ ap (at_place state.items state.seats place) is
+      ∙ by_seat (lookup (dot_cmp id) state.seats) refl (value_of (lookup (dot_cmp id) state.items))
+    where
+      by_seat : (seat : Option (Slot Place))
+          → lookup (dot_cmp id) state.seats ≡ seat
+          → (value : Option T)
+          → if_there place id seat value ≡ none
+      by_seat none _ _ = refl
+      by_seat (some Removed) _ _ = refl
+      by_seat (some (Kept _)) _ none = refl
+      by_seat (some (Kept seat)) is (some value) = ap (λ it. cond it (some (id, value)) none) (differs seat is)
+
+  -- A state in which nothing but one item differs shows what the old one does at all places but those of the item.
+  one-item : (id : Dot) (new : State T) (list : List (Place × (Dot × T)))
+      → IsValid new
+      → ((other : Dot) → is_eq (dot_cmp other id) ≡ false
+        → (lookup (dot_cmp other) new.items ≡ lookup (dot_cmp other) state.items)
+          × (lookup (dot_cmp other) new.seats ≡ lookup (dot_cmp other) state.seats))
+      → Ascends place_cmp list
+      → ((place : Place) → item_of place ≡ some id
+        → lookup (place_cmp place) list ≡ at_place new.items new.seats place (some id))
+      → ((place : Place) → item_of place ≢ some id → lookup (place_cmp place) list ≡ lookup (place_cmp place) (shown state))
+      → shown new ≡ list
+  one-item id new list new_valid others rises at_own elsewhere =
+      ascends-ext place-total place-exact (shown new) list (shown-ascends new) rises λ place.
+        shown-at new place new_valid ∙ by_name place (item_of place) refl
+    where
+      by_name : (place : Place) (name : Option Dot)
+          → item_of place ≡ name
+          → at_place new.items new.seats place name ≡ lookup (place_cmp place) list
+      by_name place none is =
+          sym (elsewhere place (λ same. absurd (grind only (sym is ∙ same)))
+            ∙ shown-at state place is_valid ∙ ap (at_place state.items state.seats place) is)
+      by_name place (some other) is = by_test (is_eq (dot_cmp other id)) refl
+        where
+          by_test : (same : Bool)
+              → is_eq (dot_cmp other id) ≡ same
+              → at_place new.items new.seats place (some other) ≡ lookup (place_cmp place) list
+          by_test true tie =
+              let one : other ≡ id = dot-exact other id (by_order (dot_cmp other id) tie) in
+              ap (λ it. at_place new.items new.seats place (some it)) one ∙ sym (at_own place (is ∙ ap some one))
+            where
+              by_order : (order : Ordering) → is_eq order ≡ true → order ≡ Equal
+              by_order Less is = absurd (grind only is)
+              by_order Equal _ = refl
+              by_order Greater is = absurd (grind only is)
+          by_test false apart =
+              (λ i. if_there place other ((others other apart).1 i) (value_of ((others other apart).0 i)))
+              ∙ sym (elsewhere place (λ same.
+                    let one : other ≡ id = grind only (sym is ∙ same) in
+                    absurd (grind only (sym apart ∙ ap (λ it. is_eq (dot_cmp it id)) one ∙ ap is_eq (equals_itself dot-total id))))
+                  ∙ shown-at state place is_valid ∙ ap (at_place state.items state.seats place) is)
+
+way-at : {A : Type 0} (P : Step → Type 0) (list : List (Place × A)) (index : ℕ)
+    → Each (λ (it : Place × A). Each P it.0) list
+    → Each P (way_to (place_at index list))
+way-at _ [] _ _ = tt
+way-at _ (_ ∷ _) zero each = each.0
+way-at P (_ ∷ rest) (suc index) each = way-at P rest index each.1
+
+way-before : {A : Type 0} (P : Step → Type 0) (list : List (Place × A)) (index : ℕ)
+    → Each (λ (it : Place × A). Each P it.0) list
+    → Each P (way_to (place_before index list))
+way-before _ _ zero _ = tt
+way-before P list (suc index) each = way-at P list index each
+
+-- A list without what stands at an index is in order too, and shows nothing at that place.
+abbrev gone : {A : Type 0} → Place → List (Place × A) → List (Place × A)
+gone place list = altered (place_cmp place) none none list
+
+gone-is : {A : Type 0} (list : List (Place × A)) (index : ℕ) (place : Place) (was : A)
+    → Ascends place_cmp list
+    → get_elem? list index ≡ some (place, was)
+    → gone place list ≡ without index list
+gone-is list index place was = altered-at list index place was none none
+
+without-ascends : {A : Type 0} (list : List (Place × A)) (index : ℕ)
+    → Ascends place_cmp list → Ascends place_cmp (without index list)
+without-ascends [] zero _ = tt
+without-ascends [] (suc _) _ = tt
+without-ascends (_ ∷ _) zero rises = rises.1
+without-ascends (_ ∷ rest) (suc index) rises =
+    (each-append (take index rest) (drop (suc index) rest) (each-take index rest rises.0) (each-drop (suc index) rest rises.0),
+      without-ascends rest index rises.1)
+
+-- The item that has a name at an index of the list, with its place and value.
+named : {T : Type 0} (all : List (Place × (Dot × T))) (index : ℕ) (id : Dot)
+    → id_at index (map (λ it. it.1) all) ≡ some id
+    → (place : Place) × (was : T) × (get_elem? all index ≡ some (place, (id, was)))
+named [] _ _ is = absurd (grind only is)
+named {T = T} (first ∷ _) zero id is =
+    let same : first.1.0 ≡ id = grind only is in
+    (first.0, first.1.1, λ i. some (first.0, (same i, first.1.1)))
+named (_ ∷ rest) (suc index) id is = named rest index id is
+
+pub name-there : {T : Type 0} (list : List (Dot × T)) (index : ℕ)
+    → index < length list → (id : Dot) × (id_at index list ≡ some id)
+name-there [] _ fits = absurd (omega fits)
+name-there (first ∷ _) zero _ = (first.0, refl)
+name-there (_ ∷ rest) (suc index) fits = name-there rest index (omega fits)
+
+-- What an item at an index of the list is known by.
+pub record At {T : Type 0} (state : State T) (index : ℕ) (id : Dot) : Type 0 where
+  pub place : Place
+  pub was : T
+  pub there : get_elem? (shown state) index ≡ some (place, (id, was))
+  pub known : Stands state place id was
+  pub names : item_of place ≡ some id
+  pub counted : id.count ≤ state.clock
+  pub in_range : index < length (entries state)
+
+length-at : {A : Type 0} (list : List A) (index : ℕ) (value : A) → get_elem? list index ≡ some value → index < length list
+length-at [] _ _ is = absurd (grind only is)
+length-at (_ ∷ _) zero _ _ = omega
+length-at (_ ∷ rest) (suc index) value is = let less = length-at rest index value is in omega less
+
+mod _ {T : Type 0} {cmp : T → T → Ordering} (order : IsTotalOrder cmp) (exact : IsExact cmp) (state : State T)
+    (is_valid : IsValid state) where
+  pub at-name : (index : ℕ) (id : Dot) → id_at index (entries state) ≡ some id → At state index id
+  at-name index id is =
+      let (place, was, there) = named (shown state) index id is in
+      let found = stands state place (id, was) is_valid
+        (found-at (shown state) index place (id, was) (shown-ascends state) there) in
+      let fits = of-lookup (SeatFits state.clock) id state.seats (Kept found.seat) is_valid.all_fit.1 found.seated in
+      record {
+        place = place; was = was; there = there; known = found;
+        names = ap item_of (sym found.at_seat) ∙ fits.3;
+        counted = fits.0;
+        in_range = subst (λ it. index < it) (sym (map-length (λ it. it.1) (shown state)))
+            (length-at (shown state) index (place, (id, was)) there);
+      }
+
+  abbrev merged : State T → State T
+  merged change = list.joined cmp state change
+
+  merged-valid : (change : State T) → IsValid change → IsValid (merged change)
+  merged-valid change = (laws order exact).closed state change is_valid
+
+  find-item : (item sought : Dot) (slot : Slot T)
       → lookup (dot_cmp sought) (raised dot_cmp (slot_cmp cmp) item slot state.items)
         ≡ cond (is_eq (dot_cmp sought item)) (some (better dot_cmp (slot_cmp cmp) (lookup (dot_cmp item) state.items) slot))
             (lookup (dot_cmp sought) state.items)
-  find-raised state item sought slot is_valid =
+  find-item item sought slot =
       lookup-inserted dot-total item (better dot_cmp (slot_cmp cmp) (lookup (dot_cmp item) state.items) slot) sought
-        state.items is_valid.0
+        state.items is_valid.items_ascend
 
-  pub inserts : (site index : ℕ) (value : T) (state : State T)
-      → valid state
+  find-seat : (item sought : Dot) (slot : Slot Place)
+      → lookup (dot_cmp sought) (raised dot_cmp (slot_cmp place_cmp) item slot state.seats)
+        ≡ cond (is_eq (dot_cmp sought item))
+            (some (better dot_cmp (slot_cmp place_cmp) (lookup (dot_cmp item) state.seats) slot))
+            (lookup (dot_cmp sought) state.seats)
+  find-seat item sought slot =
+      lookup-inserted dot-total item (better dot_cmp (slot_cmp place_cmp) (lookup (dot_cmp item) state.seats) slot) sought
+        state.seats is_valid.seats_ascend
+
+  own-item : (item : Dot) (slot : Slot T)
+      → lookup (dot_cmp item) (raised dot_cmp (slot_cmp cmp) item slot state.items)
+        ≡ some (better dot_cmp (slot_cmp cmp) (lookup (dot_cmp item) state.items) slot)
+  own-item item slot =
+      find-item item item slot
+      ∙ ap (λ it. cond it (some (better dot_cmp (slot_cmp cmp) (lookup (dot_cmp item) state.items) slot))
+          (lookup (dot_cmp item) state.items)) (ap is_eq (equals_itself dot-total item))
+
+  own-seat : (item : Dot) (slot : Slot Place)
+      → lookup (dot_cmp item) (raised dot_cmp (slot_cmp place_cmp) item slot state.seats)
+        ≡ some (better dot_cmp (slot_cmp place_cmp) (lookup (dot_cmp item) state.seats) slot)
+  own-seat item slot =
+      find-seat item item slot
+      ∙ ap (λ it. cond it (some (better dot_cmp (slot_cmp place_cmp) (lookup (dot_cmp item) state.seats) slot))
+          (lookup (dot_cmp item) state.seats)) (ap is_eq (equals_itself dot-total item))
+
+  other-item : (item sought : Dot) (slot : Slot T) → is_eq (dot_cmp sought item) ≡ false
+      → lookup (dot_cmp sought) (raised dot_cmp (slot_cmp cmp) item slot state.items) ≡ lookup (dot_cmp sought) state.items
+  other-item item sought slot apart =
+      find-item item sought slot
+      ∙ ap (λ it. cond it (some (better dot_cmp (slot_cmp cmp) (lookup (dot_cmp item) state.items) slot))
+          (lookup (dot_cmp sought) state.items)) apart
+
+  other-seat : (item sought : Dot) (slot : Slot Place) → is_eq (dot_cmp sought item) ≡ false
+      → lookup (dot_cmp sought) (raised dot_cmp (slot_cmp place_cmp) item slot state.seats) ≡ lookup (dot_cmp sought) state.seats
+  other-seat item sought slot apart =
+      find-seat item sought slot
+      ∙ ap (λ it. cond it (some (better dot_cmp (slot_cmp place_cmp) (lookup (dot_cmp item) state.seats) slot))
+          (lookup (dot_cmp sought) state.seats)) apart
+
+  -- Places of two items differ.
+  foreign : (place own : Place) (id : Dot) → item_of own ≡ some id → item_of place ≢ some id → is_eq (place_cmp place own) ≡ false
+  foreign place own id is differs = by_test (is_eq (place_cmp place own)) refl
+    where
+      by_test : (same : Bool) → is_eq (place_cmp place own) ≡ same → same ≡ false
+      by_test true same = absurd (differs (ap item_of (is-same place own same) ∙ is))
+      by_test false _ = refl
+
+  -- The place of the item that goes in at an index of a list that stands on known steps.
+  mod _ {A : Type 0} (list : List (Place × A)) (rises : Ascends place_cmp list)
+      (fits : Each (λ (it : Place × A). Each (HasSeen state.clock) it.0) list) (site : ℕ) (item : Dot)
+      (counted : item.count ≤ suc state.clock) (index : ℕ) (in_range : index ≤ length list) where
+    abbrev write : Dot
+    write = record { site = site; count = suc state.clock }
+
+    new-stands : IsBetween (place_before index list) (new_place write item index list) (place_at index list)
+    new-stands = between-them write item (place_before index list) (place_at index list) (around list index rises in_range)
+
+    new-leads : (item_of (new_place write item index list) ≡ some item)
+        × Each (HasSeen (suc state.clock)) (new_place write item index list)
+    new-leads =
+        let next = suc state.clock in
+        let known : next ≤ next = omega in
+        let weaker = λ (way : Place) (each : Each (HasSeen state.clock) way).
+            each-weaker (step-later state.clock next (let more : state.clock ≤ suc state.clock = omega in more)) way each in
+        leads-between (HasSeen next) item write (place_before index list) (place_at index list)
+          (λ _. (known, counted))
+          (weaker (way_to (place_before index list)) (way-before (HasSeen state.clock) list index fits))
+          (weaker (way_to (place_at index list)) (way-at (HasSeen state.clock) list index fits))
+
+    goes-in : (value : A)
+        → let place = new_place write item index list in
+          altered (place_cmp place) (some (place, value)) (some value) list ≡ take index list ++ (place, value) ∷ drop index list
+    goes-in value =
+        altered-between list index (new_place write item index list) value rises in_range new-stands.0 new-stands.1
+
+  pub inserts : (site index : ℕ) (value : T)
       → index ≤ length (entries state)
-      → list.Inserts cmp site index value state (insertion site index value state)
-          (merge state (insertion site index value state))
-  inserts site index value state is_valid fits = record {
-    item = item;
-    is_own = refl;
-    is_new = unknown;
+      → state.clock < 2 ^ 64 - 1
+      → Inserts cmp site index value state (insertion site index value state) (merged (insertion site index value state))
+  inserts site index value in_range has_number = record {
+    in_range = in_range; has_number = has_number; gives = refl; is_new = no_item;
     edits = record {
-      is_valid = ((tt, tt), (tt, tt));
-      merges = refl;
-      reads = ap (map λ it. it.1) seen ∙ entries-parts index (shown state) [ (place, (item, value)) ];
+      is_valid = change_valid; merges = refl;
+      reads = ap (map (λ it. it.1)) seen ∙ entries-parts index all [ (place, (item, value)) ];
     };
   }
     where
       next : ℕ
-      next = suc (clock state)
+      next = suc state.clock
 
       item : Dot
       item = record { site = site; count = next }
 
-      unknown : lookup (dot_cmp item) state.items ≡ none
-      unknown =
-          no-such-item item state.items
-            (each-weaker (λ it old. below-own item it.0 old.1) state.items (items-old next state.items omega))
+      all : List (Place × (Dot × T))
+      all = shown state
+
+      fits : index ≤ length all
+      fits = subst (λ it. index ≤ it) (map-length (λ it. it.1) all) in_range
+
+      known : item.count ≤ next
+      known = let same : suc state.clock ≤ suc state.clock = omega in same
+
+      past : state.clock < item.count
+      past = let less : state.clock < suc state.clock = omega in less
 
       place : Place
-      place = list.new_place next site index (shown state) state.seats
+      place = new_place item item index all
 
-      seat : Seat
-      seat = record { time = next; item = item }
+      leads : (item_of place ≡ some item) × Each (HasSeen next) place
+      leads = new-leads all (shown-ascends state) (shown-fits state is_valid) site item known index fits
 
-      low : Option Place
-      low = place_before index (shown state)
+      change : State T
+      change = insertion site index value state
 
-      is_new_at : IsNewAt place low state.seats
-      is_new_at = new-at next site low state.seats
+      change_valid : IsValid change
+      change_valid = record {
+        items_ascend = (tt, tt); seats_ascend = (tt, tt);
+        all_fit = (((known, known), tt), ((known, known, leads.1, leads.0), tt));
+      }
 
-      new : State T
-      new = merge state (insertion site index value state)
+      no_item : lookup (dot_cmp item) state.items ≡ none
+      no_item = unseen state.clock item state.items past (each-weaker (item-count state.clock) state.items is_valid.all_fit.0)
 
-      early : Each (Early next) state.seats
-      early = seats-early next state.seats omega
+      no_seat : lookup (dot_cmp item) state.seats ≡ none
+      no_seat = unseen state.clock item state.seats past (each-weaker (seat-count state.clock) state.seats is_valid.all_fit.1)
 
-      others : (it : Place × Seat) → is_eq (dot_cmp it.1.item item) ≡ false
-          → holds it (latest it.1.item new.seats) (lookup (dot_cmp it.1.item) new.items) ≡ held state it
-      others it apart =
-          let slot : lookup (dot_cmp it.1.item) new.items ≡ lookup (dot_cmp it.1.item) state.items =
-            find-raised state item it.1.item (Kept (record { time = next; site = site; value = value })) is_valid
-            ∙ ap (λ same. cond same (some (better dot_cmp (slot_cmp cmp) (lookup (dot_cmp item) state.items)
-                (Kept (record { time = next; site = site; value = value })))) (lookup (dot_cmp it.1.item) state.items)) apart in
-          λ i. holds it (latest-kept place seat low state.seats is_new_at it.1.item apart i) (slot i)
+      written : Slot T
+      written = Kept (record { time = next; site = site; value = value })
 
-      here : held new (place, record { time = next; item = item }) ≡ some (item, value)
-      here =
-          let slot : lookup (dot_cmp item) new.items ≡ some (Kept (record { time = next; site = site; value = value })) =
-            find-raised state item item (Kept (record { time = next; site = site; value = value })) is_valid
-            ∙ ap (λ same. cond same (some (better dot_cmp (slot_cmp cmp) (lookup (dot_cmp item) state.items)
-                (Kept (record { time = next; site = site; value = value })))) (lookup (dot_cmp item) state.items))
-                (ap is_eq (equals_itself dot-total item))
-            ∙ ap (λ it. some (better dot_cmp (slot_cmp cmp) it (Kept (record { time = next; site = site; value = value })))) unknown in
-          let earlier = each-weaker (λ _ it. it.0) state.seats early in
-          (λ i. holds (place, seat) (latest-moved place seat low state.seats is_new_at earlier i) (slot i))
-          ∙ ap (λ it. cond it (some (item, value)) none) (ap is_eq (equals_itself place-total place))
+      seat : Slot Place
+      seat = Kept (record { time = next; site = site; value = place })
 
-      seen : shown new ≡ take index (shown state) ++ (place, (item, value)) ∷ drop index (shown state)
+      put : List (Place × (Dot × T))
+      put = altered (place_cmp place) (some (place, (item, value))) (some (item, value)) all
+
+      find : (sought : Place)
+          → lookup (place_cmp sought) put
+            ≡ cond (is_eq (place_cmp sought place)) (some (item, value)) (lookup (place_cmp sought) all)
+      find sought = lookup-inserted place-total place (item, value) sought all (shown-ascends state)
+
+      at_own : (sought : Place)
+          → item_of sought ≡ some item
+          → lookup (place_cmp sought) put ≡ at_place (merged change).items (merged change).seats sought (some item)
+      at_own sought is =
+          find sought
+          ∙ ap (cond (is_eq (place_cmp sought place)) (some (item, value)))
+              (nowhere-else state is_valid item sought is (λ _ seated. absurd (grind only (sym no_seat ∙ seated))))
+          ∙ sym (λ i. if_there sought item
+              ((own-seat item seat ∙ ap (λ it. some (better dot_cmp (slot_cmp place_cmp) it seat)) no_seat) i)
+              (value_of ((own-item item written ∙ ap (λ it. some (better dot_cmp (slot_cmp cmp) it written)) no_item) i)))
+
+      seen : shown (merged change) ≡ take index all ++ (place, (item, value)) ∷ drop index all
       seen =
-          lands (held new) next site index seat (item, value) state.seats (shown state)
-            (seen-alike (held new) (held state) state.seats
-              (each-weaker (λ it early. others it (flip-eq {one = item} {other = it.1.item} (below-own item it.1.item early.1))) state.seats early))
-            is_valid.1 (subst (λ it. index ≤ it) (map-length (λ it. it.1) (shown state)) fits) here
+          one-item state is_valid item (merged change) put (merged-valid change change_valid)
+            (λ other apart. (other-item item other written apart, other-seat item other seat apart))
+            (filed-ascends (some (place, (item, value))) all (shown-ascends state))
+            at_own
+            (λ sought differs.
+              find sought ∙ ap (λ it. cond it (some (item, value)) (lookup (place_cmp sought) all))
+                (foreign sought place item leads.0 differs))
+          ∙ goes-in all (shown-ascends state) (shown-fits state is_valid) site item known index fits (item, value)
 
-  -- ---- An edit of what is known of an item that is shown
+  -- What is found at a place of an item that the list shows at `at.place`.
+  shows-only : {index : ℕ} {id : Dot} (at : At state index id) (sought : Place)
+      → item_of sought ≡ some id
+      → is_eq (place_cmp sought at.place) ≡ false
+      → lookup (place_cmp sought) (shown state) ≡ none
+  shows-only {id = id} at sought is apart =
+      nowhere-else state is_valid id sought is λ seat seated.
+        let same : at.known.seat ≡ seat = grind only (sym at.known.seated ∙ seated) in
+        ap (λ it. is_eq (place_cmp sought it)) (ap (λ it. it.value) (sym same) ∙ at.known.at_seat) ∙ apart
 
-  mod _ (state : State T) (is_valid : valid state) (index : ℕ) (place : Place) (item : Dot) (was : T)
-      (at : get_elem? (shown state) index ≡ some (place, (item, was))) where
-    is_there : is_at place (latest item state.seats) ≡ true
-    is_there = (stands state index place (item, was) at).0
+  written-before : {index : ℕ} {id : Dot} (at : At state index id)
+      → (at.known.seat.time ≤ state.clock) × (at.known.written.time ≤ state.clock)
+  written-before {id = id} at =
+      ((of-lookup (SeatFits state.clock) id state.seats (Kept at.known.seat) is_valid.all_fit.1 at.known.seated).1,
+        (of-lookup (ItemFits state.clock) id state.items (Kept at.known.written) is_valid.all_fit.0 at.known.kept).1)
 
-    known : value_of (lookup (dot_cmp item) state.items) ≡ some was
-    known = (stands state index place (item, was) at).1
+  pub sets : (site index : ℕ) (value : T) (id : Dot)
+      → id_at index (entries state) ≡ some id
+      → state.clock < 2 ^ 64 - 1
+      → Sets cmp site index value state (assignment site id value state) (merged (assignment site id value state))
+  sets site index value id is has_number = record {
+    in_range = at.in_range; has_number = has_number; item = id; is_there = is; gives = refl;
+    edits = record {
+      is_valid = change_valid; merges = refl;
+      reads = ap (map (λ it. it.1)) seen ∙ reads_as;
+    };
+  }
+    where
+      at : At state index id
+      at = at-name index id is
 
-    abbrev with_slot : Slot T → State T
-    with_slot slot = merge state (record { items = [ (item, slot) ]; seats = [] })
+      all : List (Place × (Dot × T))
+      all = shown state
 
-    abbrev best : Slot T → Slot T
-    best slot = better dot_cmp (slot_cmp cmp) (lookup (dot_cmp item) state.items) slot
+      change : State T
+      change = assignment site id value state
 
-    slot-changes : (slot : Slot T) (seat : Place × Seat)
-        → Changes (held state) (held (with_slot slot)) place (item, was) (keyed item (value_of (some (best slot)))) seat
-    slot-changes slot seat = (λ apart. by_tie apart (tie-is seat.1.item item _ refl), here)
+      new : Written T
+      new = record { time = suc state.clock; site = site; value = value }
+
+      change_valid : IsValid change
+      change_valid =
+          let counted = at.counted in
+          record {
+            items_ascend = (tt, tt); seats_ascend = tt;
+            all_fit = (((omega counted, let same : suc state.clock ≤ suc state.clock = omega in same), tt), tt);
+          }
+
+      put : List (Place × (Dot × T))
+      put = altered (place_cmp at.place) (some (at.place, (id, value))) (some (id, value)) all
+
+      find : (sought : Place)
+          → lookup (place_cmp sought) put
+            ≡ cond (is_eq (place_cmp sought at.place)) (some (id, value)) (lookup (place_cmp sought) all)
+      find sought = lookup-inserted place-total at.place (id, value) sought all (shown-ascends state)
+
+      new_item : lookup (dot_cmp id) (merged change).items ≡ some (Kept new)
+      new_item =
+          own-item id (Kept new)
+          ∙ ap (λ it. some (better dot_cmp (slot_cmp cmp) it (Kept new))) at.known.kept
+          ∙ ap some (later-wins cmp at.known.written new (let before = (written-before at).1 in omega before))
+
+      at_own : (sought : Place)
+          → item_of sought ≡ some id
+          → lookup (place_cmp sought) put ≡ at_place (merged change).items (merged change).seats sought (some id)
+      at_own sought is =
+          find sought ∙ by_test (is_eq (place_cmp sought at.place)) refl
+          ∙ (λ i. cond (is_eq (place_cmp sought (sym at.known.at_seat i))) (some (id, value)) none)
+          ∙ sym (λ i. if_there sought id (at.known.seated i) (value_of (new_item i)))
+        where
+          by_test : (same : Bool)
+              → is_eq (place_cmp sought at.place) ≡ same
+              → cond same (some (id, value)) (lookup (place_cmp sought) all) ≡ cond same (some (id, value)) none
+          by_test true _ = refl
+          by_test false apart = shows-only at sought is apart
+
+      seen : shown (merged change) ≡ take index all ++ (at.place, (id, value)) ∷ drop (suc index) all
+      seen =
+          one-item state is_valid id (merged change) put (merged-valid change change_valid)
+            (λ other apart. (other-item id other (Kept new) apart, refl))
+            (filed-ascends (some (at.place, (id, value))) all (shown-ascends state))
+            at_own
+            (λ sought differs.
+              find sought ∙ ap (λ it. cond it (some (id, value)) (lookup (place_cmp sought) all))
+                (foreign sought at.place id at.names differs))
+          ∙ altered-at all index at.place (id, at.was) (some (at.place, (id, value))) (some (id, value)) (shown-ascends state)
+              at.there
+
+      reads_as : map (λ it. it.1) (take index all ++ (at.place, (id, value)) ∷ drop (suc index) all)
+          ≡ reset index value (entries state)
+      reads_as =
+          map-append (λ it. it.1) (take index all) ((at.place, (id, value)) ∷ drop (suc index) all)
+          ∙ (λ i. map-take (λ it. it.1) index all i ++ (id, value) ∷ map-drop (λ it. it.1) (suc index) all i)
+          ∙ sym (reset-is index value at.was id (entries state) (mapped-at (λ it. it.1) all index (at.place, (id, at.was)) at.there))
+
+  -- Taking out the place of an item.
+  mod _ {index : ℕ} {id : Dot} (at : At state index id) where
+    abbrev left_over : List (Place × (Dot × T))
+    left_over = gone at.place (shown state)
+
+    find-left : (sought : Place)
+        → lookup (place_cmp sought) left_over
+          ≡ cond (is_eq (place_cmp sought at.place)) none (lookup (place_cmp sought) (shown state))
+    find-left sought = lookup-removed place-total at.place sought (shown state) (shown-ascends state)
+
+    left-is : left_over ≡ without index (shown state)
+    left-is = gone-is (shown state) index at.place (id, at.was) (shown-ascends state) at.there
+
+    left-ascends : Ascends place_cmp left_over
+    left-ascends = subst (Ascends place_cmp) (sym left-is) (without-ascends (shown state) index (shown-ascends state))
+
+    left-own : (sought : Place) → item_of sought ≡ some id → lookup (place_cmp sought) left_over ≡ none
+    left-own sought is = find-left sought ∙ by_test (is_eq (place_cmp sought at.place)) refl
       where
-        by_tie : seat.0 ≢ place
-            → (seat.1.item ≡ item) ⊎ (is_eq (dot_cmp seat.1.item item) ≡ false)
-            → held (with_slot slot) seat ≡ held state seat
-        by_tie apart (inl same) =
-            let at_place : is_at place (latest seat.1.item state.seats) ≡ true =
-              subst (λ it. is_at place (latest it state.seats) ≡ true) (sym same) is_there in
-            elsewhere state place seat at_place apart _ ∙ sym (elsewhere state place seat at_place apart _)
-        by_tie _ (inr other) =
-            ap (holds seat (latest seat.1.item state.seats))
-              (find-raised state item seat.1.item slot is_valid
-                ∙ ap (λ it. cond it (some (best slot)) (lookup (dot_cmp seat.1.item) state.items)) other)
+        by_test : (same : Bool)
+            → is_eq (place_cmp sought at.place) ≡ same
+            → cond same none (lookup (place_cmp sought) (shown state)) ≡ none
+        by_test true _ = refl
+        by_test false apart = shows-only at sought is apart
 
-        here : held state seat ≡ some (item, was) → seat.0 ≡ place
-            → held (with_slot slot) seat ≡ keyed item (value_of (some (best slot)))
-        here is _ =
-            let (same, stays, _) = held-is state seat (item, was) is in
-            (λ i. cond (is_at seat.0 (latest (same i) state.seats))
-              (keyed (same i) (value_of (lookup (dot_cmp (same i)) (with_slot slot).items))) none)
-            ∙ (λ i. cond (stays i) (keyed item (value_of (now i))) none)
-          where
-            now : lookup (dot_cmp item) (with_slot slot).items ≡ some (best slot)
-            now =
-                find-raised state item item slot is_valid
-                ∙ ap (λ it. cond it (some (best slot)) (lookup (dot_cmp item) state.items))
-                    (ap is_eq (equals_itself dot-total item))
+    left-others : (sought : Place) → item_of sought ≢ some id
+        → lookup (place_cmp sought) left_over ≡ lookup (place_cmp sought) (shown state)
+    left-others sought differs =
+        find-left sought
+        ∙ ap (λ it. cond it none (lookup (place_cmp sought) (shown state))) (foreign sought at.place id at.names differs)
 
-    slot-shown : (slot : Slot T)
-        → shown (with_slot slot)
-          ≡ take index (shown state)
-            ++ put (keyed place (keyed item (value_of (some (best slot))))) (drop (suc index) (shown state))
-    slot-shown slot =
-        changed-at (held state) (held (with_slot slot)) index place (item, was)
-          (keyed item (value_of (some (best slot)))) state.seats is_valid.1 at (each-of (slot-changes slot) state.seats)
+  pub removes : (index : ℕ) (id : Dot)
+      → id_at index (entries state) ≡ some id
+      → Removes cmp index state (removal id state) (merged (removal id state))
+  removes index id is = record {
+    in_range = at.in_range; item = id; is_there = is; gives = refl;
+    edits = record {
+      is_valid = change_valid; merges = refl;
+      reads = ap (map (λ it. it.1)) (seen ∙ left-is at) ∙ map-without (λ it. it.1) index (shown state);
+    };
+  }
+    where
+      at : At state index id
+      at = at-name index id is
 
-    pub sets : (site : ℕ) (value : T)
-        → list.Edits cmp state (assignment site item value state) (merge state (assignment site item value state))
-            (reset index value (entries state))
-    sets site value = record {
-      is_valid = ((tt, tt), tt);
-      merges = refl;
-      reads =
-          ap (map λ it. it.1) (slot-shown slot
-            ∙ ap (λ it. take index (shown state) ++ put (keyed place (keyed item (value_of (some it)))) (drop (suc index) (shown state)))
-                (newest (lookup (dot_cmp item) state.items) refl))
-          ∙ map-append (λ it. it.1) (take index (shown state)) ((place, (item, value)) ∷ drop (suc index) (shown state))
-          ∙ (λ i. map-take (λ it. it.1) index (shown state) i ++ (item, value) ∷ map-drop (λ it. it.1) (suc index) (shown state) i)
-          ∙ sym (reset-is index value was item (entries state) (mapped-at (λ it. it.1) (shown state) index (place, (item, was)) at));
-    }
-      where
-        slot : Slot T
-        slot = Kept (record { time = suc (clock state); site = site; value = value })
+      change : State T
+      change = removal id state
 
-        newest : (found : Option (Slot T))
-            → lookup (dot_cmp item) state.items ≡ found
-            → better dot_cmp (slot_cmp cmp) found slot ≡ slot
-        newest none _ = refl
-        newest (some Removed) is = absurd (grind only (known, ap value_of is))
-        newest (some (Kept written)) is =
-            let old : written.time < suc (clock state) =
-              of-lookup (λ it. slot_time it < suc (clock state)) (dot_cmp item) state.items (Kept written)
-                (each-weaker (λ _ it. it.0) state.items (items-old (suc (clock state)) state.items omega)) is in
-            let later : nat_cmp (suc (clock state)) written.time ≡ Greater = grind only old in
-            ap (λ it. cond (is_lt (some (and_then it
-                (and_then (nat_cmp site written.site) (cmp value written.value))))) (Kept written) slot) later
+      change_valid : IsValid change
+      change_valid = record {
+        items_ascend = (tt, tt); seats_ascend = (tt, tt); all_fit = ((at.counted, tt), (at.counted, tt));
+      }
 
-    pub removes : list.Edits cmp state (removal item) (merge state (removal item)) (without index (entries state))
-    removes = record {
-      is_valid = ((tt, tt), tt);
-      merges = refl;
-      reads =
-          ap (map λ it. it.1) (slot-shown Removed
-            ∙ ap (λ it. take index (shown state) ++ put (keyed place (keyed item (value_of (some it)))) (drop (suc index) (shown state)))
-                (wins (lookup (dot_cmp item) state.items)))
-          ∙ map-append (λ it. it.1) (take index (shown state)) (drop (suc index) (shown state))
-          ∙ (λ i. map-take (λ it. it.1) index (shown state) i ++ map-drop (λ it. it.1) (suc index) (shown state) i);
-    }
-      where
-        wins : (found : Option (Slot T)) → better dot_cmp (slot_cmp cmp) found Removed ≡ Removed
-        wins none = refl
-        wins (some (Kept _)) = refl
-        wins (some Removed) = refl
+      seen : shown (merged change) ≡ left_over at
+      seen =
+          one-item state is_valid id (merged change) (left_over at) (merged-valid change change_valid)
+            (λ other apart. (other-item id other Removed apart, other-seat id other Removed apart))
+            (left-ascends at)
+            (λ sought is.
+              left-own at sought is
+              ∙ sym (ap (λ it. if_there sought id it (value_of (lookup (dot_cmp id) (merged change).items)))
+                  (own-seat id Removed ∙ ap some (removal-wins place_cmp (lookup (dot_cmp id) state.seats)))))
+            (left-others at)
 
-    -- ---- A move
+  pub moves : (site from to : ℕ) (id : Dot)
+      → id_at from (entries state) ≡ some id
+      → to < length (entries state)
+      → (from ≡ to → ⊥)
+      → state.clock < 2 ^ 64 - 1
+      → Moves cmp site from to state (movement site id from to state) (merged (movement site id from to state))
+  moves site from to id is to_fits differs has_number = record {
+    from_in_range = at.in_range; to_in_range = to_fits; item = id; is_there = is;
+    gives = inr (differs, has_number, refl);
+    edits = record {
+      is_valid = change_valid; merges = refl;
+      reads = ap (map (λ it. it.1)) seen ∙ entries-parts to others [ (place, (id, at.was)) ] ∙ reads_as;
+    };
+  }
+    where
+      at : At state from id
+      at = at-name from id is
 
-    pub moves : (site to : ℕ)
-        → to ≤ length (without index (entries state))
-        → list.Edits cmp state (movement site item index to state) (merge state (movement site item index to state))
-            (moved index to (entries state))
-    moves site to fits = record {
-      is_valid = (tt, (tt, tt));
-      merges = refl;
-      reads =
-          ap (map λ it. it.1) seen
-          ∙ entries-parts to others [ (new, (item, was)) ]
-          ∙ (λ i. take to (others-are i) ++ (item, was) ∷ drop to (others-are i))
-          ∙ ap (λ it. take to (without index (entries state)) ++ (it ++ drop to (without index (entries state))))
-              (sym (ap (take 1) (at-index (entries state) index (item, was)
-                (mapped-at (λ it. it.1) (shown state) index (place, (item, was)) at))));
-    }
-      where
-        next : ℕ
-        next = suc (clock state)
+      others : List (Place × (Dot × T))
+      others = without from (shown state)
 
-        others : List (Place × (Dot × T))
-        others = without index (shown state)
+      others_ascend : Ascends place_cmp others
+      others_ascend = without-ascends (shown state) from (shown-ascends state)
 
-        others-are : map (λ it. it.1) others ≡ without index (entries state)
-        others-are =
-            map-append (λ it. it.1) (take index (shown state)) (drop (suc index) (shown state))
-            ∙ (λ i. map-take (λ it. it.1) index (shown state) i ++ map-drop (λ it. it.1) (suc index) (shown state) i)
+      others_fit : Each (λ (it : Place × (Dot × T)). Each (HasSeen state.clock) it.0) others
+      others_fit =
+          let each = shown-fits state is_valid in
+          each-append (take from (shown state)) (drop (suc from) (shown state))
+            (each-take from (shown state) each) (each-drop (suc from) (shown state) each)
 
-        new : Place
-        new = list.new_place next site to others state.seats
+      fits : to ≤ length others
+      fits =
+          let from_fits : from < length (shown state) = subst (λ it. from < it) (map-length (λ it. it.1) (shown state)) at.in_range in
+          let all_fit : to < length (shown state) = subst (λ it. to < it) (map-length (λ it. it.1) (shown state)) to_fits in
+          grind (lengths, from_fits, all_fit)
 
-        seat : Seat
-        seat = record { time = next; item = item }
+      place : Place
+      place = new_place (record { site = site; count = suc state.clock }) id to others
 
-        low : Option Place
-        low = place_before to others
+      known : id.count ≤ suc state.clock
+      known = let counted = at.counted in omega counted
 
-        is_new_at : IsNewAt new low state.seats
-        is_new_at = new-at next site low state.seats
+      leads : (item_of place ≡ some id) × Each (HasSeen (suc state.clock)) place
+      leads = new-leads others others_ascend others_fit site id known to fits
 
-        after : State T
-        after = merge state (movement site item index to state)
+      change : State T
+      change = movement site id from to state
 
-        is_last : latest item after.seats ≡ some (new, next)
-        is_last =
-            latest-moved new seat low state.seats is_new_at
-              (each-weaker (λ _ it. it.0) state.seats (seats-early next state.seats omega))
+      change_valid : IsValid change
+      change_valid = record {
+        items_ascend = tt; seats_ascend = (tt, tt);
+        all_fit = (tt, ((known, (let same : suc state.clock ≤ suc state.clock = omega in same), leads.1, leads.0), tt));
+      }
 
-        leaves : (it : Place × Seat)
-            → is_eq (place_cmp new it.0) ≡ false
-            → it.1.item ≡ item
-            → held after it ≡ none
-        leaves it apart same =
-            ap (λ found. holds it found (lookup (dot_cmp it.1.item) state.items))
-              (ap (λ it. latest it after.seats) same ∙ is_last)
-            ∙ ap (λ here. cond here (keyed it.1.item (value_of (lookup (dot_cmp it.1.item) state.items))) none) apart
+      seat : Written Place
+      seat = record { time = suc state.clock; site = site; value = place }
 
-        changes : (it : Place × Seat)
-            → is_eq (place_cmp new it.0) ≡ false
-            → Changes (held state) (held after) place (item, was) none it
-        changes it apart =
-            (λ elsewhere_ is. by_tie elsewhere_ (tie-is it.1.item item _ refl) is,
-              λ is _. leaves it apart (let (same, _, _) = held-is state it (item, was) is in same))
-          where
-            by_tie : it.0 ≢ place
-                → (it.1.item ≡ item) ⊎ (is_eq (dot_cmp it.1.item item) ≡ false)
-                → held after it ≡ held state it
-            by_tie not_there (inl same) =
-                leaves it apart same
-                ∙ sym (elsewhere state place it
-                    (subst (λ it. is_at place (latest it state.seats) ≡ true) (sym same) is_there) not_there _)
-            by_tie _ (inr other) =
-                ap (λ found. holds it found (lookup (dot_cmp it.1.item) state.items))
-                  (latest-kept new seat low state.seats is_new_at it.1.item other)
+      new_seat : lookup (dot_cmp id) (merged change).seats ≡ some (Kept seat)
+      new_seat =
+          own-seat id (Kept seat)
+          ∙ ap (λ it. some (better dot_cmp (slot_cmp place_cmp) it (Kept seat))) at.known.seated
+          ∙ ap some (later-wins place_cmp at.known.seat seat (let before = (written-before at).0 in omega before))
 
-        gone : gathered (held after) state.seats ≡ others
-        gone =
-            changed-at (held state) (held after) index place (item, was) none state.seats is_valid.1 at
-              (each-weaker changes state.seats (in-no-seat new low state.seats is_valid.1 is_new_at))
+      put : List (Place × (Dot × T))
+      put = altered (place_cmp place) (some (place, (id, at.was))) (some (id, at.was)) (left_over at)
 
-        here : held after (new, seat) ≡ some (item, was)
-        here =
-            (λ i. holds (new, seat) (is_last i) (lookup (dot_cmp item) state.items))
-            ∙ (λ i. cond (is_eq (equals_itself place-total new i)) (keyed item (known i)) none)
+      find : (sought : Place)
+          → lookup (place_cmp sought) put
+            ≡ cond (is_eq (place_cmp sought place)) (some (id, at.was)) (lookup (place_cmp sought) (left_over at))
+      find sought = lookup-inserted place-total place (id, at.was) sought (left_over at) (left-ascends at)
 
-        seen : shown after ≡ take to others ++ (new, (item, was)) ∷ drop to others
-        seen =
-            lands (held after) next site to seat (item, was) state.seats others gone is_valid.1
-              (subst (λ it. to ≤ it) (sym (ap length others-are) ∙ map-length (λ it. it.1) others) fits) here
+      seen : shown (merged change) ≡ take to others ++ (place, (id, at.was)) ∷ drop to others
+      seen =
+          one-item state is_valid id (merged change) put (merged-valid change change_valid)
+            (λ other apart. (refl, other-seat id other (Kept seat) apart))
+            (filed-ascends (some (place, (id, at.was))) (left_over at) (left-ascends at))
+            (λ sought is.
+              find sought
+              ∙ ap (cond (is_eq (place_cmp sought place)) (some (id, at.was))) (left-own at sought is)
+              ∙ (λ i. cond (is_eq (place_cmp sought place)) (some (id, sym at.known.its_value i)) none)
+              ∙ sym (λ i. if_there sought id (new_seat i) (value_of (at.known.kept i))))
+            (λ sought apart.
+              find sought
+              ∙ ap (λ it. cond it (some (id, at.was)) (lookup (place_cmp sought) (left_over at)))
+                  (foreign sought place id leads.0 apart)
+              ∙ left-others at sought apart)
+          ∙ ap (altered (place_cmp place) (some (place, (id, at.was))) (some (id, at.was))) (left-is at)
+          ∙ goes-in others others_ascend others_fit site id known to fits (id, at.was)
+
+      reads_as : take to (map (λ it. it.1) others) ++ (id, at.was) ∷ drop to (map (λ it. it.1) others)
+          ≡ moved from to (entries state)
+      reads_as =
+          (λ i. take to (map-without (λ it. it.1) from (shown state) i)
+            ++ (id, at.was) ∷ drop to (map-without (λ it. it.1) from (shown state) i))
+          ∙ ap (λ it. take to (without from (entries state)) ++ (take 1 it ++ drop to (without from (entries state))))
+              (sym (at-index (entries state) from (id, at.was)
+                (mapped-at (λ it. it.1) (shown state) from (at.place, (id, at.was)) at.there)))
+
+  pub stays-there : (site index : ℕ) (id : Dot)
+      → id_at index (entries state) ≡ some id
+      → Moves cmp site index index state nothing state
+  stays-there site index id is =
+      let at = at-name index id is in
+      record {
+        from_in_range = at.in_range; to_in_range = at.in_range; item = id; is_there = is;
+        gives = inl (refl, refl, refl);
+        edits = record {
+          is_valid = record { items_ascend = tt; seats_ascend = tt; all_fit = (tt, tt) };
+          merges = λ i. record {
+            clock = (let same : max state.clock 0 ≡ state.clock = omega in same) i; items = state.items; seats = state.seats;
+          };
+          reads = sym (moved-nowhere (entries state) index at.in_range);
+        };
+      }
 
 -- ---- Whatever was merged, an item is shown once, and it is shown if it lives
-
-each-at : {A : Type 0} {P : A → Type 0} (list : List A) (index : ℕ) (value : A)
-    → Each P list
-    → get_elem? list index ≡ some value
-    → P value
-each-at [] _ _ _ is = absurd (grind only is)
-each-at {P = P} (first ∷ _) zero value each is = let same : first ≡ value = grind only is in subst P same each.0
-each-at {P = P} (_ ∷ rest) (suc index) value each is = each-at {P = P} rest index value each.1 is
-
-each-gathered : {A : Type 0} {P : Place → Type 0} (look : Place × Seat → Option A) (seats : Seats)
-    → Each (λ (it : Place × Seat). P it.0) seats
-    → Each (λ (it : Place × A). P it.0) (gathered look seats)
-each-gathered _ [] _ = tt
-each-gathered {A = A} {P = P} look (first ∷ rest) each = by_look (look first) (each-gathered {P = P} look rest each.1)
-  where
-    by_look : (found : Option A)
-        → Each (λ (it : Place × A). P it.0) (gathered look rest)
-        → Each (λ (it : Place × A). P it.0) (put (keyed first.0 found) (gathered look rest))
-    by_look none later = later
-    by_look (some _) later = (each.0, later)
-
-gathered-ascends : {A : Type 0} (look : Place × Seat → Option A) (seats : Seats)
-    → Ascends place_cmp seats
-    → Ascends place_cmp (gathered look seats)
-gathered-ascends _ [] _ = tt
-gathered-ascends {A = A} look (first ∷ rest) rises = by_look (look first) (gathered-ascends look rest rises.1)
-  where
-    by_look : (found : Option A)
-        → Ascends place_cmp (gathered look rest)
-        → Ascends place_cmp (put (keyed first.0 found) (gathered look rest))
-    by_look none later = later
-    by_look (some _) later =
-        (each-gathered {P = λ it. place_cmp first.0 it ≡ Less} look rest rises.0, later)
-
-one-index : {A : Type 0} (list : List (Place × A)) (index other : ℕ) (one two : Place × A)
-    → Ascends place_cmp list
-    → get_elem? list index ≡ some one
-    → get_elem? list other ≡ some two
-    → one.0 ≡ two.0
-    → index ≡ other
-one-index [] _ _ _ _ _ is _ _ = absurd (grind only is)
-one-index (_ ∷ _) zero zero _ _ _ _ _ _ = refl
-one-index (first ∷ rest) zero (suc other) one two rises is is_too same =
-    let here : first ≡ one = grind only is in
-    absurd (apart-from first.0 two.0 (each-at rest other two rises.0 is_too) (ap (λ it. it.0) here ∙ same))
-one-index (first ∷ rest) (suc index) zero one two rises is is_too same =
-    let here : first ≡ two = grind only is_too in
-    absurd (apart-from first.0 one.0 (each-at rest index one rises.0 is) (ap (λ it. it.0) here ∙ sym same))
-one-index (_ ∷ rest) (suc index) (suc other) one two rises is is_too same =
-    ap suc (one-index rest index other one two rises.1 is is_too same)
 
 unmapped : {A B : Type 0} (part : A → B) (list : List A) (index : ℕ) (value : B)
     → get_elem? (map part list) index ≡ some value
@@ -629,7 +904,7 @@ unmapped part (_ ∷ rest) (suc index) value is = unmapped part rest index value
 
 -- An item is shown once, however many sites moved it.
 pub shown-once : {T : Type 0} (state : State T) (index other : ℕ) (one two : Dot × T)
-    → valid state
+    → IsValid state
     → get_elem? (entries state) index ≡ some one
     → get_elem? (entries state) other ≡ some two
     → one.0 ≡ two.0
@@ -637,147 +912,55 @@ pub shown-once : {T : Type 0} (state : State T) (index other : ℕ) (one two : D
 shown-once {T = T} state index other one two is_valid is is_too same =
     let (first, at, first_is) = unmapped (λ it. it.1) (shown state) index one is in
     let (second, at_too, second_is) = unmapped (λ it. it.1) (shown state) other two is_too in
-    let here = (stands state index first.0 first.1 at).0 in
-    let there = (stands state other second.0 second.1 at_too).0 in
+    let rises = shown-ascends state in
+    let here = stands state first.0 first.1 is_valid (found-at (shown state) index first.0 first.1 rises at) in
+    let there = stands state second.0 second.1 is_valid (found-at (shown state) other second.0 second.1 rises at_too) in
     let item : first.1.0 ≡ second.1.0 = ap (λ it. it.0) first_is ∙ same ∙ sym (ap (λ it. it.0) second_is) in
-    one-index (shown state) index other first second (gathered-ascends (held state) state.seats is_valid.1) at at_too
-      (one-place {T = T} first.0 second.0 (latest second.1.0 state.seats)
-        (subst (λ it. is_at first.0 (latest it state.seats) ≡ true) item here) there)
+    let seat : here.seat ≡ there.seat =
+      let both : some (Kept here.seat) ≡ some (Kept there.seat) =
+        sym here.seated ∙ ap (λ it. lookup (dot_cmp it) state.seats) item ∙ there.seated in
+      grind only both in
+    one-index (shown state) index other first second rises at at_too
+      (sym here.at_seat ∙ ap (λ it. it.value) seat ∙ there.at_seat)
 
--- The latest seat of an item is one of the seats.
-abbrev Latest : Dot → Seats → Type 0
-Latest item seats =
-    (index : ℕ) × (seat : Place × Seat) × (get_elem? seats index ≡ some seat) × (seat.1.item ≡ item)
-    × (latest item seats ≡ some (seat.0, seat.1.time))
-
-latest-or-none : (item : Dot) (seats : Seats) → Latest item seats ⊎ (latest item seats ≡ none)
-latest-or-none _ [] = inr refl
-latest-or-none item (first ∷ rest) = by_tie (tie-is item first.1.item _ refl) (latest-or-none item rest)
-  where
-    here : Option (Place × ℕ) → Option (Place × ℕ)
-    here later = cond (is_eq (dot_cmp item first.1.item)) (some (last_of (first.0, first.1.time) later)) later
-
-    by_test : (earlier : Bool) (index : ℕ) (seat : Place × Seat)
-        → ltb seat.1.time first.1.time ≡ earlier
-        → get_elem? rest index ≡ some seat
-        → item ≡ first.1.item
-        → seat.1.item ≡ item
-        → latest item rest ≡ some (seat.0, seat.1.time)
-        → here (latest item rest) ≡ some (last_of (first.0, first.1.time) (latest item rest))
-        → Latest item (first ∷ rest)
-    by_test true _ seat less _ same _ is counts =
-        (0, first, refl, sym same,
-          counts ∙ ap (λ it. some (last_of (first.0, first.1.time) it)) is
-          ∙ ap (λ it. some (cond {A = Place × ℕ} it (first.0, first.1.time) (seat.0, seat.1.time))) less)
-    by_test false index seat less at _ of_item is counts =
-        (suc index, seat, at, of_item,
-          counts ∙ ap (λ it. some (last_of (first.0, first.1.time) it)) is
-          ∙ ap (λ it. some (cond {A = Place × ℕ} it (first.0, first.1.time) (seat.0, seat.1.time))) less)
-
-    by_tie : (item ≡ first.1.item) ⊎ (is_eq (dot_cmp item first.1.item) ≡ false)
-        → Latest item rest ⊎ (latest item rest ≡ none)
-        → Latest item (first ∷ rest) ⊎ (here (latest item rest) ≡ none)
-    by_tie (inl same) later =
-        let tied : is_eq (dot_cmp item first.1.item) ≡ true =
-          ap (λ it. is_eq (dot_cmp item it)) (sym same) ∙ ap is_eq (equals_itself dot-total item) in
-        let counts : here (latest item rest) ≡ some (last_of (first.0, first.1.time) (latest item rest)) =
-          ap (λ it. cond it (some (last_of (first.0, first.1.time) (latest item rest))) (latest item rest)) tied in
-        elim later [
-          | inl found ↦
-              let (index, seat, at, of_item, is) = found in inl (by_test _ index seat refl at same of_item is counts)
-          | inr is ↦
-              inl (0, first, refl, sym same, counts ∙ ap (λ it. some (last_of (first.0, first.1.time) it)) is)
-        ]
-    by_tie (inr other) later =
-        let passes : here (latest item rest) ≡ latest item rest =
-          ap (λ it. cond it (some (last_of (first.0, first.1.time) (latest item rest))) (latest item rest)) other in
-        elim later [
-          | inl found ↦ let (index, seat, at, of_item, is) = found in inl (suc index, seat, at, of_item, passes ∙ is)
-          | inr is ↦ inr (passes ∙ is)
-        ]
-
-not-none : (item : Dot) (seats : Seats) (index : ℕ) (seat : Place × Seat)
-    → get_elem? seats index ≡ some seat
-    → seat.1.item ≡ item
-    → latest item seats ≢ none
-not-none _ [] _ _ is _ = absurd (grind only is)
-not-none item (first ∷ rest) index seat is same = by_tie (is_eq (dot_cmp item first.1.item)) index refl is λ index is.
-    not-none item rest index seat is same
-  where
-    by_tie : (tied : Bool) (index : ℕ)
-        → is_eq (dot_cmp item first.1.item) ≡ tied
-        → get_elem? (first ∷ rest) index ≡ some seat
-        → ((index : ℕ) → get_elem? rest index ≡ some seat → latest item rest ≢ none)
-        → cond tied (some (last_of (first.0, first.1.time) (latest item rest))) (latest item rest) ≢ none
-    by_tie true _ _ _ _ empty = absurd (grind only empty)
-    by_tie false zero differs at _ _ =
-        let here : first ≡ seat = grind only at in
-        let tied : is_eq (dot_cmp item first.1.item) ≡ true =
-          ap (λ it. is_eq (dot_cmp item it)) (ap (λ it. it.1.item) here ∙ same) ∙ ap is_eq (equals_itself dot-total item) in
-        absurd (grind only (differs, tied))
-    by_tie false (suc index) _ at later empty = later index at empty
-
-gathers : {A : Type 0} (look : Place × Seat → Option A) (seats : Seats) (index : ℕ) (seat : Place × Seat) (value : A)
-    → get_elem? seats index ≡ some seat
-    → look seat ≡ some value
-    → (at : ℕ) × (get_elem? (gathered look seats) at ≡ some (seat.0, value))
-gathers _ [] _ _ _ is _ = absurd (grind only is)
-gathers {A = A} look (first ∷ rest) zero seat value is gives =
-    let same : first ≡ seat = grind only is in
-    (0, ap (λ it. get_elem? (put (keyed first.0 (look it)) (gathered look rest)) 0) same
-      ∙ ap (λ it. get_elem? (put (keyed first.0 it) (gathered look rest)) 0) gives
-      ∙ ap (λ (it : Place × Seat). some (it.0, value)) same)
-gathers {A = A} look (first ∷ rest) (suc index) seat value is gives =
-    by_look (look first) (gathers look rest index seat value is gives)
-  where
-    by_look : (found : Option A)
-        → (at : ℕ) × (get_elem? (gathered look rest) at ≡ some (seat.0, value))
-        → (at : ℕ) × (get_elem? (put (keyed first.0 found) (gathered look rest)) at ≡ some (seat.0, value))
-    by_look none found = found
-    by_look (some _) (at, found) = (suc at, found)
-
--- An item that was put somewhere and not removed is shown.
-pub living-is-shown : {T : Type 0} (state : State T) (index : ℕ) (seat : Place × Seat) (written : Written T)
-    → get_elem? state.seats index ≡ some seat
-    → lookup (dot_cmp seat.1.item) state.items ≡ some (Kept written)
-    → (at : ℕ) × (get_elem? (entries state) at ≡ some (seat.1.item, written.value))
-living-is-shown {T = T} state index seat written is lives =
-    elim (latest-or-none seat.1.item state.seats) [
-      | inl found ↦
-          let (index, last, at, of_item, last_is) = found in
-          let here : is_at last.0 (latest seat.1.item state.seats) ≡ true =
-            ap (is_at last.0) last_is ∙ ap is_eq (equals_itself place-total last.0) in
-          let gives : held state last ≡ some (seat.1.item, written.value) =
-            (λ i. cond (is_at last.0 (latest (of_item i) state.seats))
-              (keyed (of_item i) (value_of (lookup (dot_cmp (of_item i)) state.items))) none)
-            ∙ (λ i. cond (here i) (keyed seat.1.item (value_of (lives i))) none) in
-          let (shown_at, shown_is) =
-            gathers (held state) state.seats index last (seat.1.item, written.value) at gives in
-          (shown_at, mapped-at (λ it. it.1) (shown state) shown_at (last.0, (seat.1.item, written.value)) shown_is)
-      | inr empty ↦ absurd (not-none seat.1.item state.seats index seat is refl empty)
-    ]
+-- An item with a place and a value is shown.
+pub living-is-shown : {T : Type 0} (state : State T) (item : Dot) (seat : Written Place) (written : Written T)
+    → IsValid state
+    → lookup (dot_cmp item) state.seats ≡ some (Kept seat)
+    → lookup (dot_cmp item) state.items ≡ some (Kept written)
+    → (at : ℕ) × (get_elem? (entries state) at ≡ some (item, written.value))
+living-is-shown state item seat written is_valid seated lives =
+    let fits = of-lookup (SeatFits state.clock) item state.seats (Kept seat) is_valid.all_fit.1 seated in
+    let found : lookup (place_cmp seat.value) (shown state) ≡ some (item, written.value) =
+      shown-at state seat.value is_valid ∙ ap (at_place state.items state.seats seat.value) fits.3
+      ∙ (λ i. if_there seat.value item (seated i) (value_of (lives i)))
+      ∙ ap (λ it. cond it (some (item, written.value)) none) (same-is seat.value) in
+    let (index, there) = stands-somewhere (shown state) seat.value (item, written.value) found in
+    (index, mapped-at (λ it. it.1) (shown state) index (seat.value, (item, written.value)) there)
 
 -- A removal that one side knows of holds in every merge, whatever the other side did to the item.
 pub removal-stays : {T : Type 0} {cmp : T → T → Ordering} → IsTotalOrder cmp → IsExact cmp
     → (one other : State T) (item : Dot)
-    → valid one
-    → valid other
+    → IsValid one
+    → IsValid other
     → lookup (dot_cmp item) one.items ≡ some Removed
     → (index : ℕ) (entry : Dot × T)
     → get_elem? (entries (list.joined cmp one other)) index ≡ some entry
     → entry.0 ≢ item
 removal-stays {T = T} {cmp = cmp} order exact one other item is_valid is_valid_too gone index entry at same =
-    let (found, there, entry_is) = unmapped (λ it. it.1) (shown (list.joined cmp one other)) index entry at in
-    let has = (stands (list.joined cmp one other) index found.0 found.1 there).1 in
+    let both = list.joined cmp one other in
+    let (found, there, entry_is) = unmapped (λ it. it.1) (shown both) index entry at in
+    let has = stands both found.0 found.1 ((laws order exact).closed one other is_valid is_valid_too)
+      (found-at (shown both) index found.0 found.1 (shown-ascends both) there) in
     let name : found.1.0 ≡ item = ap (λ (it : Dot × T). it.0) entry_is ∙ same in
-    let empty : value_of (lookup (dot_cmp found.1.0) (list.joined cmp one other).items) ≡ none =
-      ap (λ it. value_of (lookup (dot_cmp it) (list.joined cmp one other).items)) name
+    let empty : value_of (lookup (dot_cmp found.1.0) both.items) ≡ none =
+      ap (λ it. value_of (lookup (dot_cmp it) both.items)) name
       ∙ ap value_of (greatest_lemmas.lookup-joined dot-total dot-exact (slot-total order) (slot-exact exact) item
-          one.items other.items is_valid.0 is_valid_too.0)
+          one.items other.items is_valid.items_ascend is_valid_too.items_ascend)
       ∙ ap (λ it. value_of (greatest_lemmas.greater dot-total dot-exact (slot-total order) (slot-exact exact) it
           (lookup (dot_cmp item) other.items))) gone
       ∙ wins (lookup (dot_cmp item) other.items) in
-    absurd (grind only (sym has ∙ empty))
+    absurd (grind only (sym (ap value_of has.kept) ∙ empty))
   where
     wins : (slot : Option (Slot T))
         → value_of (greatest_lemmas.greater dot-total dot-exact (slot-total order) (slot-exact exact) (some Removed) slot)
@@ -787,49 +970,6 @@ removal-stays {T = T} {cmp = cmp} order exact one other item is_valid is_valid_t
     wins (some Removed) = refl
 
 -- ---- What the loops of the code keep
-
--- The later of two latest seats, one from the seats before some point and one from those after it.
-abbrev pub later_of : Option (Place × ℕ) → Option (Place × ℕ) → Option (Place × ℕ)
-later_of none after = after
-later_of (some seat) after = some (last_of seat after)
-
-last-wins : (at seat : Place × ℕ) (later : Option (Place × ℕ))
-    → at.1 ≤ seat.1
-    → last_of at (some (last_of seat later)) ≡ last_of seat later
-last-wins at seat none is =
-    ap (λ it. cond {A = Place × ℕ} it at seat) (let less : ltb seat.1 at.1 ≡ false = grind only is in less)
-last-wins at seat (some other) is = by_test (ltb other.1 seat.1) refl
-  where
-    by_test : (less : Bool)
-        → ltb other.1 seat.1 ≡ less
-        → last_of at (some (cond less seat other)) ≡ cond less seat other
-    by_test true _ =
-        ap (λ it. cond {A = Place × ℕ} it at seat) (let less : ltb seat.1 at.1 ≡ false = grind only is in less)
-    by_test false tells =
-        ap (λ it. cond {A = Place × ℕ} it at other)
-          (let less : ltb other.1 at.1 ≡ false = grind only (is, tells) in less)
-
--- A seat that is no earlier than what is known of its item becomes what is known of it.
-pub later-put : (sought : Dot) (place : Place) (seat : Seat) (known : Option (Place × ℕ)) (rest : Seats)
-    → ((at : Place × ℕ) → sought ≡ seat.item → known ≡ some at → at.1 ≤ seat.time)
-    → later_of (cond (is_eq (dot_cmp sought seat.item)) (some (place, seat.time)) known) (latest sought rest)
-      ≡ later_of known (latest sought ((place, seat) ∷ rest))
-later-put sought place seat known rest before = by_tie (is_eq (dot_cmp sought seat.item)) refl known before
-  where
-    by_tie : (tied : Bool)
-        → is_eq (dot_cmp sought seat.item) ≡ tied
-        → (known : Option (Place × ℕ))
-        → ((at : Place × ℕ) → sought ≡ seat.item → known ≡ some at → at.1 ≤ seat.time)
-        → later_of (cond tied (some (place, seat.time)) known) (latest sought rest)
-          ≡ later_of known
-              (cond tied (some (last_of (place, seat.time) (latest sought rest))) (latest sought rest))
-    by_tie true _ none _ = refl
-    by_tie true is (some at) before =
-        elim (tie-is sought seat.item true is) [
-          | inl same ↦ sym (ap some (last-wins at (place, seat.time) (latest sought rest) (before at same refl)))
-          | inr differs ↦ absurd (grind only (differs, is))
-        ]
-    by_tie false _ _ _ = refl
 
 abbrev pub shifted : ℕ → Option ℕ → Option ℕ
 shifted _ none = none
@@ -854,28 +994,7 @@ index-found id all index it is =
     by_tie false none = refl
     by_tie false (some it) = ap some (let same : index + suc it ≡ suc index + it = omega in same)
 
-pub no-name : {T : Type 0} (all : List (Dot × T)) (index : ℕ) → list.id_at index all ≡ none → length all ≤ index
+pub no-name : {T : Type 0} (all : List (Dot × T)) (index : ℕ) → id_at index all ≡ none → length all ≤ index
 no-name [] _ _ = omega
 no-name (_ ∷ _) zero is = absurd (grind only is)
 no-name (_ ∷ rest) (suc index) is = let shorter = no-name rest index is in omega shorter
-
--- The item that has a name at an index of the list, with its place and value.
-named : {T : Type 0} (all : List (Place × (Dot × T))) (index : ℕ) (id : Dot)
-    → list.id_at index (map (λ it. it.1) all) ≡ some id
-    → (place : Place) × (was : T) × (get_elem? all index ≡ some (place, (id, was)))
-named [] _ _ is = absurd (grind only is)
-named {T = T} (first ∷ _) zero id is =
-    let same : first.1.0 ≡ id = grind only is in
-    (first.0, first.1.1, λ i. some (first.0, (same i, first.1.1)))
-named (_ ∷ rest) (suc index) id is = named rest index id is
-
-mod _ {T : Type 0} {cmp : T → T → Ordering} (order : IsTotalOrder cmp) (exact : IsExact cmp) (state : State T)
-    (is_valid : valid state) (index : ℕ) (id : Dot) (is : list.id_at index (entries state) ≡ some id) where
-  pub sets-named : (site : ℕ) (value : T)
-      → list.Edits cmp state (assignment site id value state) (list.joined cmp state (assignment site id value state))
-          (reset index value (entries state))
-  sets-named = let (place, was, at) = named (shown state) index id is in sets order exact state is_valid index place id was at
-
-  pub removes-named :
-      list.Edits cmp state (removal id) (list.joined cmp state (removal id)) (without index (entries state))
-  removes-named = let (place, was, at) = named (shown state) index id is in removes order exact state is_valid index place id was at

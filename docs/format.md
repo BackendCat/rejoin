@@ -11,7 +11,7 @@ A state is one byte that says what follows, and then its parts, with nothing bet
 | 3 | `LwwRegister<T>` | an option of a write of `T` |
 | 4 | `OrSet<T>` | the set of entries, then the context, a map of counts |
 | 5 | `LwwMap<K, V>` | a map from `K` to writes of an option of `V` |
-| 6 | `List<T>` | the map from items to slots of `T`, then the map from places to seats |
+| 6 | `List<T>` | the clock, a `u64`, then the map from items to slots of `T`, then the map from items to slots of places |
 
 The first byte is the number of the format, and a format never changes under its number. `from_bytes` reads exactly the format of its type. If a type ever needs another one, that gets another number, and the old bytes get a call of their own.
 
@@ -28,10 +28,9 @@ The first byte is the number of the format, and a format never changes under its
 | write | the time and the site, each a `u64`, and then the value |
 | dot, also the id of an item | the site and the count, each a `u64` |
 | entry of a set | the value, and then its dot |
-| slot of an item | `0` if it is removed, or `1` and then the write of its value |
+| slot | `0` if the item is removed, or `1` and then the write of its value or its place |
 | place | a `Vec` of steps |
-| step | `0` for left or `1` for right, and then the run, the site and the offset, each a `u64` |
-| seat | the time, a `u64`, and then the item |
+| step | `0` for left or `1` for right, then the site and the time of the write that put the item there, each a `u64`, and then the item |
 | map | how many entries it has, as a `u64`, and then each key with its value, the keys strictly ascending |
 | set | how many values it has, as a `u64`, and then those, strictly ascending |
 | map of counts | a map from sites to counts, both `u64` |
@@ -53,9 +52,8 @@ Ascending means by the `Ord` of the type, so that order is a part of the format,
 | entry of a set | by value, then by site, then by count |
 | option, in a tie of a map's writes | a removal, then the values in their order |
 | slot | writes by time, by site and by value, and then a removal |
-| step | left, then right; then by run, of left ones the highest first and of right ones the lowest first; then by site and by offset |
+| step | left, then right; right ones by site, by time and by item, the lowest first, and left ones by the same, the highest first |
 | place | by the first step in which two places differ. If one goes on where the other ends, it comes before if its next step is left, and after if that is right |
-| seat, in a tie of one place | by time, then by item |
 
 A type of your own has to keep its order as it keeps its bytes. If the order is derived, that is the order of its fields. To change it, use a new type: [`api.md`](api.md#a-type-of-your-own).
 
@@ -65,7 +63,9 @@ A type of your own has to keep its order as it keeps its bytes. If the order is 
 
 The context covers an entry if the entry's count is at most the count that the context has for its site, or 0 if it has none for that site. Two kinds of sets pass that no `add` makes. An entry with the count 0 is always covered, and a merge with a set that lacks it drops it. And two values may have the same dot. Both are valid states: merging them obeys the same laws.
 
-In a list, a slot may have no seat, and a seat no slot: a change of a list is like that. Such an item isn't shown. Any place is accepted, also one that no `insert` would choose.
+The clock of a list is at least every number in it: the count of each item, the time of each write, and in each step the time and the count. The last step of a place names the item that has
+the place, so no two items have the same one. `from_bytes` refuses a list that breaks either rule. An item may have a value and no place, or a place and no value: a change of a list is like
+that. Such an item isn't shown. Other places are accepted, also those that no `insert` would choose, and a clock that is ahead of all numbers.
 
 The bytes do not say what `T`, `K` and `V` are. A map of `u64` read as a map of `i64` may be accepted, with other values. They have no checksum either: a changed time or count can be the bytes of another state.
 
@@ -87,26 +87,30 @@ An `LwwMap<String, bool>` in which site 1 set `"dark"` to `true` at time 10, and
     0x00, // None: a removal
 ```
 
-A `List<char>` in which site 1 put in `'m'`, and site 2 put `'b'` before it and then removed `'m'`. "Middle" is 2^63, the offset of the first item of a run: what the same site puts right after it has the next offset, and what it puts right before it the one below.
+A `List<char>` in which site 2 put in `'m'` and `'n'`, and site 1 moved `'m'` behind `'n'` and then removed `'n'`.
 
-<!-- example: src/tests/bytes.rt 27-44 -->
+<!-- example: src/tests/bytes.rt 27-48 -->
 ```rust
     0x06, // a List
+    0x03, 0, 0, 0, 0, 0, 0, 0, // the clock: the greatest number is 3
     0x02, 0, 0, 0, 0, 0, 0, 0, // two items
-    0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // the one that site 1 made, with the count 1
-    0x00, // it is removed
-    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // the one that site 2 made, with the count 2
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // the one that site 2 made, with the count 1
     0x01, // it is kept
-    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // its value is of time 2, by site 2
-    0x62, 0, 0, 0, // "b"
-    0x02, 0, 0, 0, 0, 0, 0, 0, // two seats
-    0x02, 0, 0, 0, 0, 0, 0, 0, // the first has a place of two steps
-    0x01, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, // right, run 1, site 1, middle
-    0x00, 0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, // left, run 2, site 2, middle
-    0x02, 0, 0, 0, 0, 0, 0, 0, // taken at time 2
-    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // by the item of site 2 with the count 2
-    0x01, 0, 0, 0, 0, 0, 0, 0, // the second has a place of one step
-    0x01, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, // right, run 1, site 1, middle
-    0x01, 0, 0, 0, 0, 0, 0, 0, // taken at time 1
-    0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // by the item of site 1 with the count 1
+    0x01, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // its value was written at time 1, by site 2
+    0x6d, 0, 0, 0, // "m"
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // the one that site 2 made, with the count 2
+    0x00, // it is removed
+    0x02, 0, 0, 0, 0, 0, 0, 0, // the places of two items
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // the item of site 2 with the count 1
+    0x01, // it has a place
+    0x03, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // since time 3, by site 1
+    0x02, 0, 0, 0, 0, 0, 0, 0, // a place of two steps
+    0x01, // right
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // put there by site 2 at time 2
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // the item of site 2 with the count 2
+    0x01, // right of that
+    0x01, 0, 0, 0, 0, 0, 0, 0, 0x03, 0, 0, 0, 0, 0, 0, 0, // put there by site 1 at time 3
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // the item of site 2 with the count 1
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // the item of site 2 with the count 2
+    0x00, // it has none, since it is removed
 ```
