@@ -5,6 +5,7 @@ use std::string::String;
 use std::vec::Vec;
 
 use super::model::{Random, Subject, run};
+use crate::place::{Place, Side, Step};
 use crate::{Dot, Entry, GCounter, List, LwwMap, LwwRegister, OrSet, Pack, PnCounter, Replica, Stored};
 
 // `docs/format.md` shows this map: "dark" was set to true, and "wide" was removed.
@@ -19,6 +20,28 @@ const TWO_KEYS: [u8; 68] = [
     0x2c, 0x01, 0, 0, 0, 0, 0, 0, // written at time 300
     0x02, 0, 0, 0, 0, 0, 0, 0, // by site 2
     0x00, // None: a removal
+];
+
+// `docs/format.md` shows this list too: site 1 put in "m", and site 2 put "b" before it and then removed "m".
+const TWO_SEATS: [u8; 210] = [
+    0x06, // a List
+    0x02, 0, 0, 0, 0, 0, 0, 0, // two items
+    0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // the one that site 1 made, with the count 1
+    0x00, // it is removed
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // the one that site 2 made, with the count 2
+    0x01, // it is kept
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // its value is of time 2, by site 2
+    0x62, 0, 0, 0, // "b"
+    0x02, 0, 0, 0, 0, 0, 0, 0, // two seats
+    0x02, 0, 0, 0, 0, 0, 0, 0, // the first has a place of two steps
+    0x01, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, // right, run 1, site 1, middle
+    0x00, 0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, // left, run 2, site 2, middle
+    0x02, 0, 0, 0, 0, 0, 0, 0, // taken at time 2
+    0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // by the item of site 2 with the count 2
+    0x01, 0, 0, 0, 0, 0, 0, 0, // the second has a place of one step
+    0x01, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, // right, run 1, site 1, middle
+    0x01, 0, 0, 0, 0, 0, 0, 0, // taken at time 1
+    0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // by the item of site 1 with the count 1
 ];
 
 fn is_refused<S: Stored + Drop>(bytes: &[u8]) -> bool {
@@ -131,16 +154,25 @@ fn mangled_bytes_are_refused_or_read_as_what_they_say() {
     mangled_runs_say_what_they_are::<List<u8>>(&mut random);
     mangled_bytes_say_what_they_are(&[two_texts()], &OrSet::<String>::new(), &mut random);
     mangled_bytes_say_what_they_are(&[Vec::from(TWO_KEYS)], &LwwMap::<String, bool>::new(), &mut random);
+    mangled_bytes_say_what_they_are(&[Vec::from(TWO_SEATS)], &List::<char>::new(), &mut random);
 }
 
 #[test]
-fn the_example_of_the_format_is_what_to_bytes_gives() {
+fn the_examples_of_the_format_are_what_to_bytes_gives() {
     let mut dark: Replica<LwwMap<String, bool>> = Replica::claim(1, LwwMap::new());
     assert!(dark.set(String::from("dark"), true, 10).is_ok());
     let mut wide = Replica::claim(2, dark.state().clone());
     assert!(wide.remove(String::from("wide"), 300).is_ok());
     assert!(wide.state().to_bytes() == TWO_KEYS);
     assert!(LwwMap::from_bytes(&TWO_KEYS) == Some(wide.state().clone()));
+
+    let mut one = Replica::claim(1, List::new());
+    assert!(one.insert(0, 'm').is_ok());
+    let mut other = Replica::claim(2, one.state().clone());
+    assert!(other.insert(0, 'b').is_ok());
+    assert!(other.remove(1).is_ok());
+    assert!(other.state().to_bytes() == TWO_SEATS);
+    assert!(List::from_bytes(&TWO_SEATS) == Some(other.state().clone()));
 }
 
 /// Numbers of eight bytes, lowest byte first. They are written here without `Pack`, which is what the tests check.
@@ -263,6 +295,28 @@ fn the_bytes_of_a_map_and_the_order_of_its_keys_stay() {
     assert!(is_refused::<LwwMap<i64, (String, bool)>>(&two_keys(&one, &minus_one)));
 }
 
+fn step(side: Side, run: u64, site: u64, offset: u64) -> Step {
+    Step { side, run, site, offset }
+}
+
+fn place(steps: &[Step]) -> Place {
+    Place { steps: Vec::from(steps) }
+}
+
+/// Left of an item, the item, and right of it. Then the way decides from its start, not its length.
+#[test]
+fn the_order_of_places_stays() {
+    let root = step(Side::Right, 5, 5, 5);
+    is_below(place(&[root, step(Side::Left, 9, 9, 9)]), place(&[root]));
+    is_below(place(&[root]), place(&[root, step(Side::Right, 0, 0, 0)]));
+    is_below(place(&[step(Side::Left, 9, 9, 9)]), place(&[]));
+    is_below(place(&[root, step(Side::Right, 9, 9, 9)]), place(&[step(Side::Right, 5, 5, 256)]));
+    is_below(place(&[step(Side::Left, 9, 9, 9)]), place(&[root]));
+    is_below(place(&[step(Side::Right, 4, 9, 9)]), place(&[root]));
+    is_below(place(&[step(Side::Right, 5, 4, 9)]), place(&[root]));
+    is_below(place(&[step(Side::Right, 5, 5, 4)]), place(&[root]));
+}
+
 /// A set of these two is read with `low` first and refused with `high` first.
 fn is_below<T: Pack + Ord + Drop>(low: T, high: T) {
     let pair = |first: &T, second: &T| {
@@ -375,12 +429,16 @@ fn the_bytes_of_each_value_stay() {
     is_packed_as(None::<u16>, &[0]);
     is_packed_as(Some(5u16), &[1, 5, 0]);
     is_packed_as((7u8, false), &[7, 0]);
+    is_packed_as(Vec::from(&[5u16, 0x0100]), &[2, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 1]);
+    is_packed_as(Vec::<u16>::new(), &[0, 0, 0, 0, 0, 0, 0, 0]);
 }
 
 #[test]
 fn bytes_that_no_value_has_are_refused() {
     assert!(no_value::<bool>(&[2]));
     assert!(no_value::<Option<u8>>(&[2, 0]));
+    assert!(no_value::<Side>(&[2]));
+    assert!(no_value::<Vec<u8>>(&[2, 0, 0, 0, 0, 0, 0, 0, 7]));
     // A surrogate, and the first number after the last character.
     assert!(no_value::<char>(&[0, 0xd8, 0, 0]));
     assert!(no_value::<char>(&[0, 0, 0x11, 0]));

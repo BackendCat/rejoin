@@ -240,7 +240,8 @@ fn is_removed(item: Dot, log: &Vec<Logged<ListEdit>>, seen: &Seen) -> bool {
     false
 }
 
-/// The number that the next edit gets. Any edit of an item tells the number of its insert. A removal forgets the value, and so the time of the last `set`.
+/// The number that the next edit gets. Any edit of an item tells the number of its insert. A removal forgets the value,
+/// and so the time of the last `set`.
 fn next_time(log: &Vec<Logged<ListEdit>>, seen: &Seen) -> u64 {
     let mut greatest = 0;
     for at in seen.iter() {

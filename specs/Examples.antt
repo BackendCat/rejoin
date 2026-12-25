@@ -6,14 +6,16 @@ from Rattle.core.specs.Traits.Cmp use nat_cmp
 from Rattle.rejoin.specs.Counts use joined, total
 from Rattle.rejoin.specs.Lemmas.Exact use nat_exact
 use Rattle.rejoin.specs.Lemmas.OrSet as set_lemmas
+use Rattle.rejoin.specs.List as list
 use Rattle.rejoin.specs.LwwMap as map
 use Rattle.rejoin.specs.OrSet as set
-from Rattle.rejoin.specs.OrSet use IsValid, State, added, has_value, removed
+from Rattle.rejoin.specs.OrSet use Dot, IsValid, State, added, has_value, removed
 use Rattle.rejoin.specs.Register as register
 from Rattle.rejoin.specs.Semilattice use Reached, merges, starts
-from Rattle.rejoin.specs.Stored use g_counter_bytes, lww_map_bytes, lww_register_bytes, or_set_bytes, pn_counter_bytes
+from Rattle.rejoin.specs.Stored use
+    g_counter_bytes, list_state_bytes, lww_map_bytes, lww_register_bytes, or_set_bytes, pn_counter_bytes
 from std.Bool use false, true
-from std.List use [], ◌∷◌
+from std.List use List, map as each, [], ◌∷◌
 from std.Option use none, some
 from std.Path use refl, ◌≡◌
 
@@ -139,6 +141,58 @@ each_value_once :
 unfolding shared empty
 each_value_once = refl
 
+no_items : list.State ℕ
+no_items = record { items = []; seats = [] }
+
+-- What an edit of a list leaves at its site: the change is merged into what was there.
+after : list.State ℕ → list.State ℕ → list.State ℕ
+after state change = list.joined nat_cmp state change
+
+values : list.State ℕ → List ℕ
+values state = each (λ entry. entry.1) (list.entries state)
+
+-- Site 1 puts in 10, 20 and 30, one behind the other.
+three : list.State ℕ
+three =
+    let one = list.insertion 1 0 10 no_items in
+    let two = after one (list.insertion 1 1 20 one) in after two (list.insertion 1 2 30 two)
+
+first_item : Dot
+first_item = record { site = 1; count = 1 }
+
+put_in_order : values three ≡ 10 ∷ 20 ∷ 30 ∷ []
+unfolding after values three no_items
+put_in_order = refl
+
+-- Site 1 moves the 10 to the end while site 2 moves it one on. It lands once, in the greater place of the two.
+moved_twice :
+    values (after (after three (list.movement 1 first_item 0 2 three)) (list.movement 2 first_item 0 1 three))
+    ≡ 20 ∷ 30 ∷ 10 ∷ []
+unfolding after values three no_items first_item
+moved_twice = refl
+
+-- To the end and back: the second move is the later one, though the first has the greater place.
+moved_back :
+    let moved = after three (list.movement 1 first_item 0 2 three) in
+    values (after moved (list.movement 1 first_item 2 0 moved)) ≡ 10 ∷ 20 ∷ 30 ∷ []
+unfolding after values three no_items first_item
+moved_back = refl
+
+-- A removal and a move of one item at two sites.
+removal_wins :
+    values (after (list.movement 2 first_item 0 2 three) (after three (list.removal first_item))) ≡ 20 ∷ 30 ∷ []
+unfolding after values three no_items first_item
+removal_wins = refl
+
+-- Two sites put two items each into one gap, site 1 going on forwards and site 2 backwards: each pair stays together.
+one_gap :
+    let ahead = after three (list.insertion 1 1 11 three) in
+    let behind = after three (list.insertion 2 1 13 three) in
+    values (after (after ahead (list.insertion 1 2 12 ahead)) (after behind (list.insertion 2 1 14 behind)))
+    ≡ 10 ∷ 11 ∷ 12 ∷ 14 ∷ 13 ∷ 20 ∷ 30 ∷ []
+unfolding after values three no_items
+one_gap = refl
+
 -- Bytes as `docs/format.md` lays them out: what they are, how many, and then each key with what it has.
 map_as_bytes :
     lww_map_bytes (little_endian 1) (little_endian 2) ((7, record { time = 300; site = 1; value = some 513 }) ∷ [])
@@ -169,3 +223,22 @@ taken_after_added :
     ≡ 2 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
       ∷ 3 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 4 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ []
 taken_after_added = refl
+
+removed_as_bytes :
+    list_state_bytes (little_endian 1) (list.removal first_item)
+    ≡ 6 ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+      ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+      ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ []
+unfolding first_item
+removed_as_bytes = refl
+
+moved_as_bytes :
+    list_state_bytes (little_endian 1) (list.movement 2 first_item 0 0 no_items)
+    ≡ 6 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+      ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+      ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+      ∷ 1 ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 2 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 128
+      ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0
+      ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 1 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ []
+unfolding first_item no_items
+moved_as_bytes = refl
