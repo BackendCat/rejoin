@@ -4,6 +4,7 @@ from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself
 from Rattle.core.specs.Traits.Cmp use
     Equal, Greater, IsTotalOrder, Less, Ordering, is_eq, is_lt, nat_cmp, reversed
 from Rattle.rejoin.specs.Greatest use better, joined, raised
+from Rattle.rejoin.specs.Lemmas.Convergence use reached-valid, seen-below
 from Rattle.rejoin.specs.Lemmas.Entries use ascends-ext, each-weaker
 from Rattle.rejoin.specs.Lemmas.Exact use IsExact, dot-exact, dot_cmp
 use Rattle.rejoin.specs.Lemmas.Greatest as greatest_lemmas
@@ -20,7 +21,7 @@ use Rattle.rejoin.specs.List as list
 from Rattle.rejoin.specs.OrSet use Dot
 from Rattle.rejoin.specs.Place use Place, Step, item_of, place_cmp, way_to
 from Rattle.rejoin.specs.Register use Written
-from Rattle.rejoin.specs.Semilattice use IsSemilattice
+from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice, Reached
 from Rattle.std.specs.Lemmas.Ordered use lookup-inserted, lookup-removed
 from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, lookup, pick
 from native.List use drop, get_elem?, length, lengths, map-drop, map-take, take
@@ -968,6 +969,21 @@ removal-stays {T = T} {cmp = cmp} order exact one other item is_valid is_valid_t
     wins none = refl
     wins (some (Kept _)) = refl
     wins (some Removed) = refl
+
+-- So once a site has seen a removal, in a change or in a whole state, it never shows the item again, whatever reaches it before
+-- or after and by whatever route.
+pub removed-for-good : {T : Type 0} {cmp : T → T → Ordering} → IsTotalOrder cmp → IsExact cmp
+    → {seen : List (State T)} {state : State T} → Reached IsValid (list.joined cmp) seen state
+    → (told : State T) (item : Dot)
+    → Among told seen
+    → lookup (dot_cmp item) told.items ≡ some Removed
+    → (index : ℕ) (entry : Dot × T)
+    → get_elem? (entries state) index ≡ some entry
+    → entry.0 ≢ item
+removed-for-good order exact {state = state} reached told item is_seen gone index entry at =
+    let (is_valid, below) = seen-below (laws order exact) reached told is_seen in
+    removal-stays order exact told state item is_valid (reached-valid (laws order exact) reached) gone index entry
+      (ap (λ it. get_elem? (entries it) index) below ∙ at)
 
 -- ---- What the loops of the code keep
 
