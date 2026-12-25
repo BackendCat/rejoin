@@ -1,0 +1,15 @@
+A clock that skips the seats, so a move after a move gets the time of the first and may lose to it.
+Refused: `list-impl-List-T-clock` has goals
+Refused: goal loop-seat-preserved
+
+--- a/src/list.rt
++++ b/src/list.rt
+@@ -158,7 +158,7 @@
+             }
+         }
+         for (_, seat) in self.seats.iter() {
+-            greatest = greatest.max(seat.item.count).max(seat.time);
++            greatest = greatest.max(seat.item.count);
+         }
+         greatest
+     }

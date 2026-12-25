@@ -1,0 +1,15 @@
+A move that counts the moved item among its neighbours, so an item that goes further back lands one place early.
+Refused: `known.deref.result.now ≡ list.without known.args.from (shown known.fields_of-self.state)`
+
+--- a/src/list.rt
++++ b/src/list.rt
+@@ -247,8 +247,8 @@
+             return Err(EditError::OutOfRange);
+         }
+         let Some(time) = self.state.clock().checked_add(1) else { return Err(EditError::Overflow) };
+-        let id = items.remove(from).id;
+         let place = new_place(time, self.id, to, &items, &self.state.seats);
++        let id = items.remove(from).id;
+         let change = List { items: BTreeMap::new(), seats: one(place, Seat { time, item: id }) };
+         self.state.merge(&change);
+         Ok(change)

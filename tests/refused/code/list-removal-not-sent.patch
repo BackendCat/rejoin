@@ -1,0 +1,14 @@
+A removal that only this site applies: the change that it gives is empty.
+Refused: list.without known.args.index
+
+--- a/src/list.rt
++++ b/src/list.rt
+@@ -271,7 +271,7 @@
+         let Some(id) = self.state.id_at(index) else { return Err(EditError::OutOfRange) };
+         let change = List { items: one(id, Slot::Removed), seats: BTreeMap::new() };
+         self.state.merge(&change);
+-        Ok(change)
++        Ok(List::new())
+     }
+ }
+ 

@@ -1,0 +1,14 @@
+A new item always hangs from the one before it, though something hangs there already, so it can land behind the next.
+Refused: `place-impl-Place-between` has goals
+
+--- a/src/place.rt
++++ b/src/place.rt
+@@ -113,7 +113,7 @@
+             (None, Some(high)) => high.left_child(run, site, None),
+             (Some(low), None) => low.right_child(run, site, None),
+             (Some(low), Some(high)) => {
+-                if high.is_right_of(low) {
++                if false {
+                     high.left_child(run, site, Some(low))
+                 } else {
+                     low.right_child(run, site, Some(high))
