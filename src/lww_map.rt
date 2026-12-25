@@ -103,9 +103,10 @@ impl<K: Element + Drop, V: Element + Drop> Merge for LwwMap<K, V> {
 }
 
 impl<K: Element + Drop, V: Element + Drop> Replica<LwwMap<K, V>> {
-    /// Returns the change, a map of this one write, to send in place of the whole. `now` is this site's clock. The write
-    /// is later than every one of the key that this site has seen, also if the clock went back. If no later time fits,
-    /// the key and the value are dropped.
+    /// Returns the change, a map of this one write, to send in place of the whole. `now` is this site's clock, in the
+    /// unit that all sites and all versions of your program use: one in milliseconds always wins over one in seconds. Of two
+    /// writes of the key at once only the later stays, and nothing tells of the other. The write is later than every one of the key
+    /// that this site has seen, also if the clock went back. If no later time fits, the key and the value are dropped.
     pub fn set(&mut self, key: K, value: V, now: u64) -> Result<LwwMap<K, V>, Overflow>
         ensures outcome {
             elim result [

@@ -83,7 +83,8 @@ impl<T: Element + Drop> Merge for LwwRegister<T> {
 }
 
 impl<T: Element + Drop> Replica<LwwRegister<T>> {
-    /// `now` is this site's clock. The write is later than every one that this site has seen, also if the clock
+    /// `now` is this site's clock, in the unit that all sites and all versions of your program use: one in milliseconds always wins
+    /// over one in seconds. Of two writes at once only the later stays, and nothing tells of the other. The write is later than every one that this site has seen, also if the clock
     /// went back. If no later time fits, the value is dropped.
     pub fn write(&mut self, value: T, now: u64) -> Result<(), Overflow>
         ensures outcome {

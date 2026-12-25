@@ -21,7 +21,8 @@ impl<S> Model for Replica<S> {
 pub struct Overflow;
 
 impl<S> Replica<S> {
-    /// No other site may ever use this id. After a restart, `state` has to be the whole state as it was after this site's
+    /// No other site may ever use this id, or edits get lost without an error. Draw 64 random bits from the system once, when the
+    /// site is set up, and save them beside the state. A copy of a phone or a machine is a second site. After a restart, `state` has to be the whole state as it was after this site's
     /// last edit. A change that it sent has the same type and is not enough. If all you have is older, claim a new id, and
     /// merge what the others hold before you edit.
     pub fn claim(id: u64, state: S) -> Replica<S>
