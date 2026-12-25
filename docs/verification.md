@@ -31,6 +31,7 @@ and the constructors `from_counts` and `from_parts` promise it of what they buil
 | A list shows an item once, whoever moved it. An item that was put somewhere and not removed is shown. | `shown-once`, `living-is-shown` |
 | An item that one side removed is in no merge with that side. | `removal-stays` |
 | The place of a new item is after its lower neighbour and before the higher one, whatever the two are. | `between-them` |
+| Two sites put items between the same two neighbours of a list, each site forwards or backwards. Then all places of one site are before all places of the other. This is about places and has a premise, see "Histories". | `written-in-one-run`, `gaps-do-not-mix` |
 | The `change()` of a counter, merged into any valid state, gives the larger of the two counts of this site and leaves the other sites' counts. | `share-brings`, the clause `brings` of `change` |
 | A change counts as seen like a whole state does, so sites that have heard the same changes and states hold equal states. | `change-reaches` |
 | `from_bytes` of what `to_bytes` gave is that state. What it accepts is valid, and the input is exactly the bytes of what it returns, so each state has one byte string. | the clauses `back` and `accepts` of `Stored`; `written_and_read` and `received` in `examples/restore` |
@@ -82,7 +83,9 @@ pub fn exchange<S: Merge>(one: &mut S, other: &mut S)
 
 Three facts about arbitrary whole histories are tested and not proved: that a counter's value is the sum of all increments it
 has seen, that a set holds exactly the values with a seen add that no seen removal observed, and that what each site writes into one gap of a list
-stays together (`what_two_sites_write_into_one_gap_stays_together`, and `one_gap` in `specs/Examples.antt`). The first two are tested on every
+stays together (`what_two_sites_write_into_one_gap_stays_together`, and `one_gap` in `specs/Examples.antt`). Of the third, the part about places is
+proved in `specs/Lemmas/Gaps.antt`, from the premise `Knows`: the site still holds all places that it made, its clock is ahead of them, and there are
+numbers left for the new items. Not proved are that the edits of a site keep that premise, and the step from places to the merged list. The first two are tested on every
 history of up to five steps with two sites and a few values (`check/src/history.antt`, in AnTT against a log of all updates),
 and on random histories of three to five sites against a log, in `src/tests/` (`counters_agree_with_the_log`,
 `registers_agree_with_the_log`, `sets_agree_with_the_log`, `maps_agree_with_the_log`, `lists_agree_with_the_log`). For a map the log also decides the time and the site of each key's

@@ -72,7 +72,7 @@ returns the change, a small list that any site may merge.
 - Two sites move one item: it stands where the later move put it, and only there. Two sites `set` one item: the later value stays. "Later" is by a number that the list counts itself,
   one past the greatest that the site has seen, so there is no clock to pass in. At equal numbers the greater place wins for a move, and the higher site id for a value.
 - A removal is final. It wins over every move and value that other sites give the item at the same time, and a later `insert` of the same value makes a new item.
-- What several sites insert at one place all stays. The tests show that what each site writes there in one go, forwards or backwards, stays together. That is not proved.
+- What several sites insert at one place all stays. The tests show that what each site writes there in one go, forwards or backwards, stays together. For whole lists that is not proved, only for the places of the items: `docs/verification.md`, "Histories".
 - `EditError::OutOfRange` means that the index is not in the list, and `EditError::Overflow` that the list has used the number 2^64 - 1. Then nothing changes. `remove` never overflows.
 - A list compares and merges like the other types, so what was said of changes of a map holds: a change that got lost comes with the next whole state, and a site is never restored
   from a change.
