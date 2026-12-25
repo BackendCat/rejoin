@@ -138,7 +138,7 @@ Save first, then send. From [`examples/settings`](examples/settings/src/main.rt)
     }
 ```
 
-A change may arrive late, twice or out of order. It doesn't know the rest, so never restart from one. A new device gets a whole state first. What was in lost changes comes with a later whole state of a site that has seen them.
+A change may arrive late, twice or out of order. It doesn't know the rest, so never restart from one. A new device gets a whole state first. Send a whole state now and then: it brings what was in lost changes, if its site has seen them.
 
 The other device reads both with `from_bytes`, which gives `None` for a message that was cut short, and merges them. `changed_by` lists the keys that will read differently, so call it before `merge`. Merge also if it lists none.
 

@@ -204,7 +204,7 @@ pub fn written_and_read<S: Stored>(state: &S) -> Option<S>
 A state can speak for every site, also for yours, and a merge has no way back. So take states only from sites that you trust, or from a channel that signs them. What a
 wrong one can do, and what to look at first:
 
-| Type | What a wrong state can do for good | Compare before the merge |
+| Type | What a wrong state can do | Compare before the merge |
 |---|---|---|
 | `GCounter`, `PnCounter` | make a count as large as it likes. With your count at 2^64 - 1, each `increment` is `Overflow` | `counts()`, for `PnCounter` of `added()` and `taken()`: yours must not be above the one in your state, and another's not above what it can have counted |
 | `LwwRegister` | win until your clock passes its time. At 2^64 - 1, each `write` is `Overflow` | the `time` in `written()` with your clock |
