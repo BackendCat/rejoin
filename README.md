@@ -74,7 +74,7 @@ bazel_dep(name = "rejoin")
 git_override(
     module_name = "rejoin",
     remote = "https://github.com/BackendCat/rejoin.git",
-    tag = "v0.2.0",
+    tag = "v0.3.0",
 )
 
 bazel_dep(name = "rattle")
@@ -201,7 +201,7 @@ Tests compare every type with a log of the updates. Details: [`docs/verification
 - Both ends have to be Rattle programs, or read `docs/format.md`.
 - Registers and sets have no small change, only their whole state. Counters and sets keep every site's id for ever.
 - A hostile peer can empty your set or list. Networking is yours.
-- A list keeps a mark for each removed item and a place for each insert and move. Places get longer when people add behind each other in turns: 1,000 turns made 13 MB.
+- A list keeps a mark for each removed item and a place for each insert and move. 5,000 items took 0.6 to 3.3 MB.
 - There is no text type. A type of your own needs a proof about its order.
 - Running out of memory aborts the program.
 - The Rattle compiler is not itself verified; its [threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md) lists what you trust.

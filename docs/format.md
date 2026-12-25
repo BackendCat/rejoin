@@ -53,7 +53,7 @@ Ascending means by the `Ord` of the type, so that order is a part of the format,
 | entry of a set | by value, then by site, then by count |
 | option, in a tie of a map's writes | a removal, then the values in their order |
 | slot | writes by time, by site and by value, and then a removal |
-| step | left, then right; then by run, by site and by offset |
+| step | left, then right; then by run, of left ones the highest first and of right ones the lowest first; then by site and by offset |
 | place | by the first step in which two places differ. If one goes on where the other ends, it comes before if its next step is left, and after if that is right |
 | seat, in a tie of one place | by time, then by item |
 

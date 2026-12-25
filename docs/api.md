@@ -85,14 +85,16 @@ Measured on one core of a laptop, with texts of 12 bytes:
 | List | Items | One insert | `items()` | Bytes of the state | Bytes of a change |
 |---|---|---|---|---|---|
 | one site, each item behind the last | 1,000 | 0.1 ms | 0.1 ms | 110 KB | 150 |
-| | 5,000 | 0.7 ms | 0.6 ms | 550 KB | 150 |
-| three sites, anywhere, each item moved once | 1,000 | 0.6 ms | 0.5 ms | 0.9 MB | 500 |
-| | 5,000 | 3 ms | 3 ms | 5.8 MB | 700 |
-| two sites that add behind each other in turns | 100 | 0.02 ms | 0.01 ms | 130 KB | 1,400 |
-| | 1,000 | 1.8 ms | 1.6 ms | 13 MB | 13,000 |
+| | 5,000 | 0.6 ms | 0.6 ms | 550 KB | 150 |
+| two sites that add behind each other in turns | 1,000 | 0.1 ms | 0.1 ms | 110 KB | 150 |
+| | 5,000 | 0.6 ms | 0.6 ms | 550 KB | 150 |
+| the same, each item on top | 5,000 | 0.6 ms | 0.6 ms | 670 KB | 150 |
+| three sites, anywhere, each item moved once | 1,000 | 0.4 ms | 0.4 ms | 540 KB | 300 |
+| | 5,000 | 3 ms | 3 ms | 3.3 MB | 500 |
 
-So a list is pleasant up to some thousand items. The last rows are its weak spot: an item that a site puts behind one of another site has a place one step longer than that, 25 bytes for each step.
-A site that goes on from its own item adds no step.
+So a list is pleasant up to some thousand items. In memory, 5,000 items that two sites added in turns take 0.85 MB. A place has 25 bytes for each step on the way to it in the tree. It has
+one to three if sites add at one spot, in turns or not, and about ten in the last row, where each of the 5,000 items goes anywhere. One habit makes places long: two sites that in
+turns put every item into the exact middle of the list. After 1,000 such items a place has up to 1,000 steps, an insert takes 4 ms, and the state has 13 MB.
 
 ## Saving and loading a state
 
