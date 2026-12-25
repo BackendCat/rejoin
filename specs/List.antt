@@ -1,7 +1,7 @@
 -- A list that several sites edit. `items` has the value of each item, and `seats` every place that was ever given out, with
 -- the item that was put there and when. An item is shown at its latest seat and nowhere else, so two sites that move one
 -- item don't make two of it. An old seat stays, or a site could give out its place again.
-from Prim.Native.Nat use max, suc, zero, ℕ
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌-◌, ◌^◌
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, nat_cmp
 use Rattle.rejoin.specs.Greatest as greatest
 from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp
@@ -13,6 +13,7 @@ from native.Bool use ltb
 from native.List use drop, get_elem?, take
 from std.Bool use Bool, cond, false
 from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -24,6 +25,11 @@ pub record Seat : Type 0 where
 pub data Slot (T : Type 0) : Type 0 where
   Kept : Written T → Slot T
   Removed : Slot T
+
+-- What a derive reads back from the model.
+abbrev pub Slot-fields : {T : Type 0} → Slot T → (Written T × Unit {0}) ⊎ (Unit {0} ⊎ ⊥)
+Slot-fields (Kept written) = inl (written, tt)
+Slot-fields Removed = inr (inl tt)
 
 abbrev pub Seats : Type 0
 Seats = List (Place × Seat)
@@ -76,6 +82,17 @@ mod _ {T : Type 0} where
   -- The list: each item with its name.
   abbrev pub entries : State T → List (Dot × T)
   entries state = map (λ it. it.1) (shown state)
+
+  abbrev pub value_at : ℕ → List (Dot × T) → Option T
+  value_at index list = elim (get_elem? list index) [ none ↦ none | some it ↦ some it.1 ]
+
+  abbrev pub id_at : ℕ → List (Dot × T) → Option Dot
+  id_at index list = elim (get_elem? list index) [ none ↦ none | some it ↦ some it.0 ]
+
+  abbrev pub index_of : Dot → List (Dot × T) → Option ℕ
+  index_of _ [] = none
+  index_of id (first ∷ rest) =
+      cond (is_eq (dot_cmp first.0 id)) (some 0) (elim (index_of id rest) [ none ↦ none | some index ↦ some (suc index) ])
 
 -- ---- Merging
 
@@ -183,3 +200,14 @@ mod _ {T : Type 0} (value_cmp : T → T → Ordering) where
     pub is_own : item.site ≡ site
     pub is_new : lookup (dot_cmp item) old.items ≡ none
     pub edits : Edits old change new (take index (entries old) ++ (item, value) ∷ drop index (entries old))
+
+pub data EditError : Type 0 where
+  OutOfRange Overflow : EditError
+
+abbrev pub EditError-fields : EditError → Unit {0} ⊎ (Unit {0} ⊎ ⊥)
+EditError-fields OutOfRange = inl tt
+EditError-fields Overflow = inr (inl tt)
+
+abbrev pub Refused : {T : Type 0} (is_out : Type 0) → State T → EditError → Type 0
+Refused is_out _ OutOfRange = is_out
+Refused _ state Overflow = clock state ≡ 2 ^ 64 - 1

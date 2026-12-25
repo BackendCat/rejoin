@@ -11,11 +11,13 @@ use Rattle.rejoin.specs.Counts as counts
 use Rattle.rejoin.specs.Lemmas.Counts as counts_lemmas
 from Rattle.rejoin.specs.Lemmas.Exact use
     IsExact, bool_exact, dot-exact, dot_cmp, nat_exact, pair-exact, pair_cmp
+use Rattle.rejoin.specs.Lemmas.List as list_lemmas
 use Rattle.rejoin.specs.Lemmas.LwwMap as map_lemmas
 use Rattle.rejoin.specs.Lemmas.OrSet as set_lemmas
 from Rattle.rejoin.specs.Lemmas.Place use place-total
 use Rattle.rejoin.specs.Lemmas.PnCounter as pn_lemmas
 use Rattle.rejoin.specs.Lemmas.Register as register_lemmas
+use Rattle.rejoin.specs.List as list
 use Rattle.rejoin.specs.LwwMap as lww_map
 use Rattle.rejoin.specs.OrSet as or_set
 from Rattle.rejoin.specs.Place use Place, place_cmp
@@ -111,6 +113,9 @@ mod _ {𝓁} (T : Type 0) (T-PartialEq : core.cmp-PartialEq-Members {𝓁} T)
   pub or_set-impl-Merge-for-OrSet-T-laws :
       IsSemilattice (or_set.IsValid T-Ord.cmp) (or_set.joined T-Ord.cmp)
   or_set-impl-Merge-for-OrSet-T-laws = set_lemmas.laws T-Ord.total T-Element.exact
+
+  pub list-impl-Merge-for-List-T-laws : IsSemilattice list.valid (list.joined T-Ord.cmp)
+  list-impl-Merge-for-List-T-laws = list_lemmas.laws T-Ord.total T-Element.exact
 
 mod _ {𝓁} (K V : Type 0) (K-PartialEq : core.cmp-PartialEq-Members {𝓁} K)
     (K-Eq : core.cmp-Eq-Members {𝓁} K K-PartialEq)

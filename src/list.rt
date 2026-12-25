@@ -1,0 +1,348 @@
+//! A list that several people edit and reorder, for to-do lists, playlists and the lines of an order.
+
+use std::clone::ExactClone;
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::marker::Model;
+use std::vec::Vec;
+
+use crate::merge::{Element, Merge};
+use crate::or_set::Dot;
+use crate::place::Place;
+use crate::register::Written;
+use crate::replica::Replica;
+
+ghost { from Rattle.std.specs.Collections.BTree use Ascends, lookup, seen };
+ghost { from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp };
+
+/// Who put an item in a place, and when: the latest seat of an item is where it stands.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Seat {
+    pub(crate) time: u64,
+    pub(crate) item: Dot,
+}
+
+impl Model for Seat {
+    ghost Value = { specs.list.Seat };
+    ghost Seat = { λ time item. record { time = time; item = item } };
+}
+
+/// What is known of an item. A removal is the greatest, so it is final.
+#[derive(Clone, Drop, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Slot<T> {
+    Kept(Written<T>),
+    Removed,
+}
+
+impl<T> Model for Slot<T> {
+    ghost Value = { specs.list.Slot T };
+    ghost Kept = { λ written. specs.list.Kept written };
+    ghost Removed = { specs.list.Removed };
+}
+
+/// Keeps every place that an item was ever put in, and a mark for each removed item: without them, an older change could
+/// bring back what a later one took away.
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub struct List<T> {
+    items: BTreeMap<Dot, Slot<T>>,
+    seats: BTreeMap<Place, Seat>,
+}
+
+impl<T> Model for List<T> {
+    ghost Value = { specs.list.State T };
+    ghost List = { λ items seats. record { items = items; seats = seats } };
+}
+
+/// An item of a list. Its id stays when the item moves or gets another value, and no other item ever has it.
+#[derive(Drop)]
+pub struct Item<'a, T> {
+    pub id: Dot,
+    pub value: &'a T,
+    place: &'a Place,
+}
+
+impl<'a, T> Model for Item<'a, T> {
+    ghost Value = { specs.place.Place × (specs.or_set.Dot × T) };
+    ghost Item = { λ id value place. (place.now, (id, value.now)) };
+}
+
+/// Why a list wasn't edited. It is as it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditError {
+    OutOfRange,
+    /// The edit would need a number past 2^64 - 1.
+    Overflow,
+}
+
+impl Model for EditError {
+    ghost Value = { specs.list.EditError };
+    ghost OutOfRange = { specs.list.OutOfRange };
+    ghost Overflow = { specs.list.Overflow };
+}
+
+impl<T: Element + Drop> List<T> {
+    pub fn new() -> List<T>
+        ensures { result ≡ record { items = []; seats = [] } }
+    {
+        List { items: BTreeMap::new(), seats: BTreeMap::new() }
+    }
+
+    /// The whole list, in order. The other readers each make this first, so to show a list, ask for it once.
+    pub fn items(&self) -> Vec<Item<'_, T>>
+        ensures { result ≡ specs.list.shown self.now }
+        ensures is_valid { specs.list.valid self.now }
+    {
+        maps_ascend(self);
+        let latest = latest_seats(&self.seats);
+        let mut shown = Vec::new();
+        for (place, seat) in self.seats.iter() {
+            if let Some((at, _)) = latest.get(&seat.item)
+                && *at == place
+                && let Some(Slot::Kept(written)) = self.items.get(&seat.item)
+            {
+                shown.push(Item { id: seat.item, value: &written.value, place });
+            }
+        }
+        shown
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length (specs.list.entries self.now) }
+    {
+        self.items().len()
+    }
+
+    pub fn get(&self, index: usize) -> Option<&T>
+        ensures {
+            elim result [ Some value ↦ Some value.now | None ↦ None ] ≡ specs.list.value_at index (specs.list.entries self.now)
+        }
+    {
+        let items = self.items();
+        let item = items.get(index)?;
+        Some(item.value)
+    }
+
+    /// The name of an item for as long as the list lives, as a key for what else you keep of it.
+    pub fn id_at(&self, index: usize) -> Option<Dot>
+        ensures { result ≡ specs.list.id_at index (specs.list.entries self.now) }
+    {
+        let items = self.items();
+        let item = items.get(index)?;
+        Some(item.id)
+    }
+
+    /// Where an item stands now. `None` if it was removed or never seen.
+    pub fn index_of(&self, id: Dot) -> Option<usize>
+        ensures { result ≡ specs.list.index_of id (specs.list.entries self.now) }
+    {
+        let items = self.items();
+        for index in 0..items.len() {
+            if items[index].id == id {
+                return Some(index);
+            }
+        }
+        None
+    }
+
+    /// The greatest number that any edit was given.
+    fn clock(&self) -> u64
+        ensures { result ≡ specs.list.clock self.now }
+    {
+        let mut greatest = 0;
+        for (id, slot) in self.items.iter() {
+            greatest = greatest.max(id.count);
+            if let Slot::Kept(written) = slot {
+                greatest = greatest.max(written.time);
+            }
+        }
+        for (_, seat) in self.seats.iter() {
+            greatest = greatest.max(seat.item.count).max(seat.time);
+        }
+        greatest
+    }
+}
+
+impl<T: Element + Drop> Merge for List<T> {
+    ghost valid = { specs.list.valid };
+    ghost join = { specs.list.joined T-Ord.cmp };
+
+    fn merge(&mut self, other: &List<T>) {
+        keep_greatest(&mut self.items, &other.items);
+        keep_greatest(&mut self.seats, &other.seats);
+    }
+}
+
+impl<T: Element + Drop> Replica<List<T>> {
+    /// Puts a new item before the one at `index`, or at the end if `index` is the length. Returns the change, a list of
+    /// this one edit, to send in place of the whole. On an error, the value is dropped.
+    pub fn insert(&mut self, index: usize, value: T) -> Result<List<T>, EditError>
+        ensures outcome {
+            elim result [
+                | Ok change ↦ specs.list.Inserts T-Ord.cmp self.old.id index value self.old.state change self.new.state
+                | Err error ↦
+                    specs.list.Refused (length (specs.list.entries self.old.state) < index) self.old.state error
+                      × (self.new ≡ self.old)
+            ]
+        }
+        ensures id { self.new.id ≡ self.old.id }
+    {
+        let items = self.state.items();
+        if items.len() < index {
+            return Err(EditError::OutOfRange);
+        }
+        let Some(time) = self.state.clock().checked_add(1) else { return Err(EditError::Overflow) };
+        let id = Dot { site: self.id, count: time };
+        let place = new_place(time, self.id, index, &items, &self.state.seats);
+        let change = List {
+            items: one(id, Slot::Kept(Written { time, site: self.id, value })),
+            seats: one(place, Seat { time, item: id }),
+        };
+        self.state.merge(&change);
+        Ok(change)
+    }
+
+    /// Gives the item at `index` another value. If two sites do so at once, the later one wins.
+    pub fn set(&mut self, index: usize, value: T) -> Result<List<T>, EditError>
+        ensures outcome {
+            elim result [
+                | Ok change ↦
+                    specs.list.Edits T-Ord.cmp self.old.state change self.new.state
+                      (specs.list.reset index value (specs.list.entries self.old.state))
+                | Err error ↦
+                    specs.list.Refused (length (specs.list.entries self.old.state) ≤ index) self.old.state error
+                      × (self.new ≡ self.old)
+            ]
+        }
+        ensures id { self.new.id ≡ self.old.id }
+    {
+        let Some(id) = self.state.id_at(index) else { return Err(EditError::OutOfRange) };
+        let Some(time) = self.state.clock().checked_add(1) else { return Err(EditError::Overflow) };
+        let change = List {
+            items: one(id, Slot::Kept(Written { time, site: self.id, value })),
+            seats: BTreeMap::new(),
+        };
+        self.state.merge(&change);
+        Ok(change)
+    }
+
+    /// Takes the item at `from` out, and puts it at `to` of the list that is left. If two sites move one item at once, it
+    /// ends where the later one put it, and only there.
+    pub fn move_to(&mut self, from: usize, to: usize) -> Result<List<T>, EditError>
+        ensures outcome {
+            elim result [
+                | Ok change ↦
+                    specs.list.Edits T-Ord.cmp self.old.state change self.new.state
+                      (specs.list.moved from to (specs.list.entries self.old.state))
+                | Err error ↦
+                    let len = length (specs.list.entries self.old.state) in
+                    specs.list.Refused ((len ≤ from) ⊎ (len ≤ to)) self.old.state error × (self.new ≡ self.old)
+            ]
+        }
+        ensures id { self.new.id ≡ self.old.id }
+    {
+        let mut items = self.state.items();
+        if items.len() <= from || items.len() <= to {
+            return Err(EditError::OutOfRange);
+        }
+        let Some(time) = self.state.clock().checked_add(1) else { return Err(EditError::Overflow) };
+        let id = items.remove(from).id;
+        let place = new_place(time, self.id, to, &items, &self.state.seats);
+        let change = List { items: BTreeMap::new(), seats: one(place, Seat { time, item: id }) };
+        self.state.merge(&change);
+        Ok(change)
+    }
+
+    /// Removes the item at `index` for good, whatever other sites do to it in the meantime.
+    pub fn remove(&mut self, index: usize) -> Result<List<T>, EditError>
+        ensures outcome {
+            elim result [
+                | Ok change ↦
+                    specs.list.Edits T-Ord.cmp self.old.state change self.new.state
+                      (specs.list.without index (specs.list.entries self.old.state))
+                | Err error ↦
+                    (error ≡ specs.list.OutOfRange) × (length (specs.list.entries self.old.state) ≤ index)
+                      × (self.new ≡ self.old)
+            ]
+        }
+        ensures id { self.new.id ≡ self.old.id }
+    {
+        let Some(id) = self.state.id_at(index) else { return Err(EditError::OutOfRange) };
+        let change = List { items: one(id, Slot::Removed), seats: BTreeMap::new() };
+        self.state.merge(&change);
+        Ok(change)
+    }
+}
+
+/// Where each item was put last, and when.
+fn latest_seats(seats: &BTreeMap<Place, Seat>) -> BTreeMap<Dot, (&Place, u64)>
+    ensures {
+        (item : _) → elim (lookup (dot_cmp item) result) [ Some it ↦ Some (it.0.now, it.1) | None ↦ None ]
+        ≡ specs.list.latest item seats.now
+    }
+{
+    let mut latest: BTreeMap<Dot, (&Place, u64)> = BTreeMap::new();
+    for (place, seat) in seats.iter() {
+        if let Some((_, time)) = latest.get(&seat.item)
+            && seat.time < *time
+        {
+            continue;
+        }
+        latest.insert(seat.item, (place, seat.time));
+    }
+    latest
+}
+
+/// A place for an item at `index` of what is shown. The seats that show nothing count as neighbours too.
+fn new_place<T: Drop>(time: u64, site: u64, index: usize, items: &[Item<'_, T>], seats: &BTreeMap<Place, Seat>) -> Place
+    requires { index ≤ length items.now }
+    ensures { result ≡ specs.list.new_place time site index items.now seats.now }
+{
+    let low = if index == 0 { None } else { Some(items[index - 1].place) };
+    Place::between(time, site, low, first_after(low, seats))
+}
+
+fn first_after<'a>(low: Option<&Place>, seats: &'a BTreeMap<Place, Seat>) -> Option<&'a Place>
+    ensures { seen result ≡ specs.list.first_after (seen low) seats.now }
+{
+    for (place, _) in seats.iter() {
+        if place.is_after(low) {
+            return Some(place);
+        }
+    }
+    None
+}
+
+/// Keeps the greater of two values that both maps have of a key, and all that only one of them has.
+fn keep_greatest<K: Ord + Clone + ExactClone + Drop, V: Ord + Clone + ExactClone + Drop>(ours: &mut BTreeMap<K, V>, theirs: &BTreeMap<K, V>)
+    ensures { ours.new ≡ specs.greatest.joined K-Ord.cmp V-Ord.cmp ours.old theirs.now }
+    ensures ascends {
+        Ascends K-Ord.cmp ours.old × Ascends K-Ord.cmp theirs.now × Ascends K-Ord.cmp ours.new
+    }
+{
+    // `theirs` may be empty, and then the loop calls nothing on `ours`.
+    ours.len();
+    for (key, value) in theirs.iter() {
+        if let Some(own) = ours.get(key)
+            && value.cmp(own) == Ordering::Less
+        {
+            continue;
+        }
+        ours.insert(key.clone(), value.clone());
+    }
+}
+
+fn one<K: Ord + Drop, V: Drop>(key: K, value: V) -> BTreeMap<K, V>
+    ensures { result ≡ [ (key, value) ] }
+{
+    let mut map = BTreeMap::new();
+    map.insert(key, value);
+    map
+}
+
+/// The keys of both maps ascend, but a proof learns that only from a call.
+fn maps_ascend<T: Element + Drop>(list: &List<T>)
+    ensures { specs.list.valid list.now }
+{
+    list.items.len();
+    list.seats.len();
+}

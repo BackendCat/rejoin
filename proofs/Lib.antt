@@ -2,11 +2,21 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.rejoin.crate.proofs.Sets use unkeyed-keys
+from Rattle.rejoin.crate.proofs.List use
+    list-impl-Replica-List-T-move_to-returns-clause-outcome,
+    list-impl-Replica-List-T-remove-returns-clause-outcome,
+    list-impl-Replica-List-T-remove-returns-else-id_at-clause-outcome,
+    list-impl-Replica-List-T-set-returns-clause-outcome, list-impl-Replica-List-T-set-returns-else-id_at-clause-outcome,
+    list-impl-Replica-List-T-insert-returns-clause-outcome, list-impl-List-T-id_at-returns-in_err-item, list-impl-List-T-get-returns-in_err-item,
+    list-impl-List-T-items-loop-place-preserved, list-latest_seats-loop-place-preserved-2,
+    list-keep_greatest-loop-key-preserved, list-keep_greatest-loop-key-preserved-2
 from Rattle.rejoin.specs.Lemmas.Counts use
     greatest-is-max, increments, share-brings, share-valid, total-fits
+from Rattle.rejoin.specs.Lemmas.List use id-of, index-found, map-length, value-of
 from Rattle.rejoin.specs.Lemmas.Place use gone-on-last
 from std.List use append-nil, append_assoc
 pub mod Sets
+pub mod List
 pub mod LwwMap
 pub mod OrSet
 pub mod Stored
@@ -14,5 +24,5 @@ pub mod StoredMaps
 pub mod StoredStates
 
 pub ruleset default_tactic =
-    (auto, increments, greatest-is-max, share-brings, share-valid, total-fits, unkeyed-keys, gone-on-last, append_assoc,
+    (auto, increments, greatest-is-max, share-brings, share-valid, total-fits, unkeyed-keys, gone-on-last, id-of, index-found, map-length, value-of, append_assoc,
       append-nil)

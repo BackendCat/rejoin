@@ -1,0 +1,387 @@
+-- Answers to the goals of the list's code.
+from RattleGenerated.Prelude use ThisTarget
+mod List ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Iterator.Counted use IsExact
+from Rattle.core.specs.Traits.Cmp use Ordering, is_eq, is_lt
+from Rattle.rejoin.crate.needs use
+    list-impl-List-T-items-loop-place-preserved-goal, list-latest_seats-loop-place-preserved-2-goal,
+    list-impl-List-T-id_at-returns-in_err-item-goal, list-impl-List-T-get-returns-in_err-item-goal,
+    list-impl-Replica-List-T-insert-returns-clause-outcome-goal,
+    list-impl-Replica-List-T-move_to-returns-clause-outcome-goal,
+    list-impl-Replica-List-T-remove-returns-clause-outcome-goal,
+    list-impl-Replica-List-T-remove-returns-else-id_at-clause-outcome-goal,
+    list-impl-Replica-List-T-set-returns-clause-outcome-goal,
+    list-impl-Replica-List-T-set-returns-else-id_at-clause-outcome-goal, list-keep_greatest-loop-key-preserved-goal,
+    list-keep_greatest-loop-key-preserved-2-goal
+from Rattle.rejoin.specs.Greatest use better, joined, raised
+from Rattle.rejoin.specs.Lemmas.Entries use stored-again
+from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp
+from Rattle.rejoin.specs.Lemmas.List use
+    holds, id-of, inserts, later-put, later_of, map-length, moves, no-name, removes-named, sets-named, value-of
+from Rattle.rejoin.specs.Lemmas.Seats use dot-total
+use Rattle.rejoin.specs.List as list
+from Rattle.rejoin.specs.List use
+    Edits, Inserts, Kept, Removed, Slot, State, clock, entries, gathered, held, insertion, latest, new_place, shown,
+    value_of
+from Rattle.rejoin.specs.OrSet use Dot
+from Rattle.rejoin.specs.Place use Place, place_cmp
+from Rattle.std.contracts use
+    collections-btree_map-BTreeMap-kept_invariants-Hidden, collections-btree_map-BTreeMap-read-Hidden
+from Rattle.std.specs.Collections.BTree use altered, keyed, lookup, put, seen
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, get_elem?-eq-none, length, lengths
+from native.Numerals use unary_clauses
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What the map from items to their latest seats says, with the place itself for the reference to it.
+abbrev seat_of : Option (RefValue Place × ℕ) → Option (Place × ℕ)
+seat_of none = none
+seat_of (some it) = some (it.0.now, it.1)
+
+abbrev reads : Option (RefValue (RefValue Place × ℕ)) → Option (Place × ℕ)
+reads found = seat_of (seen found)
+
+either : {A : Type 0} (test : Bool) → cond {A = Option A} test none none ≡ none
+either true = refl
+either false = refl
+
+pub list-impl-List-T-items-loop-place-preserved {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-impl-List-T-items-loop-place-preserved-goal {𝓁}
+list-impl-List-T-items-loop-place-preserved g known =
+    let place = known.in-Some.field-0.0.now in
+    let seat = known.in-Some.field-0.1.now in
+    let state = known.args.self.now in
+    let rest = gathered (held state) known.borrow-next.new.left in
+    let left : known.loop-place.place-iterator.left ≡ (place, seat) ∷ known.borrow-next.new.left =
+      grind (auto, known.next.ensures.value, known.in-Some.is) in
+    let exact : IsExact known.borrow-next.new =
+      grind (auto, known.next.ensures.value, known.in-Some.is, known.loop-place.invariant) in
+    let item : known.fields_of-seat.item ≡ seat.item = ap (λ it. it.item) (sym known.fields_of-seat.is) in
+    let slot : (now : Option (Slot g.T.Value))
+          → lookup (dot_cmp known.fields_of-seat.item) known.fields_of-self.items ≡ now
+          → lookup (dot_cmp seat.item) state.items ≡ now =
+      λ now is. (λ i. lookup (dot_cmp (sym item i)) (known.fields_of-self.is i).items) ∙ is in
+    let holds_there : (found : Option (Place × ℕ)) (now : Option (Slot g.T.Value))
+          → latest seat.item state.seats ≡ found
+          → lookup (dot_cmp seat.item) state.items ≡ now
+          → held state (place, seat) ≡ holds (place, seat) found now =
+      λ _ _ at is i. holds (place, seat) (at i) (is i) in
+    let at_latest : (found : Option (Place × ℕ))
+          → reads known.get.result ≡ found
+          → latest seat.item state.seats ≡ found =
+      λ found is.
+        (λ i. latest (sym item i) (known.fields_of-self.is i).seats)
+        ∙ sym (known.latest_seats-latest.ensures.value known.fields_of-seat.item)
+        ∙ ap seat_of (sym known.get.ensures.value)
+        ∙ is in
+    let step : known.after-match-get.shown ++ rest
+          ≡ known.loop-place.shown ++ put (keyed place (held state (place, seat))) rest =
+      elim known.after-match-get.branch [
+        | inl way ↦
+            let at = way.in-Some-get.field-0.now in
+            let written = way.in-Kept.field-0 in
+            let shows : held state (place, seat) ≡ some (seat.item, written.value) =
+              holds_there (some (at.0.now, at.1)) (some (Kept written))
+                  (at_latest _ (ap reads way.in-Some-get.is))
+                  (slot _ (sym way.get-then-eq.ensures.value ∙ ap seen way.in-Some-get-2.is ∙ ap some way.in-Kept.is))
+                ∙ ap (λ it. cond it (some (seat.item, written.value)) none) (sym way.eq.ensures.value ∙ way.if-eq.is) in
+            ap (λ it. it ++ rest) (way.shown-is ∙ way.push.ensures.value)
+              ∙ append_assoc known.loop-place.shown _ rest
+              ∙ (λ i. known.loop-place.shown ++ (place, (item i, (sym way.fields_of-written.is i).value)) ∷ rest)
+              ∙ ap (λ it. known.loop-place.shown ++ put (keyed place it) rest) (sym shows)
+        | inr way ↦
+            let nothing : held state (place, seat) ≡ none =
+              elim way.not-in-Some.branch [
+                | inl way ↦ holds_there none _ (at_latest _ (ap reads way.in-None.is)) refl
+                | inr (inl way) ↦
+                    let at = way.in-Some-get.field-0.now in
+                    holds_there (some (at.0.now, at.1)) _ (at_latest _ (ap reads way.in-Some-get.is)) refl
+                      ∙ ap (λ it. cond it (keyed seat.item (value_of (lookup (dot_cmp seat.item) state.items))) none)
+                          (sym way.eq.ensures.value ∙ way.if-eq.is)
+                | inr (inr (inl way)) ↦
+                    let at = way.in-Some-get.field-0.now in
+                    holds_there (some (at.0.now, at.1)) none (at_latest _ (ap reads way.in-Some-get.is))
+                        (slot _ (sym way.get-then-eq.ensures.value ∙ ap seen way.in-None-get.is))
+                      ∙ either (is_eq (place_cmp at.0.now place))
+                | inr (inr (inr way)) ↦
+                    let at = way.in-Some-get.field-0.now in
+                    holds_there (some (at.0.now, at.1)) (some Removed) (at_latest _ (ap reads way.in-Some-get.is))
+                        (slot _ (sym way.get-then-eq.ensures.value ∙ ap seen way.in-Some-get-2.is ∙ ap some way.in-Removed.is))
+                      ∙ either (is_eq (place_cmp at.0.now place))
+              ] in
+            ap (λ it. it ++ rest) way.shown-is
+              ∙ ap (λ it. known.loop-place.shown ++ put (keyed place it) rest) (sym nothing)
+      ] in
+    (step ∙ ap (λ it. known.loop-place.shown ++ gathered (held state) it) (sym left) ∙ known.loop-place.invariant.0, exact)
+
+seat-of-put : (test : Bool) (seat : RefValue Place × ℕ) (known : Option (RefValue Place × ℕ))
+    → seat_of (cond test (some seat) known) ≡ cond test (some (seat.0.now, seat.1)) (seat_of known)
+seat-of-put true _ _ = refl
+seat-of-put false _ _ = refl
+
+pub list-latest_seats-loop-place-preserved-2 {𝓁} : list-latest_seats-loop-place-preserved-2-goal {𝓁}
+list-latest_seats-loop-place-preserved-2 known =
+    let place = known.in-Some.field-0.0.now in
+    let seat = known.in-Some.field-0.1.now in
+    let old = known.loop-place.latest in
+    let left : known.loop-place.place-iterator.left ≡ (place, seat) ∷ known.borrow-next.new.left =
+      grind (auto, known.next.ensures.value, known.in-Some.is) in
+    let exact : IsExact known.borrow-next.new =
+      grind (auto, known.next.ensures.value, known.in-Some.is, known.loop-place.invariant) in
+    let is : seat ≡ record { time = known.fields_of-seat.time; item = known.fields_of-seat.item } = known.fields_of-seat.is in
+    let found : (sought : Dot)
+          → lookup (dot_cmp sought) known.borrow-insert.new
+            ≡ cond (is_eq (dot_cmp sought seat.item)) (some (known.in-Some.field-0.0, seat.time))
+                (lookup (dot_cmp sought) old) =
+      λ sought.
+        ap (lookup (dot_cmp sought)) known.insert.ensures.value.1.1
+        ∙ lookup-inserted dot-total known.fields_of-seat.item (known.in-Some.field-0.0, known.fields_of-seat.time) sought
+            old known.loop-place.invariant.1
+        ∙ (λ i. cond (is_eq (dot_cmp sought (sym is i).item)) (some (known.in-Some.field-0.0, (sym is i).time))
+            (lookup (dot_cmp sought) old)) in
+    let before : (sought : Dot) (at : Place × ℕ)
+          → sought ≡ seat.item
+          → seat_of (lookup (dot_cmp sought) old) ≡ some at
+          → at.1 ≤ seat.time =
+      λ sought at same at_is.
+        let gives : reads known.get.result ≡ some at =
+          ap seat_of (known.get.ensures.value ∙ (λ i. lookup (dot_cmp ((ap (λ it. it.item) (sym is) ∙ sym same) i)) old)) ∙ at_is in
+        elim known.not-in-Some.branch [
+          | inl way ↦ absurd (grind only (sym (ap reads way.in-None.is) ∙ gives))
+          | inr way ↦
+              let last = way.in-Some-get.field-0.now in
+              let time : last.1 ≡ at.1 =
+                let both : ◌≡◌ {A = Option (Place × ℕ)} (some (last.0.now, last.1)) (some at) =
+                  sym (ap reads way.in-Some-get.is) ∙ gives in
+                grind only both in
+              subst (λ it. it ≤ seat.time) time
+                (subst (λ it. last.1 ≤ it) (ap (λ it. it.time) (sym is)) way.if-time-time.is)
+        ] in
+    let later : (sought : Dot)
+          → later_of (seat_of (lookup (dot_cmp sought) known.borrow-insert.new)) (latest sought known.borrow-next.new.left)
+            ≡ latest sought known.args.seats.now =
+      λ sought.
+        ap (λ it. later_of (seat_of it) (latest sought known.borrow-next.new.left)) (found sought)
+        ∙ ap (λ it. later_of it (latest sought known.borrow-next.new.left))
+            (seat-of-put (is_eq (dot_cmp sought seat.item)) (known.in-Some.field-0.0, seat.time) (lookup (dot_cmp sought) old))
+        ∙ later-put sought place seat (seat_of (lookup (dot_cmp sought) old)) known.borrow-next.new.left (before sought)
+        ∙ ap (λ it. later_of (seat_of (lookup (dot_cmp sought) old)) (latest sought it)) (sym left)
+        ∙ known.loop-place.invariant.0 sought in
+    (later, known.insert.ensures.value.1.0.1.ascends, exact)
+
+pub list-keep_greatest-loop-key-preserved {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-keep_greatest-loop-key-preserved-goal {𝓁}
+list-keep_greatest-loop-key-preserved g known =
+    let key = known.in-Some.field-0.0.now in
+    let value = known.in-Some.field-0.1.now in
+    let own = known.in-Some-get.field-0.now in
+    let old = known.loop-key.ours in
+    let left : known.loop-key.key-iterator.left ≡ (key, value) ∷ known.borrow-next.new.left =
+      grind (auto, known.next.ensures.value, known.in-Some.is) in
+    let exact : IsExact known.borrow-next.new =
+      grind (auto, known.next.ensures.value, known.in-Some.is, known.loop-key.invariant) in
+    let found : lookup (g.K-Ord.cmp key) old ≡ some own = sym known.get.ensures.value ∙ ap seen known.in-Some-get.is in
+    let loses : is_lt (some (g.V-Ord.cmp value own)) ≡ true =
+      ap (λ it. is_lt (some it)) (sym known.cmp.ensures.value) ∙ grind (auto, known.eq.ensures.value, known.if-eq.is) in
+    let same : raised g.K-Ord.cmp g.V-Ord.cmp key value old ≡ old =
+      ap (λ it. let best = better g.K-Ord.cmp g.V-Ord.cmp it value in
+          altered (g.K-Ord.cmp key) (some (key, best)) (some best) old) found
+        ∙ ap (λ it. let best = cond it own value in altered (g.K-Ord.cmp key) (some (key, best)) (some best) old) loses
+        ∙ stored-again (g.K-Ord.cmp key) (some (key, own)) own old found in
+    (ap (λ it. joined g.K-Ord.cmp g.V-Ord.cmp it known.borrow-next.new.left) (sym same)
+        ∙ ap (joined g.K-Ord.cmp g.V-Ord.cmp old) (sym left)
+        ∙ known.loop-key.invariant.0,
+      known.loop-key.invariant.1, exact)
+
+pub list-keep_greatest-loop-key-preserved-2 {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-keep_greatest-loop-key-preserved-2-goal {𝓁}
+list-keep_greatest-loop-key-preserved-2 g known =
+    let key = known.in-Some.field-0.0.now in
+    let value = known.in-Some.field-0.1.now in
+    let old = known.loop-key.ours in
+    let left : known.loop-key.key-iterator.left ≡ (key, value) ∷ known.borrow-next.new.left =
+      grind (auto, known.next.ensures.value, known.in-Some.is) in
+    let exact : IsExact known.borrow-next.new =
+      grind (auto, known.next.ensures.value, known.in-Some.is, known.loop-key.invariant) in
+    let key_is : known.clone.result ≡ key = g.K-Clone-exact (Unit {𝓁}) _ _ known.clone.ensures.value in
+    let value_is : known.clone-2.result ≡ value = g.V-Clone-exact (Unit {𝓁}) _ _ known.clone-2.ensures.value in
+    let wins : better g.K-Ord.cmp g.V-Ord.cmp (lookup (g.K-Ord.cmp key) old) value ≡ value =
+      elim known.not-in-Some.branch [
+        | inl way ↦ ap (λ it. better g.K-Ord.cmp g.V-Ord.cmp it value) (sym known.get.ensures.value ∙ ap seen way.in-None.is)
+        | inr way ↦
+            let own = way.in-Some-get.field-0.now in
+            let not_less : is_lt (some (g.V-Ord.cmp value own)) ≡ false =
+              ap (λ it. is_lt (some it)) (sym way.cmp.ensures.value)
+                ∙ grind (auto, way.eq.ensures.value, way.if-eq.is) in
+            ap (λ it. better g.K-Ord.cmp g.V-Ord.cmp it value) (sym known.get.ensures.value ∙ ap seen way.in-Some-get.is)
+              ∙ ap (λ it. cond it own value) not_less
+      ] in
+    let after : known.borrow-insert.new ≡ raised g.K-Ord.cmp g.V-Ord.cmp key value old =
+      known.insert.ensures.value.1.1
+        ∙ (λ i. altered (g.K-Ord.cmp (key_is i)) (some (key_is i, value_is i)) (some (value_is i)) old)
+        ∙ ap (λ it. altered (g.K-Ord.cmp key) (some (key, it)) (some it) old) (sym wins) in
+    (ap (λ it. joined g.K-Ord.cmp g.V-Ord.cmp it known.borrow-next.new.left) after
+        ∙ ap (joined g.K-Ord.cmp g.V-Ord.cmp old) (sym left)
+        ∙ known.loop-key.invariant.0,
+      known.insert.ensures.value.1.0.1.ascends, exact)
+
+pub list-impl-List-T-id_at-returns-in_err-item {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-impl-List-T-id_at-returns-in_err-item-goal {𝓁}
+list-impl-List-T-id_at-returns-in_err-item g known =
+    grind (auto, known.get-item.ensures.value, known.in_err-item.is, get_elem?-eq-none, id-of)
+
+pub list-impl-List-T-get-returns-in_err-item {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-impl-List-T-get-returns-in_err-item-goal {𝓁}
+list-impl-List-T-get-returns-in_err-item g known =
+    grind (auto, known.get-item.ensures.value, known.in_err-item.is, get_elem?-eq-none, value-of)
+
+-- ---- The edits
+
+along : {A : Type 0} (Holds : A → Type 0) {x y : A} → x ≡ y → Holds y → Holds x
+along Holds same = subst Holds (sym same)
+
+-- What holds of an edit of the model holds of the code's values, which equal it.
+edited : {T : Type 0} {cmp : T → T → Ordering} (after : List (Dot × T) → List (Dot × T))
+    {old change new state edit : State T}
+    → old ≡ state
+    → change ≡ edit
+    → new ≡ list.joined cmp state change
+    → Edits cmp state edit (list.joined cmp state edit) (after (entries state))
+    → Edits cmp old change new (after (entries old))
+edited {T = T} {cmp = cmp} after {state = state} old_is change_is new_is =
+    along {A = State T × State T × State T} (λ it. Edits cmp it.0 it.1 it.2 (after (entries it.0)))
+      (λ i. (old_is i, change_is i, (new_is ∙ ap (list.joined cmp state) change_is) i))
+
+pub list-impl-Replica-List-T-insert-returns-clause-outcome {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-impl-Replica-List-T-insert-returns-clause-outcome-goal {𝓁}
+list-impl-Replica-List-T-insert-returns-clause-outcome g known =
+    let site = known.fields_of-self.id in
+    let state = known.fields_of-self.state in
+    let index = known.args.index in
+    let value = known.args.value in
+    let time : known.in-Some.field-0 ≡ suc (clock state) =
+      grind (auto, known.checked_add-time.ensures.value, known.in-Some.is, known.clock.ensures.value) in
+    let items : known.deref.result.now ≡ shown state =
+      grind (auto, known.deref.ensures.value, known.items-items.ensures.value) in
+    let fits : index ≤ length (entries state) =
+      grind (auto, map-length, known.if-len-index.is, known.len.ensures.value, known.items-items.ensures.value) in
+    let place : known.new_place-place.result ≡ new_place (suc (clock state)) site index (shown state) state.seats =
+      known.new_place-place.ensures.value
+        ∙ (λ i. new_place (time i) site index (items i) (sym known.fields_of-self-state.is i).seats) in
+    let change : State g.T.Value = record { items = known.one.result; seats = known.one-2.result } in
+    let change_is : change ≡ insertion site index value state =
+      λ i. record {
+        items = (known.one.ensures.value ∙ (λ i.
+          let item : Dot = record { site = site; count = time i } in
+          [ (item, Kept (record { time = time i; site = site; value = value })) ])) i;
+        seats = (known.one-2.ensures.value ∙ (λ i.
+          [ (place i, record { time = time i; item = record { site = site; count = time i } }) ])) i;
+      } in
+    along {A = ℕ × State g.T.Value × State g.T.Value × State g.T.Value}
+      (λ it. Inserts g.T-Ord.cmp it.0 index value it.1 it.2 it.3)
+      (λ i. (ap (λ it. it.id) known.fields_of-self.is i, ap (λ it. it.state) known.fields_of-self.is i, change_is i,
+        (ap (λ it. it.state) known.end-self ∙ known.merge.ensures.joins ∙ ap (list.joined g.T-Ord.cmp state) change_is) i))
+      (inserts g.T-Ord.total g.T-Element.exact site index value state known.items-items.ensures.is_valid fits)
+
+pub list-impl-Replica-List-T-move_to-returns-clause-outcome {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-impl-Replica-List-T-move_to-returns-clause-outcome-goal {𝓁}
+list-impl-Replica-List-T-move_to-returns-clause-outcome g known =
+    let site = known.fields_of-self.id in
+    let state = known.fields_of-self.state in
+    let from = known.args.from in
+    let to = known.args.to in
+    let item = known.remove-id.result in
+    let time : known.in-Some.field-0 ≡ suc (clock state) =
+      grind (auto, known.checked_add-time.ensures.value, known.in-Some.is, known.clock.ensures.value) in
+    let at : get_elem? (shown state) from ≡ some item =
+      ap (λ it. get_elem? it from) (sym known.items-items.ensures.value) ∙ known.remove-id.ensures.value in
+    let left : known.deref.result.now ≡ list.without from (shown state) =
+      grind (auto, known.deref.ensures.value, known.remove-id.ensures.rest, known.items-items.ensures.value, unary_clauses) in
+    let fits : to ≤ length (list.without from (entries state)) =
+      let from_fits : from < length (entries state) =
+        grind (auto, map-length, known.if-len-from.is, known.len.ensures.value, known.items-items.ensures.value) in
+      let to_fits : to < length (entries state) =
+        grind (auto, map-length, known.if-len-to.is, known.len-else-len-from.ensures.value,
+          known.items-items.ensures.value) in
+      grind (lengths, from_fits, to_fits) in
+    let place : known.new_place-place.result
+          ≡ new_place (suc (clock state)) site to (list.without from (shown state)) state.seats =
+      known.new_place-place.ensures.value
+        ∙ (λ i. new_place (time i) site to (left i) (sym known.fields_of-self-state.is i).seats) in
+    let id : known.fields_of-value.id ≡ item.1.0 = ap (λ it. it.1.0) (sym known.fields_of-value.is) in
+    edited (list.moved from to) (ap (λ it. it.state) known.fields_of-self.is)
+      (λ i. record {
+        items = known.new.ensures.value i;
+        seats = (known.one.ensures.value ∙ (λ i. [ (place i, record { time = time i; item = id i }) ])) i;
+      })
+      (ap (λ it. it.state) known.end-self ∙ known.merge.ensures.joins)
+      (moves g.T-Ord.total g.T-Element.exact state known.items-items.ensures.is_valid from item.0 item.1.0 item.1.1 at site to
+        fits)
+
+pub list-impl-Replica-List-T-set-returns-clause-outcome {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-impl-Replica-List-T-set-returns-clause-outcome-goal {𝓁}
+list-impl-Replica-List-T-set-returns-clause-outcome g known =
+    let site = known.fields_of-self.id in
+    let state = known.fields_of-self.state in
+    let id = known.in-Some.field-0 in
+    let time : known.in-Some-checked_add.field-0 ≡ suc (clock state) =
+      grind (auto, known.checked_add-time.ensures.value, known.in-Some-checked_add.is, known.clock.ensures.value) in
+    edited (list.reset known.args.index known.args.value) (ap (λ it. it.state) known.fields_of-self.is)
+      (λ i. record {
+        items = (known.one.ensures.value ∙ (λ i.
+          [ (id, Kept (record { time = time i; site = site; value = known.args.value })) ])) i;
+        seats = known.new.ensures.value i;
+      })
+      (ap (λ it. it.state) known.end-self ∙ known.merge.ensures.joins)
+      (sets-named g.T-Ord.total g.T-Element.exact state known.merge.ensures.are_valid.0 known.args.index id
+        (sym known.id_at-id.ensures.value ∙ known.in-Some.is) site known.args.value)
+
+pub list-impl-Replica-List-T-set-returns-else-id_at-clause-outcome {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-impl-Replica-List-T-set-returns-else-id_at-clause-outcome-goal {𝓁}
+list-impl-Replica-List-T-set-returns-else-id_at-clause-outcome g known =
+    grind (auto, known.id_at-id.ensures.value, known.in-None.is, no-name)
+
+pub list-impl-Replica-List-T-remove-returns-else-id_at-clause-outcome {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-impl-Replica-List-T-remove-returns-else-id_at-clause-outcome-goal {𝓁}
+list-impl-Replica-List-T-remove-returns-else-id_at-clause-outcome g known =
+    grind (auto, known.id_at-id.ensures.value, known.in-None.is, no-name)
+
+pub list-impl-Replica-List-T-remove-returns-clause-outcome {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-impl-Replica-List-T-remove-returns-clause-outcome-goal {𝓁}
+list-impl-Replica-List-T-remove-returns-clause-outcome g known =
+    let state = known.fields_of-self.state in
+    let id = known.in-Some.field-0 in
+    edited (list.without known.args.index) (ap (λ it. it.state) known.fields_of-self.is)
+      (λ i. record { items = known.one.ensures.value i; seats = known.new.ensures.value i })
+      (ap (λ it. it.state) known.end-self ∙ known.merge.ensures.joins)
+      (removes-named g.T-Ord.total g.T-Element.exact state known.merge.ensures.are_valid.0 known.args.index id
+        (sym known.id_at-id.ensures.value ∙ known.in-Some.is))

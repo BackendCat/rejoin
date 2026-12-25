@@ -1,6 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Traits.Iterator.Counted use IsExact
 from Rattle.rejoin.crate.given use
     counts-merge_counts-given, counts-total-given, lww_map-impl-LwwMap-K-V-changed_by-given,
@@ -9,13 +9,18 @@ from Rattle.rejoin.crate.given use
     or_set-remove_all-given, or_set-removed_there-given, stored-impl-Pack-for-BTreeMap-K-V-pack-given,
     stored-impl-Pack-for-BTreeMap-K-V-unpack-given, stored-impl-Pack-for-BTreeSet-T-pack-given,
     stored-impl-Pack-for-BTreeSet-T-unpack-given, place-impl-Ord-for-Place-cmp-given,
-    place-impl-Place-is_right_of-given
+    place-impl-Place-is_right_of-given, list-impl-List-T-items-given, list-impl-List-T-index_of-given,
+    list-impl-List-T-clock-given, list-latest_seats-given, list-first_after-given, list-keep_greatest-given
 from Rattle.rejoin.crate.proofs.Sets use run_of, unkeyed
 from Rattle.rejoin.specs.Counts use joined, total, valid
+use Rattle.rejoin.specs.Greatest as greatest
+from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp
+from Rattle.rejoin.specs.Lemmas.List use later_of, shifted
 from Rattle.rejoin.specs.Lemmas.Stored use IsReading
+use Rattle.rejoin.specs.List as list
 use Rattle.rejoin.specs.LwwMap as lww_map
 from Rattle.rejoin.specs.OrSet use
-    AreCovered, arrived, distinct, entries_of, entry_cmp, removed_there, taken_out
+    AreCovered, Dot, arrived, distinct, entries_of, entry_cmp, removed_there, taken_out
 from Rattle.rejoin.specs.Place use is_right_of, place_cmp
 from Rattle.rejoin.specs.Stored use all_bytes, map_bytes, pair_bytes, pair_fits
 from Rattle.std.contracts use
@@ -23,11 +28,11 @@ from Rattle.std.contracts use
     collections-btree_map-BTreeMap-read-Hidden,
     collections-btree_set-BTreeSet-kept_invariants-Hidden,
     collections-btree_set-BTreeSet-read-Hidden
-from Rattle.std.specs.Collections.BTree use Each, keys, seen
-from native.List use length
+from Rattle.std.specs.Collections.BTree use Ascends, Each, keys, lookup, seen
+from native.List use drop, length
 from std.List use map, ◌++◌
 from std.Logic use ◌↔◌
-from std.Option use none
+from std.Option use none, some
 from std.Path use ◌≡◌
 
 -- What is left to merge gives, from here, what the whole gave at the start.
@@ -203,6 +208,70 @@ stored-impl-Pack-for-BTreeSet-T-unpack g = record {
       IsReading g.T-Ord.cmp (λ it. g.T-Pack.fits it.0) (λ it. g.T-Pack.bytes it.0) now.left-initial.now now.for-end
         now.set now.left.now
       × (length now.set ≡ now.for-counter);
+}
+
+abbrev pub list-impl-List-T-items {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → list-impl-List-T-items-given {𝓁, _} g
+list-impl-List-T-items g = record {
+  loop-place = λ now.
+      (now.shown ++ list.gathered (list.held now.self.now) now.place-iterator.left ≡ list.shown now.self.now)
+      × IsExact now.place-iterator;
+}
+
+abbrev pub list-impl-List-T-index_of {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → list-impl-List-T-index_of-given {𝓁, _} g
+list-impl-List-T-index_of g = record {
+  loop-index = λ now.
+      shifted now.index (list.index_of now.id (map (λ it. it.1) (drop now.index now.items)))
+      ≡ list.index_of now.id (list.entries now.self.now);
+}
+
+abbrev pub list-impl-List-T-clock {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → list-impl-List-T-clock-given {𝓁, _} g
+list-impl-List-T-clock g = record {
+  loop-id = λ now.
+      (max now.greatest (list.items_clock now.id-iterator.left) ≡ list.items_clock now.self.now.items)
+      × IsExact now.id-iterator;
+  loop-seat = λ now.
+      (max now.greatest (list.seats_clock now.seat-iterator.left) ≡ list.clock now.self.now)
+      × IsExact now.seat-iterator;
+}
+
+abbrev pub list-latest_seats {𝓁} : list-latest_seats-given {𝓁, _}
+list-latest_seats = record {
+  loop-place = λ now.
+      ((item : Dot) → later_of
+          (elim (lookup (dot_cmp item) now.latest) [ some it ↦ some (it.0.now, it.1) | none ↦ none ])
+          (list.latest item now.place-iterator.left)
+        ≡ list.latest item now.seats.now)
+      × Ascends dot_cmp now.latest
+      × IsExact now.place-iterator;
+}
+
+abbrev pub list-first_after {𝓁} : list-first_after-given {𝓁, _}
+list-first_after = record {
+  loop-place = λ now.
+      (list.first_after (seen now.low) now.place-iterator.left ≡ list.first_after (seen now.low) now.seats.now)
+      × IsExact now.place-iterator;
+}
+
+-- What is left to merge gives, from here, what the whole gave at the start.
+abbrev pub list-keep_greatest {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → list-keep_greatest-given {𝓁, _} g
+list-keep_greatest g = record {
+  loop-key = λ now.
+      (greatest.joined g.K-Ord.cmp g.V-Ord.cmp now.ours.old now.key-iterator.left
+        ≡ greatest.joined g.K-Ord.cmp g.V-Ord.cmp now.args.ours.old now.theirs.now)
+      × Ascends g.K-Ord.cmp now.ours.old
+      × IsExact now.key-iterator;
 }
 
 -- The steps that are left compare as the two places do.

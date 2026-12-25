@@ -1,5 +1,5 @@
 -- What a reader of a list sees after an edit, and that merging lists is a semilattice.
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped, nat_total, then_total, total_on
 from Rattle.core.specs.Traits.Cmp use
     Equal, Greater, IsTotalOrder, Less, Ordering, and_then, is_eq, is_lt, nat_cmp, reversed
@@ -163,7 +163,7 @@ no-such-item item (first ∷ rest) each = by_order (dot_cmp item first.0) each.0
 
 mod _ {T : Type 0} where
   -- What `held` gives, by whether the seat is the latest and by what is known of the item.
-  abbrev holds : Place × Seat → Option (Place × ℕ) → Option (Slot T) → Option (Dot × T)
+  abbrev pub holds : Place × Seat → Option (Place × ℕ) → Option (Slot T) → Option (Dot × T)
   holds seat found slot = cond (is_at seat.0 found) (keyed seat.1.item (value_of slot)) none
 
   held-is : (state : State T) (seat : Place × Seat) (entry : Dot × T)
@@ -231,7 +231,7 @@ mod _ {T : Type 0} where
 
 -- ---- What a reader sees after an edit
 
-map-length : {A B : Type 0} (part : A → B) (xs : List A) → length (map part xs) ≡ length xs
+pub map-length : {A B : Type 0} (part : A → B) (xs : List A) → length (map part xs) ≡ length xs
 map-length _ [] = refl
 map-length part (_ ∷ xs) = ap suc (map-length part xs)
 
@@ -265,7 +265,7 @@ reset-is {T = T} zero value was item (first ∷ rest) is =
     ap (λ (it : Dot × T). [ (it.0, value) ] ++ rest) same
 reset-is (suc index) value was item (first ∷ rest) is = ap (λ it. first ∷ it) (reset-is index value was item rest is)
 
-mapped-at : {A B : Type 0} (part : A → B) (list : List A) (index : ℕ) (value : A)
+pub mapped-at : {A B : Type 0} (part : A → B) (list : List A) (index : ℕ) (value : A)
     → get_elem? list index ≡ some value
     → get_elem? (map part list) index ≡ some (part value)
 mapped-at _ [] _ _ is = absurd (grind only is)
@@ -785,3 +785,109 @@ removal-stays {T = T} {cmp = cmp} order exact one other item is_valid is_valid_t
     wins none = refl
     wins (some (Kept _)) = refl
     wins (some Removed) = refl
+
+-- ---- What the loops of the code keep
+
+-- The later of two latest seats, one from the seats before some point and one from those after it.
+abbrev pub later_of : Option (Place × ℕ) → Option (Place × ℕ) → Option (Place × ℕ)
+later_of none after = after
+later_of (some seat) after = some (last_of seat after)
+
+last-wins : (at seat : Place × ℕ) (later : Option (Place × ℕ))
+    → at.1 ≤ seat.1
+    → last_of at (some (last_of seat later)) ≡ last_of seat later
+last-wins at seat none is =
+    ap (λ it. cond {A = Place × ℕ} it at seat) (let less : ltb seat.1 at.1 ≡ false = grind only is in less)
+last-wins at seat (some other) is = by_test (ltb other.1 seat.1) refl
+  where
+    by_test : (less : Bool)
+        → ltb other.1 seat.1 ≡ less
+        → last_of at (some (cond less seat other)) ≡ cond less seat other
+    by_test true _ =
+        ap (λ it. cond {A = Place × ℕ} it at seat) (let less : ltb seat.1 at.1 ≡ false = grind only is in less)
+    by_test false tells =
+        ap (λ it. cond {A = Place × ℕ} it at other)
+          (let less : ltb other.1 at.1 ≡ false = grind only (is, tells) in less)
+
+-- A seat that is no earlier than what is known of its item becomes what is known of it.
+pub later-put : (sought : Dot) (place : Place) (seat : Seat) (known : Option (Place × ℕ)) (rest : Seats)
+    → ((at : Place × ℕ) → sought ≡ seat.item → known ≡ some at → at.1 ≤ seat.time)
+    → later_of (cond (is_eq (dot_cmp sought seat.item)) (some (place, seat.time)) known) (latest sought rest)
+      ≡ later_of known (latest sought ((place, seat) ∷ rest))
+later-put sought place seat known rest before = by_tie (is_eq (dot_cmp sought seat.item)) refl known before
+  where
+    by_tie : (tied : Bool)
+        → is_eq (dot_cmp sought seat.item) ≡ tied
+        → (known : Option (Place × ℕ))
+        → ((at : Place × ℕ) → sought ≡ seat.item → known ≡ some at → at.1 ≤ seat.time)
+        → later_of (cond tied (some (place, seat.time)) known) (latest sought rest)
+          ≡ later_of known
+              (cond tied (some (last_of (place, seat.time) (latest sought rest))) (latest sought rest))
+    by_tie true _ none _ = refl
+    by_tie true is (some at) before =
+        elim (tie-is sought seat.item true is) [
+          | inl same ↦ sym (ap some (last-wins at (place, seat.time) (latest sought rest) (before at same refl)))
+          | inr differs ↦ absurd (grind only (differs, is))
+        ]
+    by_tie false _ _ _ = refl
+
+abbrev pub shifted : ℕ → Option ℕ → Option ℕ
+shifted _ none = none
+shifted count (some index) = some (count + index)
+
+-- What a reader of one item gets, by what the whole list has there.
+pub id-of : {T : Type 0} (all : List (Place × (Dot × T))) (index : ℕ)
+    → list.id_at index (map (λ it. it.1) all) ≡ elim (get_elem? all index) [ none ↦ none | some it ↦ some it.1.0 ]
+id-of [] _ = refl
+id-of (_ ∷ _) zero = refl
+id-of (_ ∷ rest) (suc index) = id-of rest index
+
+pub value-of : {T : Type 0} (all : List (Place × (Dot × T))) (index : ℕ)
+    → list.value_at index (map (λ it. it.1) all) ≡ elim (get_elem? all index) [ none ↦ none | some it ↦ some it.1.1 ]
+value-of [] _ = refl
+value-of (_ ∷ _) zero = refl
+value-of (_ ∷ rest) (suc index) = value-of rest index
+
+pub index-found : {T : Type 0} (id : Dot) (all : List (Place × (Dot × T))) (index : ℕ) (it : Place × (Dot × T))
+    → get_elem? all index ≡ some it
+    → shifted index (list.index_of id (map (λ it. it.1) (drop index all)))
+      ≡ cond (is_eq (dot_cmp it.1.0 id)) (some index)
+          (shifted (index + 1) (list.index_of id (map (λ it. it.1) (drop (index + 1) all))))
+index-found id all index it is =
+    ap (λ it. shifted index (list.index_of id (map (λ it. it.1) it))) (at-index all index it is)
+    ∙ by_tie (is_eq (dot_cmp it.1.0 id)) (list.index_of id (map (λ it. it.1) (drop (suc index) all)))
+    ∙ ap (λ next. cond (is_eq (dot_cmp it.1.0 id)) (some index)
+        (shifted next (list.index_of id (map (λ it. it.1) (drop next all))))) (let next : suc index ≡ index + 1 = omega in next)
+  where
+    by_tie : (tied : Bool) (later : Option ℕ)
+        → shifted index (cond tied (some 0) (elim later [ none ↦ none | some it ↦ some (suc it) ]))
+          ≡ cond tied (some index) (shifted (suc index) later)
+    by_tie true _ = ap some (let same : index + 0 ≡ index = omega in same)
+    by_tie false none = refl
+    by_tie false (some it) = ap some (let same : index + suc it ≡ suc index + it = omega in same)
+
+pub no-name : {T : Type 0} (all : List (Dot × T)) (index : ℕ) → list.id_at index all ≡ none → length all ≤ index
+no-name [] _ _ = omega
+no-name (_ ∷ _) zero is = absurd (grind only is)
+no-name (_ ∷ rest) (suc index) is = let shorter = no-name rest index is in omega shorter
+
+-- The item that has a name at an index of the list, with its place and value.
+named : {T : Type 0} (all : List (Place × (Dot × T))) (index : ℕ) (id : Dot)
+    → list.id_at index (map (λ it. it.1) all) ≡ some id
+    → (place : Place) × (was : T) × (get_elem? all index ≡ some (place, (id, was)))
+named [] _ _ is = absurd (grind only is)
+named {T = T} (first ∷ _) zero id is =
+    let same : first.1.0 ≡ id = grind only is in
+    (first.0, first.1.1, λ i. some (first.0, (same i, first.1.1)))
+named (_ ∷ rest) (suc index) id is = named rest index id is
+
+mod _ {T : Type 0} {cmp : T → T → Ordering} (order : IsTotalOrder cmp) (exact : IsExact cmp) (state : State T)
+    (is_valid : valid state) (index : ℕ) (id : Dot) (is : list.id_at index (entries state) ≡ some id) where
+  pub sets-named : (site : ℕ) (value : T)
+      → list.Edits cmp state (assignment site id value state) (list.joined cmp state (assignment site id value state))
+          (reset index value (entries state))
+  sets-named = let (place, was, at) = named (shown state) index id is in sets order exact state is_valid index place id was at
+
+  pub removes-named :
+      list.Edits cmp state (removal id) (list.joined cmp state (removal id)) (without index (entries state))
+  removes-named = let (place, was, at) = named (shown state) index id is in removes order exact state is_valid index place id was at
