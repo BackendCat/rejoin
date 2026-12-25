@@ -14,7 +14,7 @@ the id of its site, so `OrSet::new().add(5)` finds no method `add`. `merge` also
 | `LwwRegister<T>` | `new()`, `from_written(Option<Written<T>>) -> LwwRegister<T>` | `write(value: T, now: u64) -> Result<(), Overflow>` | `value() -> Option<&T>`, `written() -> &Option<Written<T>>` |
 | `LwwMap<K, V>` | `new()`, `from_bytes(..)` | `set(key: K, value: V, now: u64)`, `remove(key: K, now: u64)`, both `Result<LwwMap<K, V>, Overflow>` | `get(&K) -> Option<&V>`, `entries() -> &BTreeMap<K, Written<Option<V>>>`, `newest_time() -> Option<u64>`, `changed_by(&LwwMap<K, V>) -> Vec<&K>` |
 | `OrSet<T>` | `new()`, `from_parts(BTreeSet<Entry<T>>, BTreeMap<u64, u64>) -> Option<OrSet<T>>` | `add(value: T) -> Result<(), Overflow>`, `remove(&T) -> bool` | `contains(&T) -> bool`, `values() -> Vec<&T>`, `entries() -> &BTreeSet<Entry<T>>`, `context() -> &BTreeMap<u64, u64>` |
-| `List<T>` | `new()`, `from_bytes(..)` | `insert(index: usize, value: T)`, `set(index: usize, value: T)`, `move_to(from: usize, to: usize)`, `remove(index: usize)`, all `Result<List<T>, EditError>` | `items() -> Vec<Item<T>>`, `len() -> usize`, `get(usize) -> Option<&T>`, `id_at(usize) -> Option<Dot>`, `index_of(Dot) -> Option<usize>` |
+| `List<T>` | `new()`, `from_bytes(..)` | `insert(index: usize, value: T)`, `set(index: usize, value: T)`, `move_to(from: usize, to: usize)`, `remove(index: usize)`, all `Result<List<T>, EditError>` | `items() -> Vec<Item<T>>`, `len() -> usize`, `get(usize) -> Option<&T>`, `id_at(usize) -> Option<Dot>`, `index_of(Dot) -> Option<usize>`, `newest() -> u64` |
 | `Replica<S>` | `claim(id: u64, state: S) -> Replica<S>` | `merge(&mut self, other: &S)` | `id() -> u64`, `state() -> &S` |
 
 `T`, `K` and `V` are `u8`, `u16`, `u32`, `u64`, `i64`, `bool`, `char`, `String`, `Dot`, a pair of such types, or a type of your own that is `Element` (see below). With `Element` alone you
@@ -29,6 +29,8 @@ None has `Debug` or `Display`: print what you read. The proof of `==` is `same_s
   as [`examples/sites`](../examples/sites/src/main.rt) does.
 - `from_parts` of a set gives an `Option`: `None` if some entry's add is not in the context. That of `PnCounter` gives a value.
 - `values()` gives each value of the set once, ascending, where `entries()` has an entry for each add, so a value that two sites added appears twice.
+- A `List` is not `Send`, since its places share memory by `Rc`. The compiler refuses to give one to another thread: keep it on one, and send its bytes. The other five types can go.
+- `String` compares byte by byte, so a letter that is spelled in two ways in Unicode makes two keys or two values. Normalize texts first.
 - `Overflow` is a unit struct with `Debug`. A list has `EditError` instead. An update whose number no longer fits returns it and changes nothing, so do not drop the
   `Result`: the compiler does not warn.
 
@@ -37,6 +39,11 @@ None has `Debug` or `Display`: print what you read. The proof of `==` is `same_s
 A key of an `LwwMap` is a register of its own: the write with the later time wins, then the one with the higher site id, then the greater value. `set` and
 `remove` write at the later of `now` and one past the last write of that key, so a site's own write always follows what it has seen, also if two clocks show the
 same number. They return the change, a map with that one entry, and any site may merge it.
+
+- Of two writes that did not know of each other, the earlier is gone from every copy after the merges, and nobody is told. If both matter, give each site a key of its own, or use
+  a set.
+- `now` needs the same unit and the same start on all sites, and in all versions of your program. A site that gives milliseconds wins over one that gives seconds for good, and so
+  does your new version over the old one, if it changed the unit.
 
 - A change holds one key, and nothing about the others. A site that has the earlier writes needs no more. One that starts from nothing, or that missed a change,
   gets a whole state: `other.state()`, or its bytes. Send one now and then, since you may not notice a loss.
@@ -84,6 +91,7 @@ returns the change, a small list that any site may merge.
   that waits for a user keeps the id, and asks `index_of(id)` when the user has chosen. It gives `None` if the item isn't shown now: it was removed, or its insert hasn't arrived.
 - Two sites move one item: it stands where the later move put it, and only there. Two sites `set` one item: the later value stays. "Later" is by a number that the list counts itself,
   one past the greatest that the site has seen in any state or change, so there is no clock to pass in. At equal numbers the higher site id wins.
+- One site moves an item and another one gives it a new value: both are kept.
 - `move_to(i, i)` changes nothing and gives an empty change, so a drag that ends where it began doesn't undo another site's move. `set` to the value that is there already is an edit,
   and can win over another site's new value: skip it if you don't mean that.
 - A removal is final. It wins over every move and value that other sites give the item at the same time, and a later `insert` of the same value makes a new item.
@@ -98,7 +106,7 @@ returns the change, a small list that any site may merge.
   site 2 can land between 12 and 11. It also says nothing about an item that both move: site 1 moves 9 and 8 into the gap, site 2 moves 7 and 9 there, and merged it reads 9 7 8, since the later
   move of 9 counts.
 - `EditError::OutOfRange` means that the index is not in the list, and `EditError::Overflow` that the list has seen the number 2^64 - 1. Then nothing changes. `OutOfRange` goes first, and `move_to(i, i)` and `remove` never overflow.
-  That number can come from a list that shows nothing, so a hostile peer can end all edits but removals.
+  That number can come from a list that shows nothing, so a hostile peer can end all edits but removals. `newest()` tells it.
 - A list compares and merges like the other types, so what was said of changes of a map holds: save the state, and the changes that wait, before you send one. A change that got lost comes
   with the next whole state of a site that has seen it, so send one now and then, and never restore a site from a change.
 - Changes that wait for a signal can be joined: keep one list of them, `waiting.merge(&change)`, and send that. Any site may merge it, once or twice, before or after others. A change alone spells
@@ -186,7 +194,25 @@ pub fn written_and_read<S: Stored>(state: &S) -> Option<S>
 - For lists from somebody you don't trust, 1 MB is a good bound. Reading, showing, saving and editing the worst lists that we could build take time in proportion to their size. But `==` and `merge`
   with a list that has the same places, read apart, grow with the square: 1 MB takes up to 0.3 s, 3 MB took 3 s, and 12 MB half a minute. So a peer that sends a large list twice can keep you busy.
 - Read the bytes as the type that wrote them. They name `LwwMap`, but not `K` and `V`: a map of `u64` read as one of `i64` may be accepted.
-- There is no checksum. A changed bit in a time or a count can give another valid state, so use one if your disk or network needs it.
+- There is no checksum. A changed bit in a time or a count can give another valid state, which spreads with every merge: one bit made 9,223,372,036,854,775,813 of a count of 5.
+  Use one if your disk or network needs it.
+- `None` can mean a file that was cut short, one of another type, or one by a newer version of this crate, if that has another format. To tell them apart, write a number of your own in
+  front.
+
+## Before you merge what somebody sent
+
+A state can speak for every site, also for yours, and a merge has no way back. So take states only from sites that you trust, or from a channel that signs them. What a
+wrong one can do, and what to look at first:
+
+| Type | What a wrong state can do for good | Compare before the merge |
+|---|---|---|
+| `GCounter`, `PnCounter` | make a count as large as it likes. With your count at 2^64 - 1, each `increment` is `Overflow` | `counts()`, for `PnCounter` of `added()` and `taken()`: yours must not be above the one in your state, and another's not above what it can have counted |
+| `LwwRegister` | win until your clock passes its time. At 2^64 - 1, each `write` is `Overflow` | the `time` in `written()` with your clock |
+| `LwwMap` | the same, for each key | `newest_time()` with your clock |
+| `OrSet` | remove every value, by naming all adds as seen. With your count at 2^64 - 1, each `add` is `Overflow` | `context()`: your count must not be above the one in your state. That values are removed looks like an honest removal |
+| `List` | remove every item. With the clock at 2^64 - 1, only `remove` works | `newest()` with that of your list: it grows by one at most for each edit that somebody made. That items are removed looks like an honest removal |
+
+If an honest state has a higher count for your id than your own state, then you are the one that was set back: claim a new id.
 
 ## Building a state from its parts
 
@@ -304,5 +330,6 @@ your order is total, which `auto` does not find; the library has them for number
 - A missing `ghost { from Rattle.rejoin.specs ... }`, or `specs.X` in its place, gives `... is not in scope`.
 - A `proofs/Lib.antt` without the `default_tactic` line leaves every `ensures` of yours open.
 - `one.merge(&two)` on replicas: `expected &GCounter, found &Replica<GCounter>`. Pass `two.state()`.
-- Two sites with one id converge, but lose increments and adds. Give each site its own id.
+- Two sites with one id converge, but lose increments, adds and items. An id that counts the installs, or is 1 in every new one, does that. Draw 64 random bits from the system once, and
+  save them beside the state.
 - ``has no method `to_bytes` in scope``, ``has no member `from_bytes` ``: `use rejoin::Stored` is missing.

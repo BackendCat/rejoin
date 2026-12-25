@@ -30,6 +30,7 @@ and the constructors `from_counts` and `from_parts` promise it of what they buil
 | `items()`, `len()`, `get`, `id_at` and `index_of` read one and the same list. | their clauses, all about `entries` |
 | A list shows an item once, whoever moved it. An item with a value and a place that was not removed is shown. | `shown-once`, `living-is-shown` |
 | An item that one side removed is in no merge with that side. | `removal-stays` |
+| Once a site has seen a removal of an item, in a change or a state, no later state of it shows the item, whatever else it sees and by whatever route. | `removed-for-good` |
 | The place of a new item is after its lower neighbour and before the higher one, whatever the two are. | `between-them` |
 | Two sites insert and move items into one gap of a list, each in any order, next to the ends of the gap or to what it put there itself. Then all places of one site are before all places of the other. The two ends are the same for both, the numbers in them are at most the clock with which each starts, and neither hears of the other's items. It is about places: that two histories of edits give out such places is not a theorem. | `gaps-do-not-mix` |
 | The `change()` of a counter, merged into any valid state, gives the larger of the two counts of this site and leaves the other sites' counts. | `share-brings`, the clause `brings` of `change` |
@@ -100,6 +101,8 @@ the choice of a new one are checked apart from it: they are proved against `spec
 are not proved. `src/tests/bytes.rt` holds the bytes of a state of each type, of each kind of value and of the order of each key type, written
 without `Pack`. For a list it also has bytes that spell a shared way in another way, which are refused, and a file of 1.6 MB whose places have 200 million steps if each
 is spelled out. It cuts and mangles the bytes of random states: what is accepted has to give the same bytes again.
+`src/tests/states/` holds what each version since 0.2.0 saved, written by the program `tests/states` when built with that version. This version has to read it, go on from it and
+save it as the same bytes.
 
 ## Outside the proofs
 
@@ -178,7 +181,7 @@ You provide:
   `.cache/upstream/rattle/build/rattle`). Upstream's README gives four to six hours and 32 GiB of memory to bootstrap
   it. The compiler that we built from that commit has the sha256
   `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`.
-- Bazelisk as `bazel` (the version is pinned in `.bazelversion`), x86-64 Linux with AVX2, and room for the proofs: the
+- Bazelisk as `bazel` (the version is pinned in `.bazelversion`), Linux on an x86-64-v3 processor, and room for the proofs: the
   first proved build checks the library proofs of upstream's `std` and takes minutes, up to 14 GiB of memory and
   about 7 GB of disk.
 - For the AnTT checks: `antt` built in the same checkout (`.cache/upstream/antt/target/release/antt`), or a command in

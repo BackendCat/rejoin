@@ -65,7 +65,7 @@ steps: 12 and 12
 
 ## Install
 
-You need Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, a processor with AVX2, and [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`. [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) has that Rattle already built, unofficially. [Building it yourself](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) takes hours.
+You need Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, an x86-64-v3 processor, and [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`. [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) has that Rattle already built, unofficially. [Building it yourself](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) takes hours.
 
 Then make a folder with five files. `.bazelversion` and `.bazelrc` are copies of this repository's, and `src/main.rt` is the example above. `MODULE.bazel`:
 
@@ -74,7 +74,7 @@ bazel_dep(name = "rejoin")
 git_override(
     module_name = "rejoin",
     remote = "https://github.com/BackendCat/rejoin.git",
-    tag = "v0.3.0",
+    tag = "v0.3.1",
 )
 
 bazel_dep(name = "rattle")
@@ -116,7 +116,7 @@ A merge keeps the larger count of each site (`GCounter`, `PnCounter`), the later
 | `OrSet<T>` | `add(T)`, `remove(&T) -> bool` | `contains(&T)`, `values() -> Vec<&T>` |
 | `List<T>` | `insert(usize, T)`, `set(usize, T)`, `move_to(usize, usize)`, `remove(usize)` | `items()`, `get(usize)`, `len()`, `id_at(usize)`, `index_of(Dot)` |
 
-Each edit but `remove` of a set returns a `Result`. If a number no longer fits or an index is out of range, nothing changes. The getters lend, so `.clone()` what you keep. [`docs/api.md`](docs/api.md) has every call, saving and loading, and your own element type.
+Each edit but `remove` of a set returns a `Result`. If a number no longer fits or an index is out of range, nothing changes. The getters lend, so `.clone()` what you keep. [`docs/api.md`](docs/api.md) has every call.
 
 ## Settings on two devices
 
@@ -138,7 +138,7 @@ Save first, then send. From [`examples/settings`](examples/settings/src/main.rt)
     }
 ```
 
-A change may arrive late, twice or out of order. It doesn't know the rest, so never restart from one. A new device gets a whole state first, and a later whole state brings what was in lost changes.
+A change may arrive late, twice or out of order. It doesn't know the rest, so never restart from one. A new device gets a whole state first. What was in lost changes comes with a later whole state of a site that has seen them.
 
 The other device reads both with `from_bytes`, which gives `None` for a message that was cut short, and merges them. `changed_by` lists the keys that will read differently, so call it before `merge`. Merge also if it lists none.
 
@@ -161,7 +161,7 @@ Both have apples, milk and bread. One of them is in the shop without a signal ([
     ];
 ```
 
-After merging each other's changes, both hold eggs, rye bread and apples, the apples once. `items()` gives each `id` and `value`. As with settings, save the state and the waiting changes before you send, and now and then send a whole state. Join waiting changes with `merge`: together they are smaller. [Times and sizes](docs/api.md#how-large-a-list-can-be).
+After merging each other's changes, both hold eggs, rye bread and apples, the apples once. As with settings, save the state and the waiting changes before you send. Join waiting changes with `merge`: together they are smaller. [Times and sizes](docs/api.md#how-large-a-list-can-be).
 
 ## Prove your own function
 
@@ -180,36 +180,33 @@ Then a function that merges both ways can promise that both states are equal, an
 The compiler proves the following in every proved build:
 
 - Sites that started alike and have seen the same updates hold equal states, whatever the order, the repeats and the route.
-- Merging is commutative, associative and idempotent for every type.
+- Merging commutes, associates and is idempotent.
 - Two sites with different ids that count on from one state lose no increment.
 - After an `add` that returned `Ok`, a set holds that value and what it held before. After `remove`, it holds the rest.
 - If each site has its own id, an add that the removing site had not seen survives the merge. A state that it had already merged cannot bring the value back.
 - `from_bytes` gives back the state that `to_bytes` was given. It accepts nothing but the exact bytes of the state that it returns, and that state is valid to merge.
-- After an edit of a list that returned `Ok`, it reads as the old one with just that edit. An item is shown once, whoever moved it, and one whose removal has arrived is gone for good. The places that two sites give out in one gap don't mix, [if neither builds on what others put there](docs/api.md#lists).
-- `changed_by` lists exactly the keys whose value a merge changes, each once.
-- A map after a `set` or `remove` that returned `Ok` is the map before, merged with the change.
+- After an edit of a list that returned `Ok`, it reads as the old one with just that edit. An item is shown once, whoever moved it. One whose removal has arrived never comes back. The places that two sites give out in one gap don't mix, [if neither builds on what others put there](docs/api.md#lists).
 - Every call returns, and none panics, as long as the code of your own types does the same.
 
-Tests compare every type with a log of the updates. Details: [`docs/verification.md`](docs/verification.md).
+Tests compare every type with a log of the updates. **[All promises](docs/guarantees.md)**, what holds each, and what we do not promise.
 
 ## Limits
 
-- Every site needs an id of its own. Sites that share one still converge, but can lose increments, adds and items. So can a site restored from an old backup: come back under a new id, and merge a whole state from another site before you edit.
-- A site whose clock is far ahead wins over writes that have not seen its own, until their clocks pass it. Check `newest_time()` of a received map against your clock before you merge.
+- Every site needs an id of its own: draw 64 random bits from the system once, and save them beside the state. Sites that share one lose increments, adds and items without an error. A copied phone or an old backup needs a new id, and a whole state from another site before you edit.
+- Of two writes at once the later stays, and nothing tells of the other. `now` needs one unit on all sites and in all versions of your program: milliseconds win over seconds for good. A clock far ahead wins until the others pass it.
+- States are not signed. A hostile peer, or one flipped bit, can raise a count, empty your set or list, or end your edits for good, and it spreads. [Compare before you merge](docs/api.md#before-you-merge-what-somebody-sent).
+- A list keeps a mark for each removed item, and can grow by moves alone: three items took 330 KB after 10,000 moves, and so did the next change. 5,000 items took 0.7 MB.
 - A map keeps one entry for each key ever used, also after `remove`.
-- Both ends have to be Rattle programs, or read `docs/format.md`.
-- Registers and sets have no small change, only their whole state. Counters and sets keep every site's id for ever.
-- A hostile peer can empty your set or list. Networking is yours.
-- A list keeps a mark for each removed item. 5,000 items took 0.7 MB on disk.
-- There is no text type. A type of your own needs a proof about its order.
+- Registers and sets have only their whole state to send. Counters and sets keep every site's id for ever.
+- There is no text type.
 - Running out of memory aborts the program.
 - The Rattle compiler is not itself verified; its [threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md) lists what you trust.
 
 ## Documentation
 
-- [`docs/api.md`](docs/api.md): every call with its types, saving and loading, your own element type
-- [`docs/format.md`](docs/format.md): the bytes of each type, with examples
-- [`docs/verification.md`](docs/verification.md): every theorem, trusted base, checks and how to repeat them
+- [`docs/api.md`](docs/api.md): every call, saving and loading, your own element type
+- [`docs/format.md`](docs/format.md): the bytes of each type
+- [`docs/verification.md`](docs/verification.md): every theorem, trusted base, checks
 - [CHANGELOG](CHANGELOG.md), [CONTRIBUTING](CONTRIBUTING.md), [SECURITY](SECURITY.md)
 
 ## License
