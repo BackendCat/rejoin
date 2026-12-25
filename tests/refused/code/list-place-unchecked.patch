@@ -1,0 +1,14 @@
+A new item beside its neighbour, without a look at whether it stands before the next one.
+Refused: `place-impl-Place-next_to` has goals
+
+--- a/src/place.rt
++++ b/src/place.rt
+@@ -175,7 +175,7 @@
+         let new = Step { side, run, site, offset: MIDDLE };
+         let place = Place::beside(new, steps, other);
+         // A state from elsewhere can have runs that are newer than its clock, and then this may stand past a neighbour.
+-        if place.is_between(low, high) {
++        if true {
+             return place;
+         }
+         let mut steps = steps.to_vec();

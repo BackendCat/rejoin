@@ -1,12 +1,13 @@
-A new item always hangs from the one before it, though something hangs there already, so it can land behind the next.
+A new item always goes right of the one before it, though something hangs there already, so it can land behind the next.
 Refused: between-them
-Refused: one_gap
 
 --- a/specs/Place.antt
 +++ b/specs/Place.antt
-@@ -132,4 +132,4 @@
- between run site none (some high) = left_child run site none high
- between run site (some low) none = right_child run site low none
- between run site (some low) (some high) =
--    cond (is_right_of low high) (left_child run site (some low) high) (right_child run site low (some high))
-+    right_child run site low (some high)
+@@ -161,6 +161,6 @@
+ between run site low high =
+     if_between low high (gone_on up site (way_to low))
+       (if_between low high (gone_on down site (way_to high))
+-        (cond (hangs low high)
++        (cond false
+           (next_to Left run site low high (way_to high) (way_to low))
+           (next_to Right run site low high (way_to low) (way_to high))))

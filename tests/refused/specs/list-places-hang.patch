@@ -1,0 +1,15 @@
+Every new item hangs from its neighbour, so places get longer with each turn that two sites take.
+Refused: in_turns_at_the_end
+Refused: in_turns_on_top
+
+--- a/specs/Place.antt
++++ b/specs/Place.antt
+@@ -152,7 +152,7 @@
+ -- The new child is for a state from elsewhere, which can have runs that are newer than its own clock.
+ abbrev pub next_to : Side → (run site : ℕ) → (low high : Option Place) → (place other : Place) → Place
+ next_to side run site low high place other =
+-    if_between low high (some (beside side (new_step side run site) place other)) (child side run site place)
++    child side run site place
+ 
+ -- The place of a new item between two places that stand next to each other. `none` is an end. A site goes on its own run if
+ -- it can. If not, the item goes left of the higher place if that hangs right of the lower, and right of the lower if it

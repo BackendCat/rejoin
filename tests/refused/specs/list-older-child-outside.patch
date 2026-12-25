@@ -1,0 +1,15 @@
+Of two left children the older comes first, so an item on top has to hang below the last one there.
+Refused: turn-total
+Refused: in_turns_on_top
+
+--- a/specs/Place.antt
++++ b/specs/Place.antt
+@@ -39,7 +39,7 @@
+ -- Of two right children the newer comes last, and of two left children the newer comes first: always the outer one. So a new
+ -- item can stand beside its neighbour in the tree and need not hang from it.
+ abbrev pub turn_cmp : Side → ℕ → Side → ℕ → Ordering
+-turn_cmp Left x Left y = nat_cmp y x
++turn_cmp Left x Left y = nat_cmp x y
+ turn_cmp Left _ Right _ = Less
+ turn_cmp Right _ Left _ = Greater
+ turn_cmp Right x Right y = nat_cmp x y
