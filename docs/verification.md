@@ -34,7 +34,8 @@ and the constructors `from_counts` and `from_parts` promise it of what they buil
 | Two sites insert and move items into one gap of a list, each in any order, next to the ends of the gap or to what it put there itself. Then all places of one site are before all places of the other. The two ends are the same for both, the numbers in them are at most the clock with which each starts, and neither hears of the other's items. It is about places: that two histories of edits give out such places is not a theorem. | `gaps-do-not-mix` |
 | The `change()` of a counter, merged into any valid state, gives the larger of the two counts of this site and leaves the other sites' counts. | `share-brings`, the clause `brings` of `change` |
 | A change counts as seen like a whole state does, so sites that have heard the same changes and states hold equal states. | `change-reaches` |
-| The places of a list are saved with each shared way written once, and reading gives the same places. | `reads-back`, the clauses of `shorten` and `lengthen` in `src/seats.rt` |
+| Reading the saved places of a list gives the same places. | `reads-back`, the clauses of `shorten` and `lengthen` in `src/seats.rt` |
+| A way that the places of a list share is saved once. | the clause of `shorten`, which gives `shorts` of `specs/Seats.antt`; `Holds`, `holds-one` and `none-behind-new` in `specs/Lemmas/Seats.antt`; `shared_once` and `branches_once` in `specs/Examples.antt`. It is what `shorts` says and not a theorem about the count of steps, and `reads-back` alone would allow every way to be spelled out |
 | `from_bytes` of what `to_bytes` gave is that state. What it accepts is valid, and the input is exactly the bytes of what it returns, so each state has one byte string. | the clauses `back` and `accepts` of `Stored`; `written_and_read` and `received` in `examples/restore` |
 | `==` on two states is true exactly if they are equal, for every type. | the clauses of `same_sets`, `same_registers`, `same_maps`, `same_lists`, `same_counters`, `same_pn_counters` in `examples/restore` |
 | Two writes that tie in time, site and value are equal, so both sides keep the same one. | `written-exact` |
@@ -133,9 +134,10 @@ is spelled out. It cuts and mangles the bytes of random states: what is accepted
 - Costs in a map of n keys: `get`, `set` and `remove` take O(log n). `merge` and `changed_by` look up each key of the other map, and `newest_time` reads
   the whole map. `to_bytes` and `from_bytes` take each entry once, and `from_bytes` inserts it into a tree.
 - Costs in a list that knows n items, removed ones too: every reader and every edit sorts the places that are shown, with O(n log n) comparisons at most, and fewer if the order of the
-  ids is nearly that of the list. Places that share a way share it in memory, and each step has a link that jumps far back, so a comparison takes O(log d) steps for places of up to d steps.
-  An edit also reads the way to one neighbour, d steps. `to_bytes` and `from_bytes` take each shared step once, with a look-up in a tree for it. A merge that brings long
-  ways that the list has already shares them again now and then, so memory stays in proportion to the bytes. `docs/api.md` has measurements.
+  ids is nearly that of the list. Each step has a link that jumps far back, so a comparison takes O(log d) steps for places of up to d steps, if what they share is in memory once. For two places
+  with equal ways in two copies it takes O(d). So `==`, and a merge of what both lists have, take the sum of the depths of all places if the two lists were read apart, which can grow with the square
+  of the size. An edit also reads the way to one neighbour, d steps. `to_bytes` and `from_bytes` take each shared step once, with a look-up in a tree for it. A merge can leave copies
+  of ways that the list has already. It shares all ways again when it took more steps in such copies than there were ways, so memory stays in proportion to the bytes. `docs/api.md` has measurements.
 - Costs in a set of n entries: `contains` takes O(log n), `add` and `remove` O(log n) for each entry of that value, and a
   merge reads both sets whole. The first three clone the value to look it up.
 - A `Replica` of your own `Merge` type can only merge and be read. Edits need a method of this crate.

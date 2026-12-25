@@ -122,19 +122,26 @@ The insert is one into the middle by a site that has not written before. The cha
 | the same, before the last item | 5,000 | 0.45 ms | 0.45 ms | 675 KB | 259 | 1.4 MB |
 | the same, on top | 5,000 | 0.16 ms | 0.21 ms | 675 KB | 226 | 1.4 MB |
 | three sites, anywhere, as many moves as items | 1,000 | 0.5 ms | 0.5 ms | 147 KB | 853 | 0.30 MB |
-| | 5,000 | 2.5 ms | 2.5 ms | 738 KB | 1,183 | 1.5 MB |
-| two sites in turns, in the exact middle | 1,000 | 0.05 ms | 0.9 ms | 135 KB | 33 KB | 0.26 MB |
+| | 5,000 | 3 ms | 3 ms | 738 KB | 1,183 | 1.5 MB |
+| two sites in turns, in the exact middle | 1,000 | 0.04 ms | 0.05 ms | 135 KB | 33 KB | 0.26 MB |
 | a queue with one writer: a job goes in at index 1, and the first one is put off by `move_to(0, 1)`, 1,000 times | 1,002 | 0.08 ms | 0.08 ms | 168 KB | 66 KB | 0.36 MB |
 | 2,000 moves to random places, two sites in turns | 10 | under 0.01 ms | under 0.01 ms | 2 KB | 701 | under 0.01 MB |
-| the last and the first of three to the middle, in turns, 1,000 moves | 3 | under 0.01 ms | 0.08 ms | 33 KB | 33 KB | 0.10 MB |
-| 10,000 of them | 3 | 0.1 ms | 1.1 ms | 330 KB | 330 KB | 1.0 MB |
+| the last and the first of three to the middle, in turns, 1,000 moves | 3 | under 0.01 ms | under 0.01 ms | 33 KB | 33 KB | 0.10 MB |
+| 10,000 of them | 3 | under 0.01 ms | under 0.01 ms | 330 KB | 330 KB | 1.0 MB |
 
-So a list is pleasant up to some thousand items. A place is a way through a tree, and a state writes and keeps each step of the ways once, however many items stand behind it. An item
-takes 90 bytes and those of its text, and each step 33. That is about one step for each item. Steps that lead to no item any more are left out.
+So a list is pleasant up to some thousand items. A place is a way through a tree. A state writes each step of the ways once, however many items stand behind it, and a list that was read has
+it in memory once. A merge can leave several copies, until they are as many as the steps of the list. Then all ways are shared again. Steps that lead to no item any more are left out.
+
+The bytes of a list are 25, and 82 and the value for each item (90 and the text for a `String`), 34 for each removed item, and 33 for each step. Most rows have about one step for each item. But
+moves add steps too: the last row has 10,001 of them for three items.
+
+What costs time depends on the edits. Items that were put in all over the list part near the root, and `items()` follows links in memory to find where: that is the slowest row. Deep places are cheap
+to compare as long as they are shared. `==`, and a merge with a list that has the same items, are slower if the two were read apart: for 4,000 items that all went into the exact middle, 27 ms, and
+four times that for twice the items. A copy that was made with `clone` takes well under 0.1 ms.
 
 What can still be long is the change of one edit, since it spells out the whole way to its place, 33 bytes for a step. If each edit goes between the last two that were
 put there, that way gets longer with every edit. The rows with a change of 33 KB or more have such a history, and one writer is enough for it. Join changes that wait, as
-[above](#lists), and they share their ways too.
+[above](#lists), and they share their ways too. That costs little: 4,000 moves join in 1 ms. If more waits than the whole state has bytes, send the state.
 
 ## Saving and loading a state
 
@@ -175,7 +182,9 @@ pub fn written_and_read<S: Stored>(state: &S) -> Option<S>
 - What `from_bytes` accepts is a valid state, and the input is exactly its bytes. For anything else it returns `None`. With the types of this crate it always
   returns, doesn't panic, and reserves no memory for a length that the input only claims. With a type of your own, that also rests on your `Pack`.
 - Bound the length of a file or a message before you read it into memory. A long input that is right is read whole, and what is in it can stay in your state for ever. Reading takes memory in
-  proportion to the input: up to 12 times its length for the worst lists that we could build. That is measured and not proved, and the values of a type of your own come on top.
+  proportion to the input: about 12 times its length in our measurements, for the worst lists that we could build. That is no proved bound, so leave room, and the values of a type of your own come on top.
+- For lists from somebody you don't trust, 1 MB is a good bound. Reading, showing, saving and editing the worst lists that we could build take time in proportion to their size. But `==` and `merge`
+  with a list that has the same places, read apart, grow with the square: 1 MB takes up to 0.3 s, 3 MB took 3 s, and 12 MB half a minute. So a peer that sends a large list twice can keep you busy.
 - Read the bytes as the type that wrote them. They name `LwwMap`, but not `K` and `V`: a map of `u64` read as one of `i64` may be accepted.
 - There is no checksum. A changed bit in a time or a count can give another valid state, so use one if your disk or network needs it.
 

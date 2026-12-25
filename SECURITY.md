@@ -10,7 +10,8 @@ rejoin merges states that may come from other sites. A report is wanted for:
 - a build rule that turns proofs off without saying so.
 
 Not a vulnerability, since the README says it: a hostile peer that sends a state that empties a set, sites that share an id and lose
-increments, and a program that runs out of memory. A problem in Rattle's compiler or in AnTT belongs to
+increments, and a program that runs out of memory. Nor is it one that a list of many megabytes takes long to compare or to merge with a copy that was read apart, since that time grows with the
+square of the size: bound what you accept from others, to 1 MB for example, which takes up to 0.3 s ([`docs/api.md`](docs/api.md#saving-and-loading-a-state)). A problem in Rattle's compiler or in AnTT belongs to
 [Rattle](https://github.com/anthropics/rattle).
 
 ## How to report
