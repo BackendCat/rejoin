@@ -1,5 +1,6 @@
 mod bytes;
 mod model;
+mod states;
 mod subjects;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -378,7 +379,7 @@ fn a_queue_stays_small() {
     assert!(List::from_bytes(&site.state().to_bytes()) == Some(site.state().clone()));
 }
 
-/// The places that items had before are not kept, so a list doesn't grow with its moves.
+/// These moves soon stop building on older places, and what no place builds on is left out.
 #[test]
 fn a_list_that_is_reordered_stays_small() {
     let start = listing(1, "abc");
@@ -389,6 +390,40 @@ fn a_list_that_is_reordered_stays_small() {
     }
     assert!(sites[0].state() == sites[1].state());
     assert!(sites[0].state().to_bytes().len() < 8_000);
+}
+
+/// Each of these moves builds on the place that the one before it gave out, so all of them are kept.
+#[test]
+fn moves_alone_can_make_a_list_grow() {
+    let mut site = listing(1, "abc");
+    for turn in 0..1000 {
+        assert!(site.move_to(if turn % 2 == 0 { 2 } else { 0 }, 1).is_ok());
+    }
+    let len = site.state().to_bytes().len();
+    assert!(30_000 < len && len < 40_000);
+}
+
+#[test]
+fn a_move_and_a_new_value_at_once_are_both_kept() {
+    let mut one = listing(1, "abc");
+    let mut other = Replica::claim(2, one.state().clone());
+    assert!(one.move_to(0, 2).is_ok() && other.set(0, 'x').is_ok());
+    one.merge(other.state());
+    other.merge(one.state());
+    assert!(values(one.state()) == "bcx" && one.state() == other.state());
+}
+
+#[test]
+fn a_list_tells_the_greatest_number_that_it_has_seen() {
+    assert!(List::<u64>::new().newest() == 0);
+    let mut site = listing(1, "abc");
+    let Ok(change) = site.move_to(0, 2) else { panic!("the edit was refused") };
+    assert!(site.state().newest() == 4 && change.newest() == 4);
+    let mut other = listing(2, "x");
+    other.merge(&change);
+    assert!(other.state().newest() == 4);
+    // Nothing is shown of the item that moved, whose value is not here. Its number counts all the same.
+    assert!(values(other.state()) == "x");
 }
 
 /// Every item lies on the way to the next one. A site that got only every other change then gets the whole list, and has two copies

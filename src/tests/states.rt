@@ -1,0 +1,103 @@
+//! States that released versions saved. Whoever updates has only such bytes, so these files are never changed, and each release
+//! adds its own: `bazel run //tests/states > src/tests/states/v0_3_1.rt`.
+
+mod v0_2_0;
+mod v0_3_0;
+mod v0_3_1;
+
+use std::string::String;
+use std::vec::Vec;
+
+use crate::{GCounter, List, LwwMap, LwwRegister, OrSet, PnCounter, Replica, Stored};
+
+fn from_hex(text: &str) -> Vec<u8> {
+    let digits = text.as_bytes();
+    let mut bytes = Vec::new();
+    for at in 0..digits.len() / 2 {
+        let digit = |byte: u8| if byte >= b'a' { byte - b'a' + 10 } else { byte - b'0' };
+        bytes.push(digit(digits[2 * at]) * 16 + digit(digits[2 * at + 1]));
+    }
+    bytes
+}
+
+/// The state, which this version still saves as the same bytes.
+fn read<S: Stored>(text: &str) -> S {
+    let bytes = from_hex(text);
+    let Some(state) = S::from_bytes(&bytes) else { panic!("a saved state is refused") };
+    assert!(state.to_bytes() == bytes);
+    state
+}
+
+fn counters_are_read(counter: &str, both_ways: &str) {
+    let mut site = Replica::claim(1, read::<GCounter>(counter));
+    assert!(site.state().value() == 5 + u64::MAX as u128);
+    assert!(site.increment(1).is_ok() && site.state().value() == 6 + u64::MAX as u128);
+    let mut site = Replica::claim(2, read::<PnCounter>(both_ways));
+    assert!(site.state().value() == -7);
+    assert!(site.decrement(1).is_ok() && site.state().value() == -8);
+}
+
+fn registers_are_read(unwritten: &str, written: &str) {
+    assert!(read::<LwwRegister<String>>(unwritten).value().is_none());
+    let mut site = Replica::claim(2, read::<LwwRegister<String>>(written));
+    assert!(site.state().value() == Some(&String::from("na\u{ef}ve")));
+    // A clock that is behind still writes later than what was saved.
+    assert!(site.write(String::from("new"), 0).is_ok());
+    let mut other = read::<LwwRegister<String>>(written);
+    crate::Merge::merge(&mut other, site.state());
+    assert!(other.value() == Some(&String::from("new")));
+}
+
+fn maps_are_read(map: &str) {
+    let map = read::<LwwMap<String, String>>(map);
+    assert!(map.get(&String::from("theme")) == Some(&String::from("dark")));
+    assert!(map.get(&String::from("sound")).is_none() && map.entries().len() == 2);
+    assert!(map.newest_time() == Some(12));
+}
+
+fn sets_are_read(set: &str) {
+    let mut site = Replica::claim(1, read::<OrSet<u64>>(set));
+    assert!(site.state().values() == [&7, &9] && site.state().entries().len() == 2);
+    assert!(site.add(8).is_ok() && site.state().contains(&8));
+}
+
+fn lists_are_read(list: &str) {
+    let mut site = Replica::claim(1, read::<List<String>>(list));
+    assert!(texts(site.state()) == ["eggs", "rye bread", "apples"]);
+    assert!(site.move_to(2, 0).is_ok());
+    assert!(texts(site.state()) == ["apples", "eggs", "rye bread"]);
+}
+
+fn texts(list: &List<String>) -> Vec<&str> {
+    let mut texts = Vec::new();
+    for item in list.items() {
+        texts.push(item.value.as_str());
+    }
+    texts
+}
+
+#[test]
+fn states_that_0_2_0_saved_are_read() {
+    counters_are_read(v0_2_0::G_COUNTER, v0_2_0::PN_COUNTER);
+    registers_are_read(v0_2_0::LWW_REGISTER_UNWRITTEN, v0_2_0::LWW_REGISTER);
+    maps_are_read(v0_2_0::LWW_MAP);
+    sets_are_read(v0_2_0::OR_SET);
+}
+
+#[test]
+fn states_that_0_3_0_saved_are_read() {
+    counters_are_read(v0_3_0::G_COUNTER, v0_3_0::PN_COUNTER);
+    registers_are_read(v0_3_0::LWW_REGISTER_UNWRITTEN, v0_3_0::LWW_REGISTER);
+    maps_are_read(v0_3_0::LWW_MAP);
+    sets_are_read(v0_3_0::OR_SET);
+    lists_are_read(v0_3_0::LIST);
+}
+
+#[test]
+fn states_that_0_3_1_saved_are_read() {
+    counters_are_read(v0_3_1::G_COUNTER, v0_3_1::PN_COUNTER);
+    registers_are_read(v0_3_1::LWW_REGISTER_UNWRITTEN, v0_3_1::LWW_REGISTER);
+    maps_are_read(v0_3_1::LWW_MAP);
+    sets_are_read(v0_3_1::OR_SET);
+    lists_are_read(v0_3_1::LIST);
+}

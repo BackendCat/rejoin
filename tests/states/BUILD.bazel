@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "states",
+    deps = [
+        "//:rejoin",
+        "@rattle//library/std",
+    ],
+)

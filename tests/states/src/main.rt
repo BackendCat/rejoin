@@ -1,0 +1,65 @@
+//! Prints states of every type as bytes, for `src/tests/states/`: what a released version saved has to be read by each later one.
+
+#![targets("x86_64-linux")]
+
+use rejoin::{GCounter, List, LwwMap, LwwRegister, OrSet, PnCounter, Replica, Stored};
+
+#[unconfined]
+fn show(name: &str, bytes: &[u8]) {
+    print!("pub const {name}: &str = \"");
+    for byte in bytes {
+        print!("{byte:02x}");
+    }
+    println!("\";");
+}
+
+#[unconfined]
+fn main() {
+    let mut phone = Replica::claim(1, GCounter::new());
+    let mut laptop = Replica::claim(0xfedc_ba98_7654_3210, GCounter::new());
+    let _ = phone.increment(5);
+    let _ = laptop.increment(u64::MAX);
+    phone.merge(laptop.state());
+    show("G_COUNTER", &phone.state().to_bytes());
+
+    let mut phone = Replica::claim(1, PnCounter::new());
+    let mut laptop = Replica::claim(2, PnCounter::new());
+    let _ = phone.increment(5);
+    let _ = laptop.decrement(12);
+    phone.merge(laptop.state());
+    show("PN_COUNTER", &phone.state().to_bytes());
+
+    let mut phone = Replica::claim(1, LwwRegister::new());
+    show("LWW_REGISTER_UNWRITTEN", &phone.state().to_bytes());
+    let _ = phone.write(String::from("na\u{ef}ve"), 1_700_000_000_000);
+    show("LWW_REGISTER", &phone.state().to_bytes());
+
+    let mut phone = Replica::claim(1, LwwMap::new());
+    let _ = phone.set(String::from("theme"), String::from("light"), 10);
+    let _ = phone.set(String::from("sound"), String::from("on"), 11);
+    let _ = phone.set(String::from("theme"), String::from("dark"), 9);
+    let _ = phone.remove(String::from("sound"), 12);
+    show("LWW_MAP", &phone.state().to_bytes());
+
+    let mut phone = Replica::claim(1, OrSet::new());
+    let _ = phone.add(7u64);
+    let _ = phone.add(8);
+    let mut laptop = Replica::claim(2, phone.state().clone());
+    laptop.remove(&8);
+    let _ = laptop.add(7);
+    let _ = laptop.add(9);
+    phone.merge(laptop.state());
+    show("OR_SET", &phone.state().to_bytes());
+
+    let mut phone = Replica::claim(1, List::new());
+    for (index, name) in ["apples", "milk", "bread"].iter().enumerate() {
+        let _ = phone.insert(index, String::from(*name));
+    }
+    let mut laptop = Replica::claim(2, phone.state().clone());
+    let _ = laptop.insert(1, String::from("eggs"));
+    let _ = laptop.move_to(0, 3);
+    let _ = phone.remove(1);
+    let _ = phone.set(1, String::from("rye bread"));
+    phone.merge(laptop.state());
+    show("LIST", &phone.state().to_bytes());
+}
