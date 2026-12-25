@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+- New type `List<T>`, a list that several sites edit and reorder, for tasks, playlists and the lines of an order. `insert`, `set`, `move_to` and `remove` on its
+  replica return the change. An item that two sites move lands once, and a removal is final. `docs/api.md` says up to what size it is pleasant.
+- `to_bytes()` and `from_bytes()` for it, with the first byte 6. `Vec<T>` is `Pack`.
+- The rule set `with_states` also covers lists of numbers and of `String`.
+- New example `examples/shopping`: two people, one shopping list, one of them offline.
+
+Nothing was removed or renamed, and no clause and no byte of 0.2 changed. `List`, `Item` and `EditError` are new names, which `use rejoin::*` would bring in.
+
 ## 0.2.0
 
 - New type `LwwMap<K, V>`, a map that keeps the last write of each key, for settings, titles and flags. `set` and `remove` on its replica return the

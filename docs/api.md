@@ -4,7 +4,7 @@ Every call with its types and what the compiler has proved about it. For a stran
 
 ## Who calls what
 
-A state is a plain value: `GCounter`, `PnCounter`, `LwwRegister<T>`, `LwwMap<K, V>` or `OrSet<T>`. Edits go through a `Replica`, which pairs a state with
+A state is a plain value: `GCounter`, `PnCounter`, `LwwRegister<T>`, `LwwMap<K, V>`, `OrSet<T>` or `List<T>`. Edits go through a `Replica`, which pairs a state with
 the id of its site, so `OrSet::new().add(5)` finds no method `add`. `merge` also works on a bare state, through the trait `Merge`.
 
 | Type | Make | Edit (on a `Replica`) | Read |
@@ -14,6 +14,7 @@ the id of its site, so `OrSet::new().add(5)` finds no method `add`. `merge` also
 | `LwwRegister<T>` | `new()`, `from_written(Option<Written<T>>) -> LwwRegister<T>` | `write(value: T, now: u64) -> Result<(), Overflow>` | `value() -> Option<&T>`, `written() -> &Option<Written<T>>` |
 | `LwwMap<K, V>` | `new()`, `from_bytes(..)` | `set(key: K, value: V, now: u64)`, `remove(key: K, now: u64)`, both `Result<LwwMap<K, V>, Overflow>` | `get(&K) -> Option<&V>`, `entries() -> &BTreeMap<K, Written<Option<V>>>`, `newest_time() -> Option<u64>`, `changed_by(&LwwMap<K, V>) -> Vec<&K>` |
 | `OrSet<T>` | `new()`, `from_parts(BTreeSet<Entry<T>>, BTreeMap<u64, u64>) -> Option<OrSet<T>>` | `add(value: T) -> Result<(), Overflow>`, `remove(&T) -> bool` | `contains(&T) -> bool`, `values() -> Vec<&T>`, `entries() -> &BTreeSet<Entry<T>>`, `context() -> &BTreeMap<u64, u64>` |
+| `List<T>` | `new()`, `from_bytes(..)` | `insert(index: usize, value: T)`, `set(index: usize, value: T)`, `move_to(from: usize, to: usize)`, `remove(index: usize)`, all `Result<List<T>, EditError>` | `items() -> Vec<Item<T>>`, `len() -> usize`, `get(usize) -> Option<&T>`, `id_at(usize) -> Option<Dot>`, `index_of(Dot) -> Option<usize>` |
 | `Replica<S>` | `claim(id: u64, state: S) -> Replica<S>` | `merge(&mut self, other: &S)` | `id() -> u64`, `state() -> &S` |
 
 `T`, `K` and `V` are `u8`, `u16`, `u32`, `u64`, `i64`, `bool`, `char`, `String`, `Dot`, a pair of such types, or a type of your own that is `Element` (see below). With `Element` alone you
@@ -27,7 +28,7 @@ None has `Debug` or `Display`: print what you read. The proof of `==` is `same_s
   as [`examples/sites`](../examples/sites/src/main.rt) does.
 - `from_parts` of a set gives an `Option`: `None` if some entry's add is not in the context. That of `PnCounter` gives a value.
 - `values()` gives each value of the set once, ascending, where `entries()` has an entry for each add, so a value that two sites added appears twice.
-- `Overflow` is a unit struct with `Debug`. An update whose number no longer fits returns it and changes nothing, so do not drop the
+- `Overflow` is a unit struct with `Debug`. A list has `EditError` instead. An update whose number no longer fits returns it and changes nothing, so do not drop the
   `Result`: the compiler does not warn.
 
 ## Maps
@@ -48,7 +49,50 @@ same number. They return the change, a map with that one entry, and any site may
   key at one time gets the next number.
 - `Overflow` concerns one key, the one whose last write has the time 2^64 - 1. The others go on.
 
-For the other types, compare `value()` or `values()` before and after the merge.
+For the other types, compare `value()`, `values()` or `items()` before and after the merge.
+
+## Lists
+
+A `List<T>` is a list that several sites edit and reorder: tasks, a playlist, the lines of an order. Each edit takes an index into what `items()` shows now, and
+returns the change, a small list that any site may merge.
+
+<!-- example: examples/shopping/src/main.rt 21-25 -->
+```rattle
+    let mut home = Replica::claim(1, Shopping::new());
+    for name in ["apples", "milk", "bread"] {
+        let end = home.state().len();
+        home.insert(end, String::from(name))?;
+    }
+```
+
+- `insert(index, value)` puts the item before the one at `index`, or at the end if `index` is the length. `move_to(from, to)` takes the item out and puts it at `to` of
+  the list that is left, so `to` is where it stands afterwards.
+- An `Item` has an `id`, a `Dot`, and `value`, a reference. The id stays when the item moves or gets another value. Between two edits a merge can shift every index, so a screen
+  that waits for a user keeps the id, and asks `index_of(id)` when the user has chosen. It gives `None` if the item was removed in the meantime.
+- Two sites move one item: it stands where the later move put it, and only there. Two sites `set` one item: the later value stays. "Later" is by a number that the list counts itself,
+  one past the greatest that the site has seen, so there is no clock to pass in. At equal numbers the greater place wins for a move, and the higher site id for a value.
+- A removal is final. It wins over every move and value that other sites give the item at the same time, and a later `insert` of the same value makes a new item.
+- What several sites insert at one place all stays. The tests show that what each site writes there in one go, forwards or backwards, stays together. That is not proved.
+- `EditError::OutOfRange` means that the index is not in the list, and `EditError::Overflow` that the list has used the number 2^64 - 1. Then nothing changes. `remove` never overflows.
+- A list compares and merges like the other types, so what was said of changes of a map holds: a change that got lost comes with the next whole state, and a site is never restored
+  from a change.
+
+Every reader makes the whole list first. So call `items()` once to draw a list, and don't call `get` for each index. A list keeps every place that an `insert` or a `move_to` ever gave
+out, and a mark for each removed item, because an older change could otherwise bring back what a later one took away.
+
+Measured on one core of a laptop, with texts of 12 bytes:
+
+| List | Items | One insert | `items()` | Bytes of the state | Bytes of a change |
+|---|---|---|---|---|---|
+| one site, each item behind the last | 1,000 | 0.1 ms | 0.1 ms | 110 KB | 150 |
+| | 5,000 | 0.7 ms | 0.6 ms | 550 KB | 150 |
+| three sites, anywhere, each item moved once | 1,000 | 0.6 ms | 0.5 ms | 0.9 MB | 500 |
+| | 5,000 | 3 ms | 3 ms | 5.8 MB | 700 |
+| two sites that add behind each other in turns | 100 | 0.02 ms | 0.01 ms | 130 KB | 1,400 |
+| | 1,000 | 1.8 ms | 1.6 ms | 13 MB | 13,000 |
+
+So a list is pleasant up to some thousand items. The last rows are its weak spot: an item that a site puts behind one of another site has a place one step longer than that, 25 bytes for each step.
+A site that goes on from its own item adds no step.
 
 ## Saving and loading a state
 
@@ -93,7 +137,7 @@ pub fn written_and_read<S: Stored>(state: &S) -> Option<S>
 
 ## Building a state from its parts
 
-For a format of your own, send what the getters give you, and rebuild with the `from_*` calls. An `LwwMap` has none: use its bytes.
+For a format of your own, send what the getters give you, and rebuild with the `from_*` calls. An `LwwMap` and a `List` have none: use their bytes.
 
 | Type | Parts |
 |---|---|
@@ -125,9 +169,9 @@ pub from Rattle.rejoin.specs.Lemmas.Auto use with_states as default_tactic
 ```
 
 With it, [`examples/agree`](../examples/agree/src/lib.rt) proves `one.new.state ≡ other.new.state` after `one.merge(other.state());
-other.merge(one.state());` for `GCounter`, `PnCounter`, registers and sets of unsigned numbers or `String`, and maps in which
+other.merge(one.state());` for `GCounter`, `PnCounter`, registers, sets and lists of unsigned numbers or `String`, and maps in which
 keys and values are both unsigned numbers or both `String`. With plain `auto`, the same functions
-stop at open goals for counters and sets (`has goals that its tactic doesn't prove`). The rule set has the instances of `exchanged` and
+stop at open goals for counters, sets and lists (`has goals that its tactic doesn't prove`). The rule set has the instances of `exchanged` and
 `values-added` for these types. For another type, write the same line: `exchanged (set_lemmas.laws order exact)`.
 
 Names of specs in your code are `Rattle.rejoin.specs...`, not `specs`, which in your crate is your own:
@@ -142,7 +186,7 @@ proved build of this repository, and the check of the documents compares each bl
 
 ## A type of your own
 
-A register, a set or a map holds any `Element`: `Ord + Clone + ExactClone`, with the proof that values that tie in the order are equal. For a struct that
+A register, a set, a map or a list holds any `Element`: `Ord + Clone + ExactClone`, with the proof that values that tie in the order are equal. For a struct that
 derives its order, it is two empty impls and one proof in `proofs/Impls.antt`:
 
 <!-- example: examples/element/src/lib.rt 14-22 -->

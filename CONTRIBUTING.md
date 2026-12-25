@@ -18,7 +18,7 @@ check/all.sh
 ```
 
 It compares the examples of the README and `docs/` with the files that they come from, checks the specs and lemmas with AnTT, proves and
-builds the crate and its examples, runs the three that print and compares what they print with their `expected.txt`, runs the tests, and
+builds the crate and its examples, runs the four that print and compares what they print with their `expected.txt`, runs the tests, and
 plants the bugs, which the build must refuse. A step whose tool is missing is skipped and named; a change is ready
 when no step fails and you say which were skipped.
 
