@@ -1,0 +1,1248 @@
+-- What two sites put into one gap does not mix. What a site puts in there passes one step of its own, at offsets that nobody
+-- else passes, and any other place is on one side of all of those.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, nat_total
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, is_lt, nat_cmp, reversed
+from Rattle.rejoin.specs.Lemmas.Exact use nat_exact
+from Rattle.rejoin.specs.Lemmas.Place use
+    AreApart, IsBetween, between-them, place-exact, place-total, step-exact, step-total, turn-exact
+from Rattle.rejoin.specs.Place use
+    Left, Place, Right, Side, Step, beside, between, child, down, from_child, goes_on, gone_on, hangs, if_between, is_after, is_before, is_between,
+    is_empty, is_right_of, middle, new_step, next_to, place_cmp, side_cmp, step_cmp, to_child, turn_cmp, turned, up, way_to
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from Rattle.std.specs.Collections.BTree use Each
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A step of the run of `own`, at one of the offsets from `least` to `most`.
+abbrev IsOwn : (own : Step) (least most : ℕ) → Step → Type 0
+IsOwn own least most x =
+    (x.side ≡ own.side) × (x.run ≡ own.run) × (x.site ≡ own.site) × (least ≤ x.offset) × (x.offset ≤ most)
+
+-- Whether the way to a place starts with `before` and then takes such a step.
+abbrev pub Passes : (before : Place) (own : Step) (least most : ℕ) → Place → Type 0
+Passes _ _ _ _ [] = ⊥
+Passes [] own least most (x ∷ _) = IsOwn own least most x
+Passes (first ∷ before) own least most (x ∷ rest) = (first ≡ x) × Passes before own least most rest
+
+aside : (x y z least most : ℕ) → least ≤ x → x ≤ most → least ≤ y → y ≤ most → (least ≤ z → z ≤ most → ⊥)
+    → ((nat_cmp x z ≡ Less) × (nat_cmp y z ≡ Less)) ⊎ ((nat_cmp x z ≡ Greater) × (nat_cmp y z ≡ Greater))
+aside x y z least most x_from x_to y_from y_to out = grind
+
+-- An own step compares with any other alike, whatever its offset.
+steps-aside : (own : Step) (least most : ℕ) (x y z : Step) (xs ys zs : Place)
+    → IsOwn own least most x
+    → IsOwn own least most y
+    → (IsOwn own least most z → ⊥)
+    → place_cmp (x ∷ xs) (z ∷ zs) ≡ place_cmp (y ∷ ys) (z ∷ zs)
+steps-aside own least most x y z xs ys zs is is_too out =
+    seen x xs is
+    ∙ by_place (turn_cmp own.side own.run z.side z.run) (nat_cmp own.site z.site) refl refl
+    ∙ sym (seen y ys is_too)
+  where
+    judged : (turn site offset : Ordering) → Place → Ordering
+    judged turn site offset rest = and_then (and_then turn (and_then site (and_then offset Equal))) (place_cmp rest zs)
+
+    seen : (x : Step) (xs : Place) → IsOwn own least most x
+        → place_cmp (x ∷ xs) (z ∷ zs)
+          ≡ judged (turn_cmp own.side own.run z.side z.run) (nat_cmp own.site z.site) (nat_cmp x.offset z.offset) xs
+    seen x xs is = λ i. judged (turn_cmp (is.0 i) (is.1 i) z.side z.run) (nat_cmp (is.2 i) z.site) (nat_cmp x.offset z.offset) xs
+
+    by_offset : (one two : Ordering) → ((one ≡ Less) × (two ≡ Less)) ⊎ ((one ≡ Greater) × (two ≡ Greater))
+        → judged Equal Equal one xs ≡ judged Equal Equal two ys
+    by_offset one two (inl both) = ap (λ it. judged Equal Equal it xs) both.0 ∙ ap (λ it. judged Equal Equal it ys) (sym both.1)
+    by_offset one two (inr both) = ap (λ it. judged Equal Equal it xs) both.0 ∙ ap (λ it. judged Equal Equal it ys) (sym both.1)
+
+    by_place : (turn site : Ordering)
+        → turn_cmp own.side own.run z.side z.run ≡ turn
+        → nat_cmp own.site z.site ≡ site
+        → judged turn site (nat_cmp x.offset z.offset) xs ≡ judged turn site (nat_cmp y.offset z.offset) ys
+    by_place Less _ _ _ = refl
+    by_place Greater _ _ _ = refl
+    by_place Equal Less _ _ = refl
+    by_place Equal Greater _ _ = refl
+    by_place Equal Equal turn site =
+        let same = turn-exact (own.side, own.run) (z.side, z.run) turn in
+        by_offset (nat_cmp x.offset z.offset) (nat_cmp y.offset z.offset)
+          (aside x.offset y.offset z.offset least most is.3 is.4 is_too.3 is_too.4 λ from to.
+            out (sym (ap (λ (it : Side × ℕ). it.0) same), sym (ap (λ (it : Side × ℕ). it.1) same), sym (nat_exact own.site z.site site), from, to))
+
+-- Any place that takes no such step is on one side of all that do.
+pub all-aside : (before : Place) (own : Step) (least most : ℕ) (x y other : Place)
+    → Passes before own least most x
+    → Passes before own least most y
+    → (Passes before own least most other → ⊥)
+    → place_cmp x other ≡ place_cmp y other
+all-aside _ _ _ _ [] _ _ none_there _ _ = absurd none_there
+all-aside _ _ _ _ (_ ∷ _) [] _ _ none_there _ = absurd none_there
+all-aside [] own _ _ (x ∷ _) (y ∷ _) [] is is_too _ =
+    ap from_child (is.0 ∙ sym is_too.0)
+all-aside [] own least most (x ∷ xs) (y ∷ ys) (z ∷ zs) is is_too out = steps-aside own least most x y z xs ys zs is is_too out
+all-aside (_ ∷ _) _ _ _ (_ ∷ _) (_ ∷ _) [] is is_too _ = ap (λ (it : Step). from_child it.side) (sym is.0 ∙ is_too.0)
+all-aside (first ∷ before) own least most (x ∷ xs) (y ∷ ys) (z ∷ zs) is is_too out =
+    ap (λ it. place_cmp (it ∷ xs) (z ∷ zs)) (sym is.0)
+    ∙ by_place (step_cmp first z) refl (all-aside before own least most xs ys zs is.1 is_too.1)
+    ∙ ap (λ it. place_cmp (it ∷ ys) (z ∷ zs)) is_too.0
+  where
+    by_place : (place : Ordering) → step_cmp first z ≡ place
+        → ((Passes before own least most zs → ⊥) → place_cmp xs zs ≡ place_cmp ys zs)
+        → and_then place (place_cmp xs zs) ≡ and_then place (place_cmp ys zs)
+    by_place Less _ _ = refl
+    by_place Greater _ _ = refl
+    by_place Equal same again = again λ passes. out (step-exact first z same, passes)
+
+-- So if neither of two sites passes a step of the other's run, all that one put in comes before all that the other did, or
+-- all of it after.
+pub blocks-apart :
+    (before other_before : Place) (own other_own : Step) (least most other_least other_most : ℕ) (x x' y y' : Place)
+    → Passes before own least most x
+    → Passes before own least most x'
+    → Passes other_before other_own other_least other_most y
+    → Passes other_before other_own other_least other_most y'
+    → (Passes before own least most y → ⊥)
+    → (Passes other_before other_own other_least other_most x' → ⊥)
+    → place_cmp x y ≡ place_cmp x' y'
+blocks-apart before other_before own other_own least most other_least other_most x x' y y' is is' other_is other_is' out other_out =
+    all-aside before own least most x x' y is is' out
+    ∙ place-total.antisymm x' y
+    ∙ ap reversed (all-aside other_before other_own other_least other_most y y' x' other_is other_is' other_out)
+    ∙ sym (place-total.antisymm x' y')
+
+-- ---- What the other site puts in takes no step of this one's
+
+-- Putting a step of another site at the end, or in place of the last one, brings none in.
+put-out : (before : Place) (own : Step) (least most : ℕ) (place : Place) (new : Step)
+    → (new.site ≡ own.site → ⊥)
+    → (Passes before own least most place → ⊥)
+    → Passes before own least most (place ++ [ new ]) → ⊥
+put-out [] _ _ _ [] _ foreign _ passes = foreign passes.2
+put-out (_ ∷ _) _ _ _ [] _ _ _ passes = passes.1
+put-out [] _ _ _ (_ ∷ _) _ _ out passes = out passes
+put-out (_ ∷ before) own least most (x ∷ xs) new foreign out passes =
+    put-out before own least most xs new foreign (λ within. out (passes.0, within)) passes.1
+
+turned-out : (before : Place) (own : Step) (least most : ℕ) (side : Side) (place : Place) (new : Step)
+    → (new.site ≡ own.site → ⊥)
+    → (Passes before own least most place → ⊥)
+    → Passes before own least most (turned side new place) → ⊥
+turned-out [] _ _ _ _ [] _ foreign _ passes = foreign passes.2
+turned-out (_ ∷ _) _ _ _ _ [] _ _ _ passes = passes.1
+turned-out before own least most side (x ∷ xs) new foreign out passes = by_side before (is_eq (side_cmp x.side side)) out passes λ before.
+    turned-out before own least most side xs new foreign
+  where
+    by_side : (before : Place) (turns : Bool)
+        → (Passes before own least most (x ∷ xs) → ⊥)
+        → Passes before own least most (cond turns [ new ] (x ∷ turned side new xs))
+        → ((before : Place) → (Passes before own least most xs → ⊥) → Passes before own least most (turned side new xs) → ⊥)
+        → ⊥
+    by_side [] true _ passes _ = foreign passes.2
+    by_side (_ ∷ _) true _ passes _ = passes.1
+    by_side [] false out passes _ = out passes
+    by_side (_ ∷ before) false out passes again = again before (λ within. out (passes.0, within)) passes.1
+
+beside-out : (before : Place) (own : Step) (least most : ℕ) (side : Side) (place other : Place) (new : Step)
+    → (new.site ≡ own.site → ⊥)
+    → (Passes before own least most place → ⊥)
+    → Passes before own least most (beside side new place other) → ⊥
+beside-out [] _ _ _ _ [] _ _ foreign _ passes = foreign passes.2
+beside-out (_ ∷ _) _ _ _ _ [] _ _ _ _ passes = passes.1
+beside-out before own least most side (x ∷ xs) [] new foreign out passes =
+    turned-out before own least most side (x ∷ xs) new foreign out passes
+beside-out [] _ _ _ _ (_ ∷ _) (_ ∷ _) _ _ out passes = out passes
+beside-out (_ ∷ before) own least most side (x ∷ xs) (y ∷ ys) new foreign out passes =
+    by_step (is_eq (step_cmp x y)) passes.1 (beside-out before own least most side xs ys new foreign within_out)
+  where
+    within_out : Passes before own least most xs → ⊥
+    within_out within = out (passes.0, within)
+
+    by_step : (shared : Bool) → Passes before own least most (cond shared (beside side new xs ys) (turned side new xs))
+        → (Passes before own least most (beside side new xs ys) → ⊥)
+        → ⊥
+    by_step true passes again = again passes
+    by_step false passes _ = turned-out before own least most side xs new foreign within_out passes
+
+some-is : {A : Type 0} {x y : A} → some x ≡ some y → x ≡ y
+some-is {x = x} is = ap (λ it. elim it [ none ↦ x | some value ↦ value ]) is
+
+abbrev moved_to : ℕ → Step → Step
+moved_to offset x = record { side = x.side; run = x.run; site = x.site; offset = offset }
+
+-- How a site goes on from a place: by another offset in the last step, which is its own.
+record Moved (move : ℕ → Option ℕ) (site : ℕ) (place next : Place) : Type 0 where
+  start : Place
+  last : Step
+  offset : ℕ
+  from_there : place ≡ start ++ [ last ]
+  to_there : next ≡ start ++ [ moved_to offset last ]
+  by_move : move last.offset ≡ some offset
+  is_own : last.site ≡ site
+
+moves : (move : ℕ → Option ℕ) (site : ℕ) (place next : Place) → gone_on move site place ≡ some next → Moved move site place next
+moves _ _ [] _ is = absurd (grind only is)
+moves move site (x ∷ []) next is = by_site (eqb x.site site) refl (move x.offset) refl is
+  where
+    by_site : (own : Bool) → eqb x.site site ≡ own → (to : Option ℕ) → move x.offset ≡ to
+        → cond own (elim to [ none ↦ none | some offset ↦ some [ moved_to offset x ] ]) none ≡ some next
+        → Moved move site (x ∷ []) next
+    by_site false _ _ _ found = absurd (grind only found)
+    by_site true _ none _ found = absurd (grind only found)
+    by_site true own (some offset) moved found = record {
+      start = []; last = x; offset = offset; from_there = refl; to_there = sym (some-is found); by_move = moved;
+      is_own = grind (own);
+    }
+moves move site (x ∷ y ∷ rest) next is = by_rest (gone_on move site (y ∷ rest)) (moves move site (y ∷ rest)) is
+  where
+    by_rest : (found : Option Place) → ((after : Place) → found ≡ some after → Moved move site (y ∷ rest) after)
+        → elim found [ none ↦ none | some place ↦ some (x ∷ place) ] ≡ some next
+        → Moved move site (x ∷ y ∷ rest) next
+    by_rest none _ found = absurd (grind only found)
+    by_rest (some after) again found =
+        let moved = again after refl in
+        record {
+          start = x ∷ moved.start; last = moved.last; offset = moved.offset;
+          from_there = ap (λ it. x ∷ it) moved.from_there;
+          to_there = sym (some-is found) ∙ ap (λ it. x ∷ it) moved.to_there;
+          by_move = moved.by_move; is_own = moved.is_own;
+        }
+
+-- What is taken is the first that fits, or the other one.
+chosen : {P : Place → Type 0} (low high found : Option Place) (other : Place)
+    → ((place : Place) → found ≡ some place → is_between low place high ≡ true → P place)
+    → (((place : Place) → found ≡ some place → is_between low place high ≡ false) → P other)
+    → P (if_between low high found other)
+chosen _ _ none _ _ otherwise = otherwise λ _ is. absurd (grind only is)
+chosen {P = P} low high (some place) other fits otherwise = by_test (is_between low place high) refl
+  where
+    by_test : (stands : Bool) → is_between low place high ≡ stands → P (cond stands place other)
+    by_test true is = fits place refl is
+    by_test false is = otherwise λ other same. ap (λ it. is_between low it high) (sym (some-is same)) ∙ is
+
+is-taken : (low high found : Option Place) (other place : Place) → found ≡ some place → is_between low place high ≡ true
+    → if_between low high found other ≡ place
+is-taken low high found other place is fits =
+    ap (λ it. if_between low high it other) is ∙ ap (λ it. cond it place other) fits
+
+is-passed : (low high found : Option Place) (other place : Place) → found ≡ some place → is_between low place high ≡ false
+    → if_between low high found other ≡ other
+is-passed low high found other place is out =
+    ap (λ it. if_between low high it other) is ∙ ap (λ it. cond it place other) out
+
+passed-by : (low high found : Option Place) (other : Place)
+    → ((place : Place) → found ≡ some place → is_between low place high ≡ false)
+    → if_between low high found other ≡ other
+passed-by _ _ none _ _ = refl
+passed-by low high (some place) other out = is-passed low high (some place) other place refl (out place refl)
+
+both-ways : (low high : Option Place) (place : Place) → if_between low high (some place) place ≡ place
+both-ways low high place = by_test (is_between low place high)
+  where
+    by_test : (stands : Bool) → cond stands place place ≡ place
+    by_test true = refl
+    by_test false = refl
+
+and-false : (test : Bool) → (test && false) ≡ false
+and-false true = refl
+and-false false = refl
+
+-- An end of the list is outside of everything.
+abbrev pub Outside : (before : Place) (own : Step) (least most : ℕ) → Option Place → Type 0
+Outside _ _ _ _ none = Unit {0}
+Outside before own least most (some place) = Passes before own least most place → ⊥
+
+abbrev Out : (before : Place) (own : Step) (least most : ℕ) → Place → Type 0
+Out before own least most place = Passes before own least most place → ⊥
+
+nothing-out : (before : Place) (own : Step) (least most : ℕ) → Out before own least most []
+nothing-out _ _ _ _ passes = passes
+
+way-out : (before : Place) (own : Step) (least most : ℕ) (place : Option Place)
+    → Outside before own least most place
+    → Out before own least most (way_to place)
+way-out _ _ _ _ none _ passes = passes
+way-out _ _ _ _ (some _) out passes = out passes
+
+longer : (before : Place) (own : Step) (least most : ℕ) (place rest : Place) → Passes before own least most place
+    → Passes before own least most (place ++ rest)
+longer _ _ _ _ [] _ passes = absurd passes
+longer [] _ _ _ (_ ∷ _) _ passes = passes
+longer (_ ∷ before) own least most (_ ∷ place) rest passes = (passes.0, longer before own least most place rest passes.1)
+
+moved-out : (move : ℕ → Option ℕ) (before : Place) (own : Step) (least most site : ℕ) (place next : Place)
+    → (site ≡ own.site → ⊥)
+    → Out before own least most place
+    → gone_on move site place ≡ some next
+    → Out before own least most next
+moved-out move before own least most site place next foreign out is =
+    let moved = moves move site place next is in
+    subst (Out before own least most) (sym moved.to_there)
+      (put-out before own least most moved.start (moved_to moved.offset moved.last) (λ same. foreign (sym moved.is_own ∙ same))
+        (λ passes. out (subst (Passes before own least most) (sym moved.from_there)
+          (longer before own least most moved.start [ moved.last ] passes))))
+
+pub between-out : (before : Place) (own : Step) (least most run site : ℕ) (low high : Option Place)
+    → (site ≡ own.site → ⊥)
+    → Outside before own least most low
+    → Outside before own least most high
+    → Out before own least most (between run site low high)
+between-out before own least most run site low high foreign low_out high_out =
+    chosen {P = out} low high (gone_on up site (way_to low)) _
+      (λ place is _. moved-out up before own least most site (way_to low) place foreign low_way is) λ _.
+    chosen {P = out} low high (gone_on down site (way_to high)) _
+      (λ place is _. moved-out down before own least most site (way_to high) place foreign high_way is) λ _.
+    by_side (hangs low high)
+  where
+    out : Place → Type 0
+    out = Out before own least most
+
+    low_way : out (way_to low)
+    low_way = way-out before own least most low low_out
+
+    high_way : out (way_to high)
+    high_way = way-out before own least most high high_out
+
+    next_out : (side : Side) (place other : Place) → out place → out (next_to side run site low high place other)
+    next_out side place other place_out =
+        chosen {P = out} low high (some (beside side (new_step side run site) place other)) (child side run site place)
+          (λ found is _. subst out (some-is is) (beside-out before own least most side place other (new_step side run site) foreign place_out))
+          (λ _. put-out before own least most place (new_step side run site) foreign place_out)
+
+    by_side : (left : Bool)
+        → out (cond left (next_to Left run site low high (way_to high) (way_to low))
+            (next_to Right run site low high (way_to low) (way_to high)))
+    by_side true = next_out Left (way_to high) (way_to low) high_way
+    by_side false = next_out Right (way_to low) (way_to high) low_way
+
+-- ---- Where a site's own step is, seen from the last step of a place
+
+passes-last : (before : Place) (own : Step) (least most : ℕ) (x : Step) → Passes before own least most (before ++ [ x ]) → IsOwn own least most x
+passes-last [] _ _ _ _ passes = passes
+passes-last (_ ∷ before) own least most x passes = passes-last before own least most x passes.1
+
+at-last : (before : Place) (own : Step) (least most : ℕ) (x : Step) (rest : Place) → IsOwn own least most x
+    → Passes before own least most (before ++ x ∷ rest)
+at-last [] _ _ _ _ _ is = is
+at-last (_ ∷ before) own least most x rest is = (refl, at-last before own least most x rest is)
+
+-- Either the last step is the own one, or another in its place changes nothing.
+last-own : (before : Place) (own : Step) (least most : ℕ) (start : Place) (x : Step)
+    → Passes before own least most (start ++ [ x ])
+    → ((start ≡ before) × IsOwn own least most x) ⊎ ((y : Step) → Passes before own least most (start ++ [ y ]))
+last-own [] _ _ _ [] _ passes = inl (refl, passes)
+last-own [] _ _ _ (_ ∷ _) _ passes = inr λ _. passes
+last-own (_ ∷ []) _ _ _ [] _ passes = absurd passes.1
+last-own (_ ∷ _ ∷ _) _ _ _ [] _ passes = absurd passes.1
+last-own (first ∷ before) own least most (y ∷ start) x passes = by_rest (last-own before own least most start x passes.1)
+  where
+    by_rest : ((start ≡ before) × IsOwn own least most x) ⊎ ((y : Step) → Passes before own least most (start ++ [ y ]))
+        → ((y ∷ start ≡ first ∷ before) × IsOwn own least most x)
+          ⊎ ((z : Step) → Passes (first ∷ before) own least most (y ∷ start ++ [ z ]))
+    by_rest (inl (same, is)) = inl ((λ i. sym passes.0 i ∷ same i), is)
+    by_rest (inr any) = inr λ z. (passes.0, any z)
+
+same-start : (before : Place) (xs ys : Place) → place_cmp (before ++ xs) (before ++ ys) ≡ place_cmp xs ys
+same-start [] _ _ = refl
+same-start (x ∷ before) xs ys =
+    ap (λ it. and_then it (place_cmp (before ++ xs) (before ++ ys))) (equals_itself step-total x) ∙ same-start before xs ys
+
+offset-rises : (x : Step) (from to : ℕ) → nat_cmp from to ≡ Less → step_cmp (moved_to from x) (moved_to to x) ≡ Less
+offset-rises (record { side = Left; run = run; site = site; .. }) _ _ less =
+    λ i. and_then (equals_itself nat_total run i) (and_then (equals_itself nat_total site i) (and_then (less i) Equal))
+offset-rises (record { side = Right; run = run; site = site; .. }) _ _ less =
+    λ i. and_then (equals_itself nat_total run i) (and_then (equals_itself nat_total site i) (and_then (less i) Equal))
+
+-- A greater offset in the last step is a later place.
+offsets-rise : (start : Place) (x : Step) (from to : ℕ) → from < to
+    → place_cmp (start ++ [ moved_to from x ]) (start ++ [ moved_to to x ]) ≡ Less
+offsets-rise start x from to less =
+    same-start start [ moved_to from x ] [ moved_to to x ]
+    ∙ ap (λ it. and_then it Equal) (offset-rises x from to (let is : nat_cmp from to ≡ Less = grind (less) in is))
+
+snoc-same : (xs ys : Place) (x y : Step) → xs ++ [ x ] ≡ ys ++ [ y ] → (xs ≡ ys) × (x ≡ y)
+snoc-same [] [] x y is = (refl, grind (is))
+snoc-same [] (_ ∷ []) _ _ is = absurd (grind only is)
+snoc-same [] (_ ∷ _ ∷ _) _ _ is = absurd (grind only is)
+snoc-same (_ ∷ []) [] _ _ is = absurd (grind only is)
+snoc-same (_ ∷ _ ∷ _) [] _ _ is = absurd (grind only is)
+snoc-same (x ∷ xs) (y ∷ ys) last other is =
+    let heads : x ≡ y = grind (is) in
+    let rest : xs ++ [ last ] ≡ ys ++ [ other ] = grind (is) in
+    let (start, same) = snoc-same xs ys last other rest in
+    ((λ i. heads i ∷ start i), same)
+
+goes-up : (offset next : ℕ) → up offset ≡ some next → (next ≡ offset + 1) × (offset + 1 < 2 ^ 64)
+goes-up offset next is = by_test (ltb (offset + 1) (2 ^ 64)) refl is
+  where
+    by_test : (fits : Bool) → ltb (offset + 1) (2 ^ 64) ≡ fits → cond fits (some (offset + 1)) none ≡ some next
+        → (next ≡ offset + 1) × (offset + 1 < 2 ^ 64)
+    by_test true fits found = (sym (some-is found), grind (fits))
+    by_test false _ found = absurd (grind only found)
+
+goes-down : (offset next : ℕ) → down offset ≡ some next → offset ≡ next + 1
+goes-down offset next is = by_test (ltb 0 offset) refl is
+  where
+    by_test : (more : Bool) → ltb 0 offset ≡ more → cond more (some (offset - 1)) none ≡ some next → offset ≡ next + 1
+    by_test true more found = let less : 0 < offset = grind (more) in let is = some-is found in omega (less, is)
+    by_test false _ found = absurd (grind only found)
+
+go-on-own : (move : ℕ → Option ℕ) (start : Place) (x : Step) (to : ℕ) → move x.offset ≡ some to
+    → gone_on move x.site (start ++ [ x ]) ≡ some (start ++ [ moved_to to x ])
+go-on-own move [] x to is =
+    λ i. cond (same i) (elim (is i) [ none ↦ none | some offset ↦ some [ moved_to offset x ] ]) none
+  where
+    same : eqb x.site x.site ≡ true
+    same = grind
+go-on-own move (y ∷ []) x to is = ap (λ it. elim it [ none ↦ none | some place ↦ some (y ∷ place) ]) (go-on-own move [] x to is)
+go-on-own move (y ∷ z ∷ start) x to is =
+    ap (λ it. elim it [ none ↦ none | some place ↦ some (y ∷ place) ]) (go-on-own move (z ∷ start) x to is)
+
+-- ---- Going on in a gap
+
+-- The last step is the site's own, and `count` more characters fit on both sides of it.
+record Roomy (site count : ℕ) (place : Place) : Type 0 where
+  pub start : Place
+  pub last : Step
+  pub is : place ≡ start ++ [ last ]
+  pub is_own : last.site ≡ site
+  pub above : last.offset + count < 2 ^ 64
+  pub below : count ≤ last.offset
+
+child-roomy : (site count run : ℕ) (side : Side) (place : Place) → count < 2 ^ 63 → Roomy site count (place ++ [ new_step side run site ])
+child-roomy site count run side place few = record {
+  start = place; last = new_step side run site; is = refl; is_own = refl;
+  above = (let fits : middle + count < 2 ^ 64 = omega few in fits);
+  below = (let fits : count ≤ middle = omega few in fits);
+}
+
+not-after : (low place : Place) → place_cmp low place ≡ Equal → is_after (some low) place ≡ false
+not-after _ _ is = ap (λ it. is_lt (some it)) is
+
+ties : (place : Place) → place_cmp place place ≡ Equal
+ties place = equals_itself place-total place
+
+is-less : (order : Ordering) → is_lt (some order) ≡ true → order ≡ Less
+is-less Less _ = refl
+is-less Equal is = absurd (grind only is)
+is-less Greater is = absurd (grind only is)
+
+-- The way from a step to the next one of its run: nothing hangs right of the first unless it is `middle` or later.
+right-of-own : (before : Place) (own : Step) (from : ℕ)
+    → is_right_of (before ++ [ moved_to from own ]) (before ++ [ moved_to (suc from) own ]) ≡ leb middle from
+right-of-own [] own from =
+    ap (λ it. cond (is_eq it) false (goes_on (moved_to from own) (moved_to (suc from) own)))
+      (offset-rises own from (suc from) (let is : nat_cmp from (suc from) ≡ Less = grind in is))
+    ∙ goes own
+  where
+    goes : (own : Step) → goes_on (moved_to from own) (moved_to (suc from) own) ≡ leb middle from
+    goes (record { side = Left; run = run; site = site; .. }) = same run site
+      where
+        same : (run site : ℕ) → (eqb run run && eqb site site && leb middle from && ltb from (suc from)) ≡ leb middle from
+        same run site = grind
+    goes (record { side = Right; run = run; site = site; .. }) = same run site
+      where
+        same : (run site : ℕ) → (eqb run run && eqb site site && leb middle from && ltb from (suc from)) ≡ leb middle from
+        same run site = grind
+right-of-own (x ∷ before) own from =
+    ap (λ it. cond (is_eq it) (is_right_of (before ++ [ moved_to from own ]) (before ++ [ moved_to (suc from) own ]))
+      (is_empty (before ++ [ moved_to from own ]) && goes_on x x)) (equals_itself step-total x)
+    ∙ right-of-own before own from
+
+-- Beside an own step that has another one of its run on the other side, a new step hangs from it.
+beside-own : (side : Side) (new : Step) (before : Place) (own : Step) (from to : ℕ)
+    → beside side new (before ++ [ moved_to from own ]) (before ++ [ moved_to to own ]) ≡ (before ++ [ moved_to from own ]) ++ [ new ]
+beside-own side new [] own from to = by_place (step_cmp (moved_to from own) (moved_to to own)) refl
+  where
+    by_place : (place : Ordering) → step_cmp (moved_to from own) (moved_to to own) ≡ place
+        → moved_to from own ∷ cond (is_eq place) (beside side new [] []) (turned side new []) ≡ moved_to from own ∷ [ new ]
+    by_place Less _ = refl
+    by_place Greater _ = refl
+    by_place Equal _ = refl
+beside-own side new (x ∷ before) own from to =
+    ap (λ it. x ∷ cond (is_eq it) (beside side new (before ++ [ moved_to from own ]) (before ++ [ moved_to to own ]))
+      (turned side new (before ++ [ moved_to from own ]))) (equals_itself step-total x)
+    ∙ ap (λ it. x ∷ it) (beside-own side new before own from to)
+
+-- What stays fixed while a site puts one item after the other into a gap: they pass `own`, the ends do not, and either
+-- every offset is free on a side, or the end there is the next item of the same run.
+record Gap (site : ℕ) (low high : Option Place) (before : Place) (own : Step) (least most : ℕ) : Type 0 where
+  pub is_own : own.site ≡ site
+  pub low_out : Outside before own least most low
+  pub high_out : Outside before own least most high
+  pub bottom : (least ≡ 0) ⊎ ((under : ℕ) × (least ≡ suc under) × (low ≡ some (before ++ [ moved_to under own ])) × (middle ≤ under))
+  pub top : (2 ^ 64 ≤ most) ⊎ ((high ≡ some (before ++ [ moved_to (suc most) own ])) × (suc most ≤ middle))
+
+below-high : (place next : Place) (high : Option Place) → place_cmp next place ≡ Less ⊎ (place_cmp next place ≡ Equal) → is_before place high ≡ true
+    → is_before next high ≡ true
+below-high _ _ none _ _ = refl
+below-high place next (some high) (inl less) is =
+    ap (λ it. is_lt (some it)) (place-total.trans next place high less (is-less (place_cmp place high) is))
+below-high place next (some high) (inr same) is =
+    ap (λ it. is_lt (some (place_cmp it high))) (place-exact next place same) ∙ is
+
+-- Any place that passes the own step stands on the same side of the ends.
+all-below : (before : Place) (own : Step) (least most : ℕ) (x y : Place) (high : Option Place)
+    → Passes before own least most x
+    → Passes before own least most y
+    → Outside before own least most high
+    → is_before x high ≡ true
+    → is_before y high ≡ true
+all-below _ _ _ _ _ _ none _ _ _ _ = refl
+all-below before own least most x y (some high) is is_too out below =
+    ap (λ it. is_lt (some it)) (sym (all-aside before own least most x y high is is_too out)) ∙ below
+
+all-above : (before : Place) (own : Step) (least most : ℕ) (x y : Place) (low : Option Place)
+    → Passes before own least most x
+    → Passes before own least most y
+    → Outside before own least most low
+    → is_after low x ≡ true
+    → is_after low y ≡ true
+all-above _ _ _ _ _ _ none _ _ _ _ = refl
+all-above before own least most x y (some low) is is_too out above =
+    ap (λ it. is_lt (some it))
+      (place-total.antisymm low y
+      ∙ ap reversed (sym (all-aside before own least most x y low is is_too out))
+      ∙ sym (place-total.antisymm low x))
+    ∙ above
+
+-- What `between` tries after the site's own runs, and after the run that ends at `low`.
+abbrev hung : (run site : ℕ) (low high : Option Place) → Place
+hung run site low high =
+    cond (hangs low high)
+      (next_to Left run site low high (way_to high) (way_to low))
+      (next_to Right run site low high (way_to low) (way_to high))
+
+abbrev downward : (run site : ℕ) (low high : Option Place) → Place
+downward run site low high = if_between low high (gone_on down site (way_to high)) (hung run site low high)
+
+-- Between two items of one run with neighbouring offsets, a new item hangs from the outer one, away from `middle`.
+between-own : (run : ℕ) (before : Place) (own : Step) (from : ℕ) → suc from < 2 ^ 64
+    → let low = before ++ [ moved_to from own ] in
+      let high = before ++ [ moved_to (suc from) own ] in
+      between run own.site (some low) (some high)
+      ≡ cond (leb middle from) (high ++ [ new_step Left run own.site ]) (low ++ [ new_step Right run own.site ])
+between-own run before own from fits =
+    is-passed (some low) (some high) (gone_on up own.site low) (downward run own.site (some low) (some high)) high up_is
+      (ap (λ it. is_after (some low) high && it) (ap (λ it. is_lt (some it)) (ties high)) ∙ and-false (is_after (some low) high))
+    ∙ is-passed (some low) (some high) (gone_on down own.site high) (hung run own.site (some low) (some high)) low down_is
+      (ap (λ it. it && is_before low (some high)) (ap (λ it. is_lt (some it)) (ties low)))
+    ∙ ap (λ it. cond it (next_to Left run own.site (some low) (some high) high low) (next_to Right run own.site (some low) (some high) low high))
+      (right-of-own before own from)
+    ∙ by_side (leb middle from)
+  where
+    low : Place
+    low = before ++ [ moved_to from own ]
+
+    high : Place
+    high = before ++ [ moved_to (suc from) own ]
+
+    up_is : gone_on up own.site low ≡ some high
+    up_is = go-on-own up before (moved_to from own) (suc from)
+        (let same : from + 1 ≡ suc from = omega in
+          let is : ltb (from + 1) (2 ^ 64) ≡ true = grind (fits) in
+          ap (λ it. cond it (some (from + 1)) none) is ∙ ap some same)
+
+    down_is : gone_on down own.site high ≡ some low
+    down_is = go-on-own down before (moved_to (suc from) own) from
+        (let same : suc from - 1 ≡ from = omega in
+          let is : ltb 0 (suc from) ≡ true = grind in
+          ap (λ it. cond it (some (suc from - 1)) none) is ∙ ap some same)
+
+    hangs-there : (side : Side) (one other : ℕ)
+        → next_to side run own.site (some low) (some high) (before ++ [ moved_to one own ]) (before ++ [ moved_to other own ])
+          ≡ (before ++ [ moved_to one own ]) ++ [ new_step side run own.site ]
+    hangs-there side one other =
+        ap (λ it. if_between (some low) (some high) (some it) ((before ++ [ moved_to one own ]) ++ [ new_step side run own.site ]))
+          (beside-own side (new_step side run own.site) before own one other)
+        ∙ both-ways (some low) (some high) ((before ++ [ moved_to one own ]) ++ [ new_step side run own.site ])
+
+    by_side : (left : Bool)
+        → cond left (next_to Left run own.site (some low) (some high) high low) (next_to Right run own.site (some low) (some high) low high)
+          ≡ cond left (high ++ [ new_step Left run own.site ]) (low ++ [ new_step Right run own.site ])
+    by_side true = hangs-there Left (suc from) from
+    by_side false = hangs-there Right from (suc from)
+
+-- The step of a place that is the own one, in full.
+own-in-full : (own last : Step) (least most : ℕ) → IsOwn own least most last → last ≡ moved_to last.offset own
+own-in-full _ last _ _ is =
+    λ i. record { side = is.0 i; run = is.1 i; site = is.2 i; offset = last.offset }
+
+-- A site that writes on behind its last item stays in its run.
+goes-onward : (site count run : ℕ) (low high : Option Place) (before : Place) (own : Step) (least most : ℕ) (place : Place)
+    → suc count < 2 ^ 63
+    → Gap site low high before own least most
+    → Passes before own least most place
+    → Roomy site (suc count) place
+    → is_before place high ≡ true
+    → let next = between run site (some place) high in
+      Passes before own least most next × Roomy site count next
+goes-onward site count run low high before own least most place few gap passes roomy below =
+    by_last (last-own before own least most roomy.start roomy.last (subst (Passes before own least most) roomy.is passes))
+  where
+    Fine : Place → Type 0
+    Fine it = Passes before own least most it × Roomy site count it
+
+    next : Place
+    next = between run site (some place) high
+
+    raised : Place
+    raised = roomy.start ++ [ moved_to (roomy.last.offset + 1) roomy.last ]
+
+    goes : gone_on up site place ≡ some raised
+    goes =
+        ap (gone_on up site) roomy.is
+        ∙ ap (λ it. gone_on up it (roomy.start ++ [ roomy.last ])) (sym roomy.is_own)
+        ∙ go-on-own up roomy.start roomy.last (roomy.last.offset + 1)
+          (let above = roomy.above in
+            let fits : roomy.last.offset + 1 < 2 ^ 64 = omega above in
+            let is : ltb (roomy.last.offset + 1) (2 ^ 64) ≡ true = grind (fits) in
+            ap (λ it. cond it (some (roomy.last.offset + 1)) none) is)
+
+    raised_roomy : Roomy site count raised
+    raised_roomy = record {
+      start = roomy.start; last = moved_to (roomy.last.offset + 1) roomy.last; is = refl; is_own = roomy.is_own;
+      above = (let above = roomy.above in let fits : (roomy.last.offset + 1) + count < 2 ^ 64 = omega above in fits);
+      below = (let below = roomy.below in let fits : count ≤ roomy.last.offset + 1 = omega below in fits);
+    }
+
+    later : is_after (some place) raised ≡ true
+    later =
+        ap (λ it. is_lt (some (place_cmp it raised))) roomy.is
+        ∙ ap (λ it. is_lt (some it))
+          (offsets-rise roomy.start roomy.last roomy.last.offset (roomy.last.offset + 1)
+            (let less : roomy.last.offset < roomy.last.offset + 1 = omega in less))
+
+    -- It is taken wherever it passes the own step too.
+    taken : Passes before own least most raised → Fine next
+    taken raised_passes =
+        subst Fine
+          (sym (is-taken (some place) high (gone_on up site place) (downward run site (some place) high) raised goes
+            (λ i. later i && all-below before own least most place raised high passes raised_passes gap.high_out below i)))
+          (raised_passes, raised_roomy)
+
+    -- The next item of the run is there, so the new one hangs from this one.
+    capped : roomy.start ≡ before → IsOwn own least most roomy.last → roomy.last.offset ≡ most
+        → high ≡ some (before ++ [ moved_to (suc most) own ]) → suc most ≤ middle → Fine next
+    capped same is at_most high_is low_half =
+        subst Fine (sym next_is)
+          (longer before own least most place [ new_step Right run site ] passes,
+            child-roomy site count run Right place (omega few))
+      where
+        place_is : place ≡ before ++ [ moved_to most own ]
+        place_is =
+            roomy.is
+            ∙ ap (λ it. it ++ [ roomy.last ]) same
+            ∙ ap (λ it. before ++ [ it ]) (own-in-full own roomy.last least most is ∙ ap (λ it. moved_to it own) at_most)
+
+        next_is : next ≡ place ++ [ new_step Right run site ]
+        next_is =
+            (λ i. between run (sym gap.is_own i) (some (place_is i)) (high_is i))
+            ∙ between-own run before own most (omega low_half)
+            ∙ ap (λ it. cond it ((before ++ [ moved_to (suc most) own ]) ++ [ new_step Left run own.site ])
+                ((before ++ [ moved_to most own ]) ++ [ new_step Right run own.site ]))
+              (let is : leb middle most ≡ false = grind (low_half) in is)
+            ∙ (λ i. sym place_is i ++ [ new_step Right run (gap.is_own i) ])
+
+    by_top : roomy.start ≡ before → IsOwn own least most roomy.last
+        → (2 ^ 64 ≤ most) ⊎ ((high ≡ some (before ++ [ moved_to (suc most) own ])) × (suc most ≤ middle))
+        → Fine next
+    by_top same is (inl free) =
+        taken (subst (λ it. Passes before own least most (it ++ [ moved_to (roomy.last.offset + 1) roomy.last ])) (sym same)
+          (at-last before own least most (moved_to (roomy.last.offset + 1) roomy.last) []
+            (let above = roomy.above in let from = is.3 in
+              (is.0, is.1, is.2, omega from, omega (above, free)))))
+    by_top same is (inr (high_is, low_half)) = by_offset (leb (roomy.last.offset + 1) most) refl
+      where
+        by_offset : (fits : Bool) → leb (roomy.last.offset + 1) most ≡ fits → Fine next
+        by_offset true fits =
+            taken (subst (λ it. Passes before own least most (it ++ [ moved_to (roomy.last.offset + 1) roomy.last ])) (sym same)
+              (at-last before own least most (moved_to (roomy.last.offset + 1) roomy.last) []
+                (let from = is.3 in
+                  (is.0, is.1, is.2, omega from, let to : roomy.last.offset + 1 ≤ most = grind (fits) in to))))
+        by_offset false fits =
+            capped same is (let to = is.4 in let same : roomy.last.offset ≡ most = grind (fits, to) in same) high_is low_half
+
+    by_last : ((roomy.start ≡ before) × IsOwn own least most roomy.last)
+          ⊎ ((y : Step) → Passes before own least most (roomy.start ++ [ y ]))
+        → Fine next
+    by_last (inl (same, is)) = by_top same is gap.top
+    by_last (inr any) = taken (any (moved_to (roomy.last.offset + 1) roomy.last))
+
+-- A site that writes each item before its last one stays in its run too. `low` was no place to go on from, or the first
+-- item went on from it, so that is closed.
+goes-backward : (site count run : ℕ) (low high : Option Place) (before : Place) (own : Step) (least most : ℕ) (place : Place)
+    → suc count < 2 ^ 63
+    → Gap site low high before own least most
+    → Passes before own least most place
+    → Roomy site (suc count) place
+    → is_after low place ≡ true
+    → ((other : Place) → gone_on up site (way_to low) ≡ some other → is_between low other (some place) ≡ false)
+    → let next = between run site low (some place) in
+      Passes before own least most next × Roomy site count next
+goes-backward site count run low high before own least most place few gap passes roomy above closed =
+    by_last (last-own before own least most roomy.start roomy.last (subst (Passes before own least most) roomy.is passes))
+  where
+    Fine : Place → Type 0
+    Fine it = Passes before own least most it × Roomy site count it
+
+    next : Place
+    next = between run site low (some place)
+
+    lowered : Place
+    lowered = roomy.start ++ [ moved_to (roomy.last.offset - 1) roomy.last ]
+
+    goes : gone_on down site place ≡ some lowered
+    goes =
+        ap (gone_on down site) roomy.is
+        ∙ ap (λ it. gone_on down it (roomy.start ++ [ roomy.last ])) (sym roomy.is_own)
+        ∙ go-on-own down roomy.start roomy.last (roomy.last.offset - 1)
+          (let below = roomy.below in
+            let more : 0 < roomy.last.offset = omega below in
+            let is : ltb 0 roomy.last.offset ≡ true = grind (more) in
+            ap (λ it. cond it (some (roomy.last.offset - 1)) none) is)
+
+    lowered_roomy : Roomy site count lowered
+    lowered_roomy = record {
+      start = roomy.start; last = moved_to (roomy.last.offset - 1) roomy.last; is = refl; is_own = roomy.is_own;
+      above = (let above = roomy.above in let fits : (roomy.last.offset - 1) + count < 2 ^ 64 = omega above in fits);
+      below = (let below = roomy.below in let fits : count ≤ roomy.last.offset - 1 = omega below in fits);
+    }
+
+    earlier : is_before lowered (some place) ≡ true
+    earlier =
+        ap (λ it. is_lt (some (place_cmp lowered it))) roomy.is
+        ∙ ap (λ it. is_lt (some it))
+          (offsets-rise roomy.start roomy.last (roomy.last.offset - 1) roomy.last.offset
+            (let below = roomy.below in let less : roomy.last.offset - 1 < roomy.last.offset = omega below in less))
+
+    taken : Passes before own least most lowered → Fine next
+    taken lowered_passes =
+        subst Fine
+          (sym (passed-by low (some place) (gone_on up site (way_to low)) (downward run site low (some place)) closed
+            ∙ is-taken low (some place) (gone_on down site place) (hung run site low (some place)) lowered goes
+              (λ i. all-above before own least most place lowered low passes lowered_passes gap.low_out above i && earlier i)))
+          (lowered_passes, lowered_roomy)
+
+    capped : (under : ℕ) → roomy.start ≡ before → IsOwn own least most roomy.last → roomy.last.offset ≡ suc under
+        → low ≡ some (before ++ [ moved_to under own ]) → middle ≤ under → Fine next
+    capped under same is at_least low_is high_half =
+        subst Fine (sym next_is)
+          (longer before own least most place [ new_step Left run site ] passes,
+            child-roomy site count run Left place (omega few))
+      where
+        place_is : place ≡ before ++ [ moved_to (suc under) own ]
+        place_is =
+            roomy.is
+            ∙ ap (λ it. it ++ [ roomy.last ]) same
+            ∙ ap (λ it. before ++ [ it ]) (own-in-full own roomy.last least most is ∙ ap (λ it. moved_to it own) at_least)
+
+        next_is : next ≡ place ++ [ new_step Left run site ]
+        next_is =
+            (λ i. between run (sym gap.is_own i) (low_is i) (some (place_is i)))
+            ∙ between-own run before own under (let above = roomy.above in omega (above, at_least))
+            ∙ ap (λ it. cond it ((before ++ [ moved_to (suc under) own ]) ++ [ new_step Left run own.site ])
+                ((before ++ [ moved_to under own ]) ++ [ new_step Right run own.site ]))
+              (let is : leb middle under ≡ true = grind (high_half) in is)
+            ∙ (λ i. sym place_is i ++ [ new_step Left run (gap.is_own i) ])
+
+    lower : roomy.start ≡ before → IsOwn own least most roomy.last → least ≤ roomy.last.offset - 1 → Fine next
+    lower same is from =
+        taken (subst (λ it. Passes before own least most (it ++ [ moved_to (roomy.last.offset - 1) roomy.last ])) (sym same)
+          (at-last before own least most (moved_to (roomy.last.offset - 1) roomy.last) []
+            (let to = is.4 in (is.0, is.1, is.2, from, omega to))))
+
+    by_bottom : roomy.start ≡ before → IsOwn own least most roomy.last
+        → (least ≡ 0) ⊎ ((under : ℕ) × (least ≡ suc under) × (low ≡ some (before ++ [ moved_to under own ])) × (middle ≤ under))
+        → Fine next
+    by_bottom same is (inl free) = lower same is (omega free)
+    by_bottom same is (inr (under, least_is, low_is, high_half)) = by_offset (leb least (roomy.last.offset - 1)) refl
+      where
+        by_offset : (fits : Bool) → leb least (roomy.last.offset - 1) ≡ fits → Fine next
+        by_offset true fits = lower same is (grind (fits))
+        by_offset false fits =
+            capped under same is
+              (let from = is.3 in let same : roomy.last.offset ≡ suc under = grind (fits, from, least_is) in same)
+              low_is high_half
+
+    by_last : ((roomy.start ≡ before) × IsOwn own least most roomy.last)
+          ⊎ ((y : Step) → Passes before own least most (roomy.start ++ [ y ]))
+        → Fine next
+    by_last (inl (same, is)) = by_bottom same is gap.bottom
+    by_last (inr any) = taken (any (moved_to (roomy.last.offset - 1) roomy.last))
+
+-- ---- The first item in a gap
+
+passes-apart : (before : Place) (own : Step) (least most : ℕ) (place : Place) → Passes before own least most place
+    → (x : Step) × (rest : Place) × (place ≡ before ++ x ∷ rest) × IsOwn own least most x
+passes-apart _ _ _ _ [] passes = absurd passes
+passes-apart [] _ _ _ (x ∷ rest) passes = (x, rest, refl, passes)
+passes-apart (first ∷ before) own least most (y ∷ place) passes =
+    let (x, rest, is, own_is) = passes-apart before own least most place passes.1 in
+    (x, rest, (λ i. sym passes.0 i ∷ is i), own_is)
+
+abbrev EndsWith : Step → Place → Type 0
+EndsWith new place = (start : Place) × (place ≡ start ++ [ new ])
+
+turned-ends : (side : Side) (new : Step) (place : Place) → EndsWith new (turned side new place)
+turned-ends _ _ [] = ([], refl)
+turned-ends side new (x ∷ xs) = by_side (is_eq (side_cmp x.side side)) (turned-ends side new xs)
+  where
+    by_side : (turns : Bool) → EndsWith new (turned side new xs) → EndsWith new (cond turns [ new ] (x ∷ turned side new xs))
+    by_side true _ = ([], refl)
+    by_side false (start, is) = (x ∷ start, ap (λ it. x ∷ it) is)
+
+beside-ends : (side : Side) (new : Step) (place other : Place) → EndsWith new (beside side new place other)
+beside-ends _ _ [] _ = ([], refl)
+beside-ends side new (x ∷ xs) [] = turned-ends side new (x ∷ xs)
+beside-ends side new (x ∷ xs) (y ∷ ys) = by_step (is_eq (step_cmp x y)) (beside-ends side new xs ys) (turned-ends side new xs)
+  where
+    by_step : (shared : Bool) → EndsWith new (beside side new xs ys) → EndsWith new (turned side new xs)
+        → EndsWith new (x ∷ cond shared (beside side new xs ys) (turned side new xs))
+    by_step true (start, is) _ = (x ∷ start, ap (λ it. x ∷ it) is)
+    by_step false _ (start, is) = (x ∷ start, ap (λ it. x ∷ it) is)
+
+-- What a site knows of the places that are taken when it starts to write into the gap between `low` and `high`: it holds all
+-- that it made, so all offsets from `middle` to one of its own; `run` is newer than all; and `count` more offsets fit.
+pub record Knows (Taken : Place → Type 0) (site run count : ℕ) (low high : Option Place) : Type 0 where
+  pub low_taken : (place : Place) → low ≡ some place → Taken place
+  pub high_taken : (place : Place) → high ≡ some place → Taken place
+  pub adjacent : (place : Place) → Taken place → is_between low place high ≡ false
+  pub holds_own : (start rest : Place) (x : Step) (offset : ℕ) → Taken (start ++ x ∷ rest) → x.site ≡ site
+      → ((middle ≤ offset) × (offset ≤ x.offset)) ⊎ ((x.offset ≤ offset) × (offset ≤ middle))
+      → Taken (start ++ [ moved_to offset x ])
+  pub newer : (start rest : Place) (x : Step) → Taken (start ++ x ∷ rest) → x.run < run
+  pub fits : (start rest : Place) (x : Step) → Taken (start ++ x ∷ rest) → x.site ≡ site
+      → (x.offset + suc count < 2 ^ 64) × (suc count ≤ x.offset)
+
+-- The run that a site writes in, from its first item on.
+record Begun (site count : ℕ) (low high : Option Place) (first : Place) : Type 0 where
+  pub before : Place
+  pub own : Step
+  pub least : ℕ
+  pub most : ℕ
+  pub gap : Gap site low high before own least most
+  pub passes : Passes before own least most first
+  pub roomy : Roomy site count first
+  pub closed : (other : Place) → gone_on up site (way_to low) ≡ some other → is_between low other (some first) ≡ false
+
+-- Where a site cannot go on from `low` under `high`, it cannot under a place before that.
+closed-to : (site : ℕ) (low : Option Place) (place : Place) (high : Option Place) → is_before place high ≡ true
+    → ((other : Place) → gone_on up site (way_to low) ≡ some other → is_between low other high ≡ false)
+    → (other : Place) → gone_on up site (way_to low) ≡ some other → is_between low other (some place) ≡ false
+closed-to site low place high below closed other is = by_test (is_before other (some place)) refl
+  where
+    by_test : (stands : Bool) → is_before other (some place) ≡ stands → is_between low other (some place) ≡ false
+    by_test false out = ap (λ it. is_after low other && it) out ∙ and-false (is_after low other)
+    by_test true under =
+        ap (λ it. is_after low other && it)
+          (under ∙ sym (below-high place other high (inl (is-less (place_cmp other place) under)) below))
+        ∙ closed other is
+
+begins : (Taken : Place → Type 0) (site run count : ℕ) (low high : Option Place) → suc count < 2 ^ 63
+    → Knows Taken site run count low high
+    → AreApart low high
+    → Begun site count low high (between run site low high)
+begins Taken site run count low high few knows apart =
+    chosen {P = Start} low high (gone_on up site (way_to low)) (downward run site low high) upward (λ no_up.
+      chosen {P = Start} low high (gone_on down site (way_to high)) (hung run site low high) (lower no_up) λ _.
+        by_side no_up (hangs low high))
+      (between-them run site low high apart).1
+  where
+    Start : Place → Type 0
+    Start place = is_before place high ≡ true → Begun site count low high place
+
+    NoUp : Type 0
+    NoUp = (place : Place) → gone_on up site (way_to low) ≡ some place → is_between low place high ≡ false
+
+    not-taken : (place : Place) → is_between low place high ≡ true → Taken place → ⊥
+    not-taken place stands taken = grind only (stands, knows.adjacent place taken)
+
+    way-taken : (end : Option Place) → ((place : Place) → end ≡ some place → Taken place) → (start : Place) (x : Step)
+        → way_to end ≡ start ++ [ x ]
+        → (end ≡ some (start ++ [ x ])) × Taken (start ++ [ x ])
+    way-taken none _ [] _ is = absurd (grind only is)
+    way-taken none _ (_ ∷ _) _ is = absurd (grind only is)
+    way-taken (some _) taken _ _ is = (ap some is, taken _ (ap some is))
+
+    upward : (place : Place) → gone_on up site (way_to low) ≡ some place → is_between low place high ≡ true → Start place
+    upward place is stands _ = record {
+      before = start; own = last; least = suc last.offset; most = 2 ^ 64;
+      gap = record {
+        is_own = moved.is_own;
+        low_out = subst (Outside start last (suc last.offset) (2 ^ 64)) (sym low_is.0)
+          (λ passes. let from = (passes-last start last (suc last.offset) (2 ^ 64) last passes).3 in omega from);
+        high_out = by_end high refl;
+        bottom = inr (last.offset, refl, low_is.0, high_half);
+        top = inl (let fits : 2 ^ 64 ≤ 2 ^ 64 = omega in fits);
+      };
+      passes = subst (Passes start last (suc last.offset) (2 ^ 64)) (sym place_is)
+        (at-last start last (suc last.offset) (2 ^ 64) (moved_to (suc last.offset) last) []
+          (refl, refl, refl, let from : suc last.offset ≤ suc last.offset = omega in from, let above = room.0 in omega above));
+      roomy = record {
+        start = start; last = moved_to (suc last.offset) last; is = place_is; is_own = moved.is_own;
+        above = (let above = room.0 in let fits : suc last.offset + count < 2 ^ 64 = omega above in fits);
+        below = (let below = room.1 in let fits : count ≤ suc last.offset = omega below in fits);
+      };
+      closed = λ other other_is.
+        ap (λ it. is_between low it (some place)) (some-is (sym other_is ∙ is))
+        ∙ ap (λ it. is_after low place && it) (ap (λ it. is_lt (some it)) (ties place)) ∙ and-false (is_after low place);
+    }
+      where
+        moved : Moved up site (way_to low) place
+        moved = moves up site (way_to low) place is
+
+        start : Place
+        start = moved.start
+
+        last : Step
+        last = moved.last
+
+        low_is : (low ≡ some (start ++ [ last ])) × Taken (start ++ [ last ])
+        low_is = way-taken low knows.low_taken start last moved.from_there
+
+        room : (last.offset + suc count < 2 ^ 64) × (suc count ≤ last.offset)
+        room = knows.fits start [] last low_is.1 moved.is_own
+
+        place_is : place ≡ start ++ [ moved_to (suc last.offset) last ]
+        place_is =
+            moved.to_there
+            ∙ ap (λ it. start ++ [ moved_to it last ])
+              (let next = (goes-up last.offset moved.offset moved.by_move).0 in
+                let same : moved.offset ≡ suc last.offset = omega next in same)
+
+        out : Taken (start ++ [ moved_to (suc last.offset) last ]) → ⊥
+        out taken = not-taken place stands (subst Taken (sym place_is) taken)
+
+        high_half : middle ≤ last.offset
+        high_half = by_test (leb middle last.offset) refl
+          where
+            by_test : (is : Bool) → leb middle last.offset ≡ is → middle ≤ last.offset
+            by_test true is = grind (is)
+            by_test false is = absurd (out (knows.holds_own start [] last (suc last.offset) low_is.1 moved.is_own
+                (inr (let up : last.offset ≤ suc last.offset = omega in up, grind (is)))))
+
+        by_end : (end : Option Place) → high ≡ end → Outside start last (suc last.offset) (2 ^ 64) end
+        by_end none _ = tt
+        by_end (some end) end_is = λ passes.
+            let (x, rest, apart, own) = passes-apart start last (suc last.offset) (2 ^ 64) end passes in
+            let from = own.3 in
+            let taken = knows.holds_own start rest x (suc last.offset) (subst Taken apart (knows.high_taken end end_is))
+              (own.2 ∙ moved.is_own) (inl (omega high_half, from)) in
+            out (subst (λ it. Taken (start ++ [ it ])) (own-in-run last x own.0 own.1 own.2) taken)
+          where
+            own-in-run : (own x : Step) → x.side ≡ own.side → x.run ≡ own.run → x.site ≡ own.site
+                → moved_to (suc last.offset) x ≡ moved_to (suc last.offset) own
+            own-in-run _ _ side run site = λ i. record { side = side i; run = run i; site = site i; offset = suc last.offset }
+
+    lower : NoUp → (place : Place) → gone_on down site (way_to high) ≡ some place → is_between low place high ≡ true → Start place
+    lower no_up place is stands below = record {
+      before = start; own = last; least = 0; most = moved.offset;
+      gap = record {
+        is_own = moved.is_own;
+        low_out = by_end low refl;
+        high_out = subst (Outside start last 0 moved.offset) (sym high_is.0)
+          (λ passes. let to = (passes-last start last 0 moved.offset last passes).4 in omega (to, one_down));
+        bottom = inl refl;
+        top = inr (high_is.0 ∙ ap (λ it. some (start ++ [ moved_to it last ])) one_down, low_half);
+      };
+      passes = subst (Passes start last 0 moved.offset) (sym moved.to_there)
+        (at-last start last 0 moved.offset (moved_to moved.offset last) []
+          (refl, refl, refl, let from : 0 ≤ moved.offset = omega in from, let to : moved.offset ≤ moved.offset = omega in to));
+      roomy = record {
+        start = start; last = moved_to moved.offset last; is = moved.to_there; is_own = moved.is_own;
+        above = (let above = room.0 in let fits : moved.offset + count < 2 ^ 64 = omega (above, one_down) in fits);
+        below = (let below = room.1 in let fits : count ≤ moved.offset = omega (below, one_down) in fits);
+      };
+      closed = closed-to site low place high below no_up;
+    }
+      where
+        moved : Moved down site (way_to high) place
+        moved = moves down site (way_to high) place is
+
+        start : Place
+        start = moved.start
+
+        last : Step
+        last = moved.last
+
+        high_is : (high ≡ some (start ++ [ last ])) × Taken (start ++ [ last ])
+        high_is = way-taken high knows.high_taken start last moved.from_there
+
+        room : (last.offset + suc count < 2 ^ 64) × (suc count ≤ last.offset)
+        room = knows.fits start [] last high_is.1 moved.is_own
+
+        one_down : last.offset ≡ suc moved.offset
+        one_down = let next = goes-down last.offset moved.offset moved.by_move in omega next
+
+        out : Taken (start ++ [ moved_to moved.offset last ]) → ⊥
+        out taken = not-taken place stands (subst Taken (sym moved.to_there) taken)
+
+        low_half : suc moved.offset ≤ middle
+        low_half = by_test (leb (suc moved.offset) middle) refl
+          where
+            by_test : (is : Bool) → leb (suc moved.offset) middle ≡ is → suc moved.offset ≤ middle
+            by_test true is = grind (is)
+            by_test false is = absurd (out (knows.holds_own start [] last moved.offset high_is.1 moved.is_own
+                (inl (grind (is), omega one_down))))
+
+        by_end : (end : Option Place) → low ≡ end → Outside start last 0 moved.offset end
+        by_end none _ = tt
+        by_end (some end) end_is = λ passes.
+            let (x, rest, apart, own) = passes-apart start last 0 moved.offset end passes in
+            let to = own.4 in
+            let taken = knows.holds_own start rest x moved.offset (subst Taken apart (knows.low_taken end end_is))
+              (own.2 ∙ moved.is_own) (inr (to, omega low_half)) in
+            out (subst (λ it. Taken (start ++ [ it ])) (own-in-run last x own.0 own.1 own.2) taken)
+          where
+            own-in-run : (own x : Step) → x.side ≡ own.side → x.run ≡ own.run → x.site ≡ own.site
+                → moved_to moved.offset x ≡ moved_to moved.offset own
+            own-in-run _ _ side run site = λ i. record { side = side i; run = run i; site = site i; offset = moved.offset }
+
+    fresh : NoUp → (side : Side) (place : Place) → EndsWith (new_step side run site) place → Start place
+    fresh no_up side place (start, is) below = record {
+      before = start; own = new; least = 0; most = 2 ^ 64;
+      gap = record {
+        is_own = refl;
+        low_out = by_end low knows.low_taken;
+        high_out = by_end high knows.high_taken;
+        bottom = inl refl;
+        top = inl (let fits : 2 ^ 64 ≤ 2 ^ 64 = omega in fits);
+      };
+      passes = subst (Passes start new 0 (2 ^ 64)) (sym is)
+        (at-last start new 0 (2 ^ 64) new []
+          (refl, refl, refl, let from : 0 ≤ middle = omega in from, let to : middle ≤ 2 ^ 64 = omega in to));
+      roomy = subst (Roomy site count) (sym is) (child-roomy site count run side start (omega few));
+      closed = closed-to site low place high below no_up;
+    }
+      where
+        new : Step
+        new = new_step side run site
+
+        by_end : (end : Option Place) → ((place : Place) → end ≡ some place → Taken place) → Outside start new 0 (2 ^ 64) end
+        by_end none _ = tt
+        by_end (some end) taken = λ passes.
+            let (x, rest, apart, own) = passes-apart start new 0 (2 ^ 64) end passes in
+            let older = knows.newer start rest x (subst Taken apart (taken end refl)) in
+            let same = own.1 in
+            omega (older, same)
+
+    by_side : NoUp → (left : Bool)
+        → Start (cond left (next_to Left run site low high (way_to high) (way_to low))
+            (next_to Right run site low high (way_to low) (way_to high)))
+    by_side no_up left = by_test left
+      where
+        next : (side : Side) (place other : Place) → Start (next_to side run site low high place other)
+        next side place other =
+            fresh no_up side (next_to side run site low high place other)
+              (chosen {P = EndsWith (new_step side run site)} low high (some (beside side (new_step side run site) place other))
+                (child side run site place)
+                (λ found is _. subst (EndsWith (new_step side run site)) (some-is is) (beside-ends side (new_step side run site) place other))
+                (λ _. (place, refl)))
+
+        by_test : (left : Bool)
+            → Start (cond left (next_to Left run site low high (way_to high) (way_to low))
+                (next_to Right run site low high (way_to low) (way_to high)))
+        by_test true = next Left (way_to high) (way_to low)
+        by_test false = next Right (way_to low) (way_to high)
+
+-- ---- Items put in one after the other
+
+-- One way to write several items into a gap: each behind the last one, or each before it.
+pub data Way : Type 0 where
+  Onward Backward : Way
+
+-- The places that a site gives them, with the number that its clock shows at each.
+abbrev pub onward : (site : ℕ) (high : Option Place) → Place → List ℕ → List Place
+onward _ _ _ [] = []
+onward site high last (run ∷ runs) =
+    let next = between run site (some last) high in next ∷ onward site high next runs
+
+abbrev pub backward : (site : ℕ) (low : Option Place) → Place → List ℕ → List Place
+backward _ _ _ [] = []
+backward site low last (run ∷ runs) =
+    let next = between run site low (some last) in next ∷ backward site low next runs
+
+abbrev pub written : Way → (site : ℕ) (low high : Option Place) → List ℕ → List Place
+written _ _ _ _ [] = []
+written Onward site low high (run ∷ runs) = let first = between run site low high in first ∷ onward site high first runs
+written Backward site low high (run ∷ runs) = let first = between run site low high in first ∷ backward site low first runs
+
+onward-passes : (site : ℕ) (low high : Option Place) (before : Place) (own : Step) (least most : ℕ) (last : Place) (runs : List ℕ)
+    → length runs < 2 ^ 63
+    → Gap site low high before own least most
+    → Passes before own least most last
+    → Roomy site (length runs) last
+    → is_before last high ≡ true
+    → Each (Passes before own least most) (onward site high last runs)
+onward-passes _ _ _ _ _ _ _ _ [] _ _ _ _ _ = tt
+onward-passes site low high before own least most last (run ∷ runs) few gap passes roomy below =
+    let next = between run site (some last) high in
+    let (next_passes, next_roomy) = goes-onward site (length runs) run low high before own least most last few gap passes roomy below in
+    (next_passes,
+      onward-passes site low high before own least most next runs (omega few) gap next_passes next_roomy
+        (between-them run site (some last) high below).1)
+
+backward-passes : (site : ℕ) (low high : Option Place) (before : Place) (own : Step) (least most : ℕ) (last : Place) (runs : List ℕ)
+    → length runs < 2 ^ 63
+    → Gap site low high before own least most
+    → Passes before own least most last
+    → Roomy site (length runs) last
+    → is_after low last ≡ true
+    → ((other : Place) → gone_on up site (way_to low) ≡ some other → is_between low other (some last) ≡ false)
+    → Each (Passes before own least most) (backward site low last runs)
+backward-passes _ _ _ _ _ _ _ _ [] _ _ _ _ _ _ = tt
+backward-passes site low high before own least most last (run ∷ runs) few gap passes roomy above closed =
+    let next = between run site low (some last) in
+    let (next_passes, next_roomy) =
+      goes-backward site (length runs) run low high before own least most last few gap passes roomy above closed in
+    let stands = between-them run site low (some last) (there low last above) in
+    (next_passes,
+      backward-passes site low high before own least most next runs (omega few) gap next_passes next_roomy stands.0
+        (closed-to site low next (some last) stands.1 closed))
+  where
+    there : (low : Option Place) (last : Place) → is_after low last ≡ true → AreApart low (some last)
+    there none _ _ = tt
+    there (some _) _ is = is
+
+onward-out : (site : ℕ) (high : Option Place) (before : Place) (own : Step) (least most : ℕ) (last : Place) (runs : List ℕ)
+    → (site ≡ own.site → ⊥)
+    → Outside before own least most high
+    → (Passes before own least most last → ⊥)
+    → Each (λ place. Passes before own least most place → ⊥) (onward site high last runs)
+onward-out _ _ _ _ _ _ _ [] _ _ _ = tt
+onward-out site high before own least most last (run ∷ runs) foreign high_out out =
+    let next_out = between-out before own least most run site (some last) high foreign out high_out in
+    (next_out, onward-out site high before own least most (between run site (some last) high) runs foreign high_out next_out)
+
+backward-out : (site : ℕ) (low : Option Place) (before : Place) (own : Step) (least most : ℕ) (last : Place) (runs : List ℕ)
+    → (site ≡ own.site → ⊥)
+    → Outside before own least most low
+    → (Passes before own least most last → ⊥)
+    → Each (λ place. Passes before own least most place → ⊥) (backward site low last runs)
+backward-out _ _ _ _ _ _ _ [] _ _ _ = tt
+backward-out site low before own least most last (run ∷ runs) foreign low_out out =
+    let next_out = between-out before own least most run site low (some last) foreign low_out out in
+    (next_out, backward-out site low before own least most (between run site low (some last)) runs foreign low_out next_out)
+
+written-out : (way : Way) (site : ℕ) (low high : Option Place) (before : Place) (own : Step) (least most : ℕ) (runs : List ℕ)
+    → (site ≡ own.site → ⊥)
+    → Outside before own least most low
+    → Outside before own least most high
+    → Each (λ place. Passes before own least most place → ⊥) (written way site low high runs)
+written-out Onward _ _ _ _ _ _ _ [] _ _ _ = tt
+written-out Backward _ _ _ _ _ _ _ [] _ _ _ = tt
+written-out Onward site low high before own least most (run ∷ runs) foreign low_out high_out =
+    let out = between-out before own least most run site low high foreign low_out high_out in
+    (out, onward-out site high before own least most (between run site low high) runs foreign high_out out)
+written-out Backward site low high before own least most (run ∷ runs) foreign low_out high_out =
+    let out = between-out before own least most run site low high foreign low_out high_out in
+    (out, backward-out site low before own least most (between run site low high) runs foreign low_out out)
+
+-- All that a site writes into a gap passes one own step, and the ends of the gap don't.
+pub record OneRun (site : ℕ) (low high : Option Place) (places : List Place) : Type 0 where
+  before : Place
+  own : Step
+  least : ℕ
+  most : ℕ
+  is_own : own.site ≡ site
+  low_out : Outside before own least most low
+  high_out : Outside before own least most high
+  passes : Each (Passes before own least most) places
+
+pub written-in-one-run : (Taken : Place → Type 0) (way : Way) (site run : ℕ) (runs : List ℕ) (low high : Option Place)
+    → suc (length runs) < 2 ^ 63
+    → Knows Taken site run (length runs) low high
+    → AreApart low high
+    → OneRun site low high (written way site low high (run ∷ runs))
+written-in-one-run Taken way site run runs low high few knows apart =
+    record {
+      before = begun.before; own = begun.own; least = begun.least; most = begun.most;
+      is_own = begun.gap.is_own; low_out = begun.gap.low_out; high_out = begun.gap.high_out;
+      passes = by_way way;
+    }
+  where
+    begun : Begun site (length runs) low high (between run site low high)
+    begun = begins Taken site run (length runs) low high few knows apart
+
+    stands : IsBetween low (between run site low high) high
+    stands = between-them run site low high apart
+
+    by_way : (way : Way) → Each (Passes begun.before begun.own begun.least begun.most) (written way site low high (run ∷ runs))
+    by_way Onward =
+        (begun.passes, onward-passes site low high begun.before begun.own begun.least begun.most (between run site low high) runs
+          (omega few) begun.gap begun.passes begun.roomy stands.1)
+    by_way Backward =
+        (begun.passes, backward-passes site low high begun.before begun.own begun.least begun.most (between run site low high) runs
+          (omega few) begun.gap begun.passes begun.roomy stands.0 begun.closed)
+
+abbrev pub AllSo : Ordering → List Place → List Place → Type 0
+AllSo place ones others = Each (λ one. Each (λ other. place_cmp one other ≡ place) others) ones
+
+-- What two sites write into one gap does not mix: all of the one comes before all of the other.
+pub gaps-do-not-mix : (way other_way : Way) (site other : ℕ) (low high : Option Place) (runs other_runs : List ℕ)
+    → (site ≡ other → ⊥)
+    → OneRun site low high (written way site low high runs)
+    → OneRun other low high (written other_way other low high other_runs)
+    → let ones = written way site low high runs in
+      let others = written other_way other low high other_runs in
+      AllSo Less ones others ⊎ AllSo Greater ones others
+gaps-do-not-mix way other_way site other low high runs other_runs apart one two =
+    by_first ones others one.passes two.passes others_out ones_out
+  where
+    ones : List Place
+    ones = written way site low high runs
+
+    others : List Place
+    others = written other_way other low high other_runs
+
+    In : Place → Type 0
+    In = Passes one.before one.own one.least one.most
+
+    InOther : Place → Type 0
+    InOther = Passes two.before two.own two.least two.most
+
+    others_out : Each (λ place. In place → ⊥) others
+    others_out = written-out other_way other low high one.before one.own one.least one.most other_runs
+        (λ same. apart (sym one.is_own ∙ sym same)) one.low_out one.high_out
+
+    ones_out : Each (λ place. InOther place → ⊥) ones
+    ones_out = written-out way site low high two.before two.own two.least two.most runs
+        (λ same. apart (same ∙ two.is_own)) two.low_out two.high_out
+
+    -- As two of them compare, so do all.
+    all-so : (place : Ordering) (x y : Place) → place_cmp x y ≡ place → In x → InOther y → (InOther x → ⊥)
+        → (mine theirs : List Place) → Each In mine → Each InOther theirs → Each (λ it. In it → ⊥) theirs
+        → AllSo place mine theirs
+    all-so _ _ _ _ _ _ _ [] _ _ _ _ = tt
+    all-so place x y is x_in y_in x_out (first ∷ mine) theirs mine_in theirs_in theirs_out =
+        (each theirs theirs_in theirs_out, all-so place x y is x_in y_in x_out mine theirs mine_in.1 theirs_in theirs_out)
+      where
+        each : (theirs : List Place) → Each InOther theirs → Each (λ it. In it → ⊥) theirs
+            → Each (λ it. place_cmp first it ≡ place) theirs
+        each [] _ _ = tt
+        each (it ∷ theirs) theirs_in theirs_out =
+            (blocks-apart one.before two.before one.own two.own one.least one.most two.least two.most first x it y
+                mine_in.0 x_in theirs_in.0 y_in theirs_out.0 x_out ∙ is,
+              each theirs theirs_in.1 theirs_out.1)
+
+    nothing-there : (place : Ordering) (mine : List Place) → AllSo place mine []
+    nothing-there _ [] = tt
+    nothing-there place (_ ∷ mine) = (tt, nothing-there place mine)
+
+    by_first : (mine theirs : List Place) → Each In mine → Each InOther theirs
+        → Each (λ it. In it → ⊥) theirs → Each (λ it. InOther it → ⊥) mine
+        → AllSo Less mine theirs ⊎ AllSo Greater mine theirs
+    by_first [] _ _ _ _ _ = inl tt
+    by_first (x ∷ mine) [] _ _ _ _ = inl (nothing-there Less (x ∷ mine))
+    by_first (x ∷ mine) (y ∷ theirs) mine_in theirs_in theirs_out mine_out = by_place (place_cmp x y) refl
+      where
+        so : (place : Ordering) → place_cmp x y ≡ place → AllSo place (x ∷ mine) (y ∷ theirs)
+        so place is = all-so place x y is mine_in.0 theirs_in.0 mine_out.0 (x ∷ mine) (y ∷ theirs) mine_in theirs_in theirs_out
+
+        by_place : (place : Ordering) → place_cmp x y ≡ place
+            → AllSo Less (x ∷ mine) (y ∷ theirs) ⊎ AllSo Greater (x ∷ mine) (y ∷ theirs)
+        by_place Less is = inl (so Less is)
+        by_place Greater is = inr (so Greater is)
+        by_place Equal same = absurd (theirs_out.0 (subst In (place-exact x y same) mine_in.0))

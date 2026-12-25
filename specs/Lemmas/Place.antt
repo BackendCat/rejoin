@@ -47,13 +47,13 @@ side-exact Right Left tie = absurd (grind only tie)
 side-exact Right Right _ = refl
 
 -- The order of two steps up to their sites.
-abbrev Turn : Type 0
+abbrev pub Turn : Type 0
 Turn = Side × ℕ
 
-abbrev by_turn : Turn → Turn → Ordering
+abbrev pub by_turn : Turn → Turn → Ordering
 by_turn x y = turn_cmp x.0 x.1 y.0 y.1
 
-turn-exact : IsExact by_turn
+pub turn-exact : IsExact by_turn
 turn-exact (Left, x) (Left, y) tie = ap (λ it. (Left, it)) (sym (nat_exact y x tie))
 turn-exact (Left, _) (Right, _) tie = absurd (grind only tie)
 turn-exact (Right, _) (Left, _) tie = absurd (grind only tie)
