@@ -9,11 +9,13 @@ from Rattle.rejoin.specs.Lemmas.Convergence use exchanged
 from Rattle.rejoin.specs.Lemmas.Exact use nat_exact
 use Rattle.rejoin.specs.Counts as counts
 use Rattle.rejoin.specs.Lemmas.Counts as count_lemmas
+use Rattle.rejoin.specs.Lemmas.List as list_lemmas
 use Rattle.rejoin.specs.Lemmas.LwwMap as map_lemmas
 use Rattle.rejoin.specs.Lemmas.OrSet as set_lemmas
 use Rattle.rejoin.specs.Lemmas.PnCounter as pn_lemmas
 use Rattle.rejoin.specs.Lemmas.Register as register_lemmas
 use Rattle.rejoin.specs.Lemmas.Values as value_lemmas
+use Rattle.rejoin.specs.List as list
 use Rattle.rejoin.specs.LwwMap as lww_map
 use Rattle.rejoin.specs.OrSet as or_set
 use Rattle.rejoin.specs.PnCounter as pn_counter
@@ -79,5 +81,15 @@ pub text_map_exchange : (one other : lww_map.State (List ℕ) (List ℕ))
       ≡ lww_map.joined (list_cmp nat_cmp) (list_cmp nat_cmp) one other
 text_map_exchange = exchanged (map_lemmas.laws text_total text_exact text_total text_exact)
 
+pub list_exchange : (one other : list.State ℕ) → list.valid one → list.valid other
+    → list.joined nat_cmp other (list.joined nat_cmp one other) ≡ list.joined nat_cmp one other
+list_exchange = exchanged (list_lemmas.laws nat_total nat_exact)
+
+pub text_list_exchange : (one other : list.State (List ℕ)) → list.valid one → list.valid other
+    → list.joined (list_cmp nat_cmp) other (list.joined (list_cmp nat_cmp) one other)
+      ≡ list.joined (list_cmp nat_cmp) one other
+text_list_exchange = exchanged (list_lemmas.laws text_total text_exact)
+
 pub ruleset with_states = (auto, counts_exchange, pn_exchange, register_exchange, set_exchange, value_added,
-  map_exchange, text_register_exchange, text_set_exchange, text_value_added, text_map_exchange, append_assoc)
+  map_exchange, list_exchange, text_register_exchange, text_set_exchange, text_value_added, text_map_exchange,
+  text_list_exchange, append_assoc)

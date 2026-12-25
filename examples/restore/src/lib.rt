@@ -7,7 +7,7 @@ ghost { from Rattle.rejoin.specs.OrSet use IsValid };
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rejoin::{Element, Entry, GCounter, LwwMap, LwwRegister, OrSet, PnCounter, Stored};
+use rejoin::{Element, Entry, GCounter, List, LwwMap, LwwRegister, OrSet, PnCounter, Stored};
 
 /// A set that was rebuilt from its saved parts is one that the laws speak of, before any merge.
 pub fn restore<T: Element + Drop>(entries: BTreeSet<Entry<T>>, context: BTreeMap<u64, u64>) -> Option<OrSet<T>>
@@ -34,6 +34,12 @@ pub fn same_registers<T: Element + Drop>(one: &LwwRegister<T>, other: &LwwRegist
 }
 
 pub fn same_maps<K: Element + Drop, V: Element + Drop>(one: &LwwMap<K, V>, other: &LwwMap<K, V>) -> bool
+    ensures { (result ≡ true) ↔ (one.now ≡ other.now) }
+{
+    one == other
+}
+
+pub fn same_lists<T: Element + Drop>(one: &List<T>, other: &List<T>) -> bool
     ensures { (result ≡ true) ↔ (one.now ≡ other.now) }
 {
     one == other

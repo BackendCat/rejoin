@@ -75,7 +75,7 @@ A change and a whole state have the same type and go through the same two calls,
   old ones. Claim a new id, and merge a whole state of another site before you edit.
 - To replace a file, write a new one, sync it and rename it, as [`examples/settings`](../examples/settings/src/main.rt) does. A file cut short is refused whole.
 
-<!-- example: examples/restore/src/lib.rt 54-59 -->
+<!-- example: examples/restore/src/lib.rt 60-65 -->
 ```rattle
 /// What was written reads back as the same state, for every type.
 pub fn written_and_read<S: Stored>(state: &S) -> Option<S>
