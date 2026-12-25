@@ -1,0 +1,58 @@
+#![targets("x86_64-linux")]
+
+//! Two people share a shopping list. One of them is in the shop without a signal, and both go on with it.
+
+use std::string::String;
+
+use rejoin::{EditError, List, Replica};
+
+type Shopping = List<String>;
+
+#[unconfined] // allows printing
+fn print_list(name: &str, list: &Shopping) {
+    println!("{name}:");
+    for item in list.items() {
+        println!("  {}", item.value);
+    }
+}
+
+#[unconfined]
+fn share_a_list() -> Result<(), EditError> {
+    let mut home = Replica::claim(1, Shopping::new());
+    for name in ["apples", "milk", "bread"] {
+        let end = home.state().len();
+        home.insert(end, String::from(name))?;
+    }
+    let mut shop = Replica::claim(2, home.state().clone());
+
+    // No signal from here on. Each edit takes effect at once, and gives a change to send later.
+    let from_home = [
+        home.insert(2, String::from("eggs"))?,
+        home.move_to(0, 3)?,
+    ];
+    let from_shop = [
+        shop.move_to(0, 1)?,
+        shop.remove(0)?,
+        shop.set(1, String::from("rye bread"))?,
+    ];
+    print_list("at home", home.state());
+    print_list("in the shop", shop.state());
+
+    // The signal is back. The order in which the changes arrive doesn't matter.
+    for change in &from_shop {
+        home.merge(change);
+    }
+    for change in from_home.iter().rev() {
+        shop.merge(change);
+    }
+    print_list("both", home.state());
+    println!("the two lists are equal: {}", home.state() == shop.state());
+    Ok(())
+}
+
+#[unconfined]
+fn main() {
+    if share_a_list().is_err() {
+        println!("an edit was refused");
+    }
+}

@@ -1,0 +1,13 @@
+at home:
+  milk
+  eggs
+  bread
+  apples
+in the shop:
+  apples
+  rye bread
+both:
+  eggs
+  rye bread
+  apples
+the two lists are equal: true
