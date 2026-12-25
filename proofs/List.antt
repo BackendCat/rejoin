@@ -353,22 +353,21 @@ pub list-impl-Merge-for-List-T-merge-invariant_of-self {𝓁} :
     ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
     → list-impl-Merge-for-List-T-merge-invariant_of-self-goal {𝓁}
 list-impl-Merge-for-List-T-merge-invariant_of-self g known =
-    record { all_fit = rw known.make_room.ensures.value known.invariant_of-self.all_fit }
+    record { all_fit = rw known.share_after.ensures.value (subst IsValid known.fields_of-self.is known.take-took.ensures.are_valid.2).all_fit }
 
 pub list-impl-Merge-for-List-T-merge-returns {𝓁} :
     ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
     ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
     → list-impl-Merge-for-List-T-merge-returns-goal {𝓁}
 list-impl-Merge-for-List-T-merge-returns g known =
-    let same : known.args.self.old ≡ parts known.fields_of-self.clock known.fields_of-self.items known.borrow-make_room.new =
-      known.fields_of-self.is
-      ∙ ap (parts known.fields_of-self.clock known.fields_of-self.items) (sym known.make_room.ensures.value) in
-    let joins : known.args.self.new ≡ list.joined g.T-Ord.cmp known.args.self.old known.args.other.now =
-      known.end-self ∙ known.take.ensures.joins ∙ ap (λ it. list.joined g.T-Ord.cmp it known.args.other.now) (sym same) in
-    let (valid, valid_too, all) = known.take.ensures.are_valid in
+    let same : known.args.self.new ≡ known.borrow-take.new =
+      known.end-self
+        ∙ ap (parts known.fields_of-self.clock known.fields_of-self.items) known.share_after.ensures.value
+        ∙ sym known.fields_of-self.is in
+    let (valid, valid_too, all) = known.take-took.ensures.are_valid in
     record {
-      joins = joins;
-      are_valid = (subst IsValid (sym same) valid, valid_too, subst IsValid (sym known.end-self) all);
+      joins = same ∙ known.take-took.ensures.joins;
+      are_valid = (valid, valid_too, subst IsValid (sym same) all);
     }
 
 -- ---- The edits. The code builds a change out of parts, and the specification names it.

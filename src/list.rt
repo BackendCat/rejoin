@@ -146,14 +146,14 @@ impl<T: Element + Drop> List<T> {
         None
     }
 
-    /// Merges `other`, whose places share their ways with those here.
-    fn take(&mut self, other: &List<T>)
+    /// Merges `other`, and gives the seats that it took from there.
+    fn take<'a>(&mut self, other: &'a List<T>) -> Vec<&'a Slot<Place>>
         ensures joins { self.new ≡ specs.list.joined T-Ord.cmp self.old other.now }
         ensures are_valid { specs.list.IsValid self.old × specs.list.IsValid other.now × specs.list.IsValid self.new }
     {
         self.clock = self.clock.max(other.clock);
         keep_greatest(&mut self.items, &other.items);
-        keep_greatest(&mut self.seats.by_item, &other.seats.by_item);
+        keep_greatest(&mut self.seats.by_item, &other.seats.by_item)
     }
 }
 
@@ -162,8 +162,8 @@ impl<T: Element + Drop> Merge for List<T> {
     ghost join = { specs.list.joined T-Ord.cmp };
 
     fn merge(&mut self, other: &List<T>) {
-        self.seats.make_room(&other.seats);
-        self.take(other);
+        let took = self.take(other);
+        self.seats.share_after(&took);
     }
 }
 
@@ -362,11 +362,12 @@ fn new_place<T: Drop>(write: Dot, item: Dot, index: usize, placed: &[(&Place, It
     Place::between(write, item, low, high)
 }
 
-/// Keeps the greater of two values that both maps have of a key, and all that only one of them has.
-fn keep_greatest<K: Ord + Clone + ExactClone + Drop, V: Ord + Clone + ExactClone + Drop>(
+/// Keeps the greater of two values that both maps have of a key, and all that only one of them has. Gives those of `theirs` that
+/// it took: a value that loses or is here already is not copied.
+fn keep_greatest<'a, K: Ord + Clone + ExactClone + Drop, V: Ord + Clone + ExactClone + Drop>(
     ours: &mut BTreeMap<K, V>,
-    theirs: &BTreeMap<K, V>,
-)
+    theirs: &'a BTreeMap<K, V>,
+) -> Vec<&'a V>
     ensures { ours.new ≡ specs.greatest.joined K-Ord.cmp V-Ord.cmp ours.old theirs.now }
     ensures ascends {
         Ascends K-Ord.cmp ours.old × Ascends K-Ord.cmp theirs.now × Ascends K-Ord.cmp ours.new
@@ -374,6 +375,7 @@ fn keep_greatest<K: Ord + Clone + ExactClone + Drop, V: Ord + Clone + ExactClone
 {
     // `theirs` may be empty, and then the loop calls nothing on `ours`.
     ours.len();
+    let mut took = Vec::new();
     for (key, value) in theirs.iter() {
         if let Some(own) = ours.get(key)
             && own.cmp(value) != Ordering::Less
@@ -381,7 +383,9 @@ fn keep_greatest<K: Ord + Clone + ExactClone + Drop, V: Ord + Clone + ExactClone
             continue;
         }
         ours.insert(key.clone(), value.clone());
+        took.push(value);
     }
+    took
 }
 
 fn one<K: Ord + Drop, V: Drop>(key: K, value: V) -> BTreeMap<K, V>

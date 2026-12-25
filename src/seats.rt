@@ -21,8 +21,8 @@ ghost { from std.List use List, [] };
 #[derive(Clone, Drop)]
 pub(crate) struct Seats {
     pub(crate) by_item: BTreeMap<Dot, Slot<Place>>,
-    /// How many steps may still come from other sites before the ways are shared again: each change that is merged has a way of
-    /// its own, even if most of it is here already.
+    /// How many steps may still come in ways of their own before all ways are shared again. A change that was read from bytes has
+    /// such a way, even if most of it is here already.
     room: u64,
 }
 
@@ -48,32 +48,37 @@ impl Seats {
         Seats { by_item, room: 0 }
     }
 
-    /// Shares what the ways have in common, if those that come in with `other` could make the list much larger than it has to be.
-    pub(crate) fn make_room(&mut self, other: &Seats)
+    /// Shares what the ways have in common, if the places that a merge just `took` could have made the list much larger than it
+    /// has to be. This is after the merge, so that the new places share their ways too.
+    pub(crate) fn share_after(&mut self, took: &[&Slot<Place>])
         ensures { self.new ≡ self.old }
     {
         let mut coming = 0u64;
-        for (id, slot) in other.by_item.iter() {
+        for slot in took {
             if let Slot::Kept(seat) = slot
-                && !self.has(id, seat)
+                && let Some((way, _)) = seat.value.split_last()
+                && !self.has(way)
             {
-                coming = coming.saturating_add(seat.value.depth());
+                coming = coming.saturating_add(way.depth());
             }
         }
         if self.room < coming
             && let Some(shared) = lengthen(&shorten(&self.by_item))
         {
             *self = shared;
+        } else {
+            self.room = self.room.saturating_sub(coming);
         }
-        self.room = self.room.saturating_sub(coming);
     }
 
-    /// Whether that write is the last one here too.
-    fn has(&self, id: &Dot, seat: &Written<Place>) -> bool {
-        match self.by_item.get(id) {
-            Some(Slot::Kept(own)) => own.time == seat.time && own.site == seat.site,
-            Some(Slot::Removed) => true,
-            None => false,
+    /// Whether this copy of the way is that of an item here, so that a place behind it adds just a step.
+    fn has(&self, way: &Place) -> bool {
+        if let Some((_, step)) = way.split_last()
+            && let Some(Slot::Kept(own)) = self.by_item.get(&step.item)
+        {
+            own.value.is_same(way)
+        } else {
+            false
         }
     }
 }

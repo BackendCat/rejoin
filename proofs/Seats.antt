@@ -6,7 +6,7 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Cmp use nat_cmp
 from Rattle.rejoin.crate.invariants use nows
 from Rattle.rejoin.crate.needs use
-    seats-impl-Seats-make_room-returns-goal, seats-impl-Numbers-a-shorten-loop-self-preserved-goal,
+    seats-impl-Seats-share_after-returns-goal, seats-impl-Numbers-a-shorten-loop-self-preserved-goal,
     seats-impl-Numbers-a-shorten-loop-above-init-goal, seats-impl-Numbers-a-shorten-loop-above-preserved-goal,
     seats-impl-Numbers-a-shorten-returns-goal, seats-lengthen-returns-in_err-get-goal
 from Rattle.rejoin.specs.Lemmas.Seats use
@@ -78,12 +78,12 @@ pub seats-lengthen-returns-in_err-get {𝓁} :
     → seats-lengthen-returns-in_err-get-goal {𝓁}
 seats-lengthen-returns-in_err-get known = grind (auto, known, get_elem?-eq-none)
 
-pub seats-impl-Seats-make_room-returns {𝓁} :
+pub seats-impl-Seats-share_after-returns {𝓁} :
     ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
     ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
-    → seats-impl-Seats-make_room-returns-goal {𝓁}
-seats-impl-Seats-make_room-returns known =
-    known.end-self ∙ sym known.fields_of-self-2.is
+    → seats-impl-Seats-share_after-returns-goal {𝓁}
+seats-impl-Seats-share_after-returns known =
+    known.end-self
     ∙ elim known.after-if-room-coming.branch as (λ _. known.after-if-room-coming.self ≡ known.args.self.old) [
         | inl way ↦
             let again : some way.in-Some-lengthen.field-0 ≡ some known.fields_of-self.by_item =
@@ -91,7 +91,7 @@ seats-impl-Seats-make_room-returns known =
               ∙ ap (λ it. lengthened ([] ∷ []) it []) (way.deref.ensures.value ∙ way.shorten.ensures.value)
               ∙ reads-back known.fields_of-self.by_item way.shorten.ensures.ascends in
             way.self-is ∙ grind only again ∙ sym known.fields_of-self.is
-        | inr way ↦ way.self-is
+        | inr way ↦ way.self-is ∙ sym known.fields_of-self.is
       ]
 
 pub seats-impl-Numbers-a-shorten-loop-self-preserved {𝓁} :
