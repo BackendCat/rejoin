@@ -28,6 +28,9 @@ when no step fails and you say which were skipped.
 - A new theorem is checked by AnTT with no hole (`?`) and no `axiom`.
 - A change to the code needs a test in `src/tests.rt`: a proof does not show that the specification is what a user wants.
 - A new planted bug is a patch in `tests/refused/code` that the proved build must refuse.
+- A new promise gets a row in `docs/guarantees.md`, with what holds it. A row leaves or gets weaker only with a line in the changelog.
+- Each release adds what it saves: `bazel run //tests/states > src/tests/states/vX_Y_Z.rt`, with a test in `src/tests/states.rt`. The files of
+  earlier versions are never changed. A new type gets a state in `tests/states/src/main.rt`.
 - If you change an example, change the document that shows it: `check/all.sh` compares them.
 - A lemma that `auto` needs for callers goes into the rule set `specs/Lemmas/Auto.antt`, which `check/check.sh` leaves out of the
   AnTT-only check: the proved build of `examples/agree` checks it.

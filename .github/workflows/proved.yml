@@ -32,7 +32,7 @@ jobs:
         run: tests/refused/stand_ins.sh
 
       - name: Proved build
-        run: bazel build --jobs=4 --local_resources=memory=12288 //:rejoin //examples/...
+        run: bazel build --jobs=4 --local_resources=memory=12288 //:rejoin //examples/... //tests/states
 
       - name: Tests
         run: bazel test --jobs=4 --local_resources=memory=12288 //:test

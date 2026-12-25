@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.1 (2026-12-26)
+
+- New `List::newest()`: the greatest number that a list has seen. Compare it before you merge a list from elsewhere: one at 2^64 - 1 ends all edits but removals.
+- Proved: once a site has heard of the removal of an item, it never shows the item again, whatever arrives later (`removed-for-good`). Before, that was proved for one merge.
+- The documents say what can be lost without an error, and how to avoid it: how to choose an id, that `now` needs one unit everywhere, that nobody hears of the write that lost, that a list can
+  grow by moves alone, and what a wrong or hostile state can do to each type, with what to compare before a merge.
+- The comments at `Item` and `id_at` said that no other item ever gets an id. That needs ids that are not shared, and no site that went back to an older state. They say so now.
+- `docs/guarantees.md` lists what is promised, what holds it, and what is not promised.
+- Tests read what 0.2.0 and 0.3.0 saved.
+- `AVX2` in the documents is x86-64-v3 now, which is more. What the compiler makes always needed that.
+
+No call, clause or byte of 0.3.0 changed. If a trait of yours gives `List` a method `newest`, `list.newest()` now calls the one of this crate.
+
 ## 0.3.0 (2026-12-25)
 
 - New type `List<T>`, a list that several sites edit and reorder, for tasks, playlists and the lines of an order. `insert`, `set`, `move_to` and `remove` on its

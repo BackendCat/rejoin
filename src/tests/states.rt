@@ -1,5 +1,5 @@
 //! States that released versions saved. Whoever updates has only such bytes, so these files are never changed, and each release
-//! adds its own: `bazel run //tests/states > src/tests/states/v0_3_1.rt`.
+//! adds its own, as `CONTRIBUTING.md` says.
 
 mod v0_2_0;
 mod v0_3_0;

@@ -1,6 +1,9 @@
 """Replicated data types whose merges are proved to converge."""
 
-module(name = "rejoin")
+module(
+    name = "rejoin",
+    version = "0.3.1",
+)
 
 bazel_dep(name = "rattle")
 local_path_override(
