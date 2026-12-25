@@ -3,7 +3,7 @@ from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.core.specs.Lemmas.Traits.Cmp use flipped
 from Rattle.core.specs.Traits.Cmp use Greater, IsTotalOrder, Less, Ordering
-from Rattle.rejoin.specs.Stored use all_bytes, map_bytes, map_fits, pair_bytes, pair_fits
+from Rattle.rejoin.specs.Stored use all_bytes, pair_bytes, pair_fits
 from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, keys, pick
 from native.List use get_elem?, length, length-append
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
@@ -149,42 +149,43 @@ mod _ {A B : Type 0} {First : A → Type 0} {Second : B → Type 0} {first : A �
       let back = two_way other.1 rest fits.1 front.1 in
       ((λ i. (front.0 i, back.0 i)), back.1)
 
--- `start` holds `count` entries and then something else. Of those, `taken` were read, and `at` is left.
-mod _ {K V : Type 0} (cmp : K → K → Ordering) (Fits : K × V → Type 0) (bytes : K × V → List ℕ) where
-  pub record IsReading (start : List ℕ) (count : ℕ) (taken : List (K × V)) (at : List ℕ) : Type 0 where
+-- `start` holds `count` values and then something else. Of those, `taken` were read, and `at` is left. `Valid` is what the
+-- whole list of them obeys, as that keys ascend.
+mod _ {A : Type 0} (Valid : List A → Type 0) (Fits : A → Type 0) (bytes : A → List ℕ) where
+  pub record IsReading (start : List ℕ) (count : ℕ) (taken : List A) (at : List ℕ) : Type 0 where
     pub before : start ≡ all_bytes bytes taken ++ at
     pub fitting : Each Fits taken
-    pub rises : Ascends cmp taken
-    -- Any map that starts there goes on from what was taken.
-    pub goes_on : (map : List (K × V)) (rest : List ℕ)
-        → Ascends cmp map
-        → Each Fits map
-        → length map ≡ count
-        → start ≡ all_bytes bytes map ++ rest
-        → (tail : List (K × V)) × (map ≡ taken ++ tail) × (at ≡ all_bytes bytes tail ++ rest)
+    pub is_valid : Valid taken
+    -- Any list that starts there goes on from what was taken.
+    pub goes_on : (list : List A) (rest : List ℕ)
+        → Valid list
+        → Each Fits list
+        → length list ≡ count
+        → start ≡ all_bytes bytes list ++ rest
+        → (tail : List A) × (list ≡ taken ++ tail) × (at ≡ all_bytes bytes tail ++ rest)
 
-  pub starts-reading : (start : List ℕ) (count : ℕ) → IsReading start count [] start
-  starts-reading start count = record {
+  pub starts-reading : Valid [] → (start : List ℕ) (count : ℕ) → IsReading start count [] start
+  starts-reading empty start count = record {
     before = refl;
     fitting = tt;
-    rises = tt;
-    goes_on = λ map rest _ _ _ is. (map, refl, is);
+    is_valid = empty;
+    goes_on = λ list rest _ _ _ is. (list, refl, is);
   }
 
-  -- While entries are left, each map that starts there has a next one.
-  pub next-entry : {start at : List ℕ} {count : ℕ} {taken : List (K × V)}
+  -- While entries are left, each list that starts there has a next one.
+  pub next-entry : {start at : List ℕ} {count : ℕ} {taken : List A}
       → IsReading start count taken at
       → length taken < count
-      → (map : List (K × V)) (rest : List ℕ)
-      → Ascends cmp map → Each Fits map → length map ≡ count
-      → start ≡ all_bytes bytes map ++ rest
-      → (next : K × V) × (tail : List (K × V)) × (map ≡ taken ++ next ∷ tail) × Fits next
+      → (list : List A) (rest : List ℕ)
+      → Valid list → Each Fits list → length list ≡ count
+      → start ≡ all_bytes bytes list ++ rest
+      → (next : A) × (tail : List A) × (list ≡ taken ++ next ∷ tail) × Fits next
         × (at ≡ bytes next ++ (all_bytes bytes tail ++ rest))
-  next-entry {at = at} {count = count} {taken = taken} reading left map rest rises fits long is =
-      let found = reading.goes_on map rest rises fits long is in by_tail found.0 found.1 found.2
+  next-entry {at = at} {count = count} {taken = taken} reading left list rest rises fits long is =
+      let found = reading.goes_on list rest rises fits long is in by_tail found.0 found.1 found.2
     where
-      by_tail : (tail : List (K × V)) → map ≡ taken ++ tail → at ≡ all_bytes bytes tail ++ rest
-          → (next : K × V) × (tail : List (K × V)) × (map ≡ taken ++ next ∷ tail) × Fits next
+      by_tail : (tail : List A) → list ≡ taken ++ tail → at ≡ all_bytes bytes tail ++ rest
+          → (next : A) × (tail : List A) × (list ≡ taken ++ next ∷ tail) × Fits next
             × (at ≡ bytes next ++ (all_bytes bytes tail ++ rest))
       by_tail [] whole _ =
           let same : length taken ≡ count = sym (ap length (whole ∙ append-nil taken)) ∙ long in absurd (omega (left, same))
@@ -193,16 +194,16 @@ mod _ {K V : Type 0} (cmp : K → K → Ordering) (Fits : K × V → Type 0) (by
           (next, tail, whole, each.1.0,
             left_is ∙ append_assoc (bytes next) (all_bytes bytes tail) rest)
 
-  pub reads-one : {start at after : List ℕ} {count : ℕ} {taken : List (K × V)} (order : IsTotalOrder cmp)
-      (entry : K × V)
+  pub reads-one : {start at after : List ℕ} {count : ℕ} {taken : List A}
+      (entry : A)
       → IsReading start count taken at
       → length taken < count
       → Fits entry
       → at ≡ bytes entry ++ after
-      → Below order entry.0 taken
+      → Valid (taken ++ [ entry ])
       → Only Fits bytes at entry after
       → IsReading start count (taken ++ [ entry ]) after
-  reads-one {start = start} {at = at} {after = after} {count = count} {taken = taken} order entry reading left fits is below one_way = record {
+  reads-one {start = start} {at = at} {after = after} {count = count} {taken = taken} entry reading left fits is valid one_way = record {
     before =
         reading.before
         ∙ ap (λ it. all_bytes bytes taken ++ it) is
@@ -210,69 +211,70 @@ mod _ {K V : Type 0} (cmp : K → K → Ordering) (Fits : K × V → Type 0) (by
         ∙ ap (λ it. (all_bytes bytes taken ++ it) ++ after) (sym (append-nil (bytes entry)))
         ∙ ap (λ it. it ++ after) (sym (all_bytes-append bytes taken [ entry ]));
     fitting = each-append taken [ entry ] reading.fitting (fits, tt);
-    rises = ascends-append order taken entry reading.rises below;
-    goes_on = λ map rest rises all_fit long starts.
-        let found = next-entry reading left map rest rises all_fit long starts in
+    is_valid = valid;
+    goes_on = λ list rest valid all_fit long starts.
+        let found = next-entry reading left list rest valid all_fit long starts in
         let same = one_way found.0 (all_bytes bytes found.1 ++ rest) found.3 found.4 in
         (found.1,
           found.2 ∙ ap (λ it. taken ++ it ∷ found.1) (sym same.0) ∙ sym (append_assoc taken [ entry ] found.1),
           same.1);
   }
 
-  pub reads-all : {start at : List ℕ} {count : ℕ} {taken : List (K × V)}
+  pub reads-all : {start at : List ℕ} {count : ℕ} {taken : List A}
       → IsReading start count taken at
       → length taken ≡ count
-      → (map : List (K × V)) (rest : List ℕ)
-      → Ascends cmp map → Each Fits map → length map ≡ count
-      → start ≡ all_bytes bytes map ++ rest
-      → (taken ≡ map) × (at ≡ rest)
-  reads-all {taken = taken} reading done map rest rises fits long is =
-      let found = reading.goes_on map rest rises fits long is in
-      let sum : length map ≡ length taken + length found.0 = ap length found.1 ∙ length-append taken found.0 in
+      → (list : List A) (rest : List ℕ)
+      → Valid list → Each Fits list → length list ≡ count
+      → start ≡ all_bytes bytes list ++ rest
+      → (taken ≡ list) × (at ≡ rest)
+  reads-all {taken = taken} reading done list rest rises fits long is =
+      let found = reading.goes_on list rest rises fits long is in
+      let sum : length list ≡ length taken + length found.0 = ap length found.1 ∙ length-append taken found.0 in
       let none_left : found.0 ≡ [] = length-zero found.0 (omega (sum, done, long)) in
       (sym (found.1 ∙ ap (λ it. taken ++ it) none_left ∙ append-nil taken),
         found.2 ∙ ap (λ it. all_bytes bytes it ++ rest) none_left)
 
-  abbrev pub NoMap : List ℕ → Type 0
-  NoMap from_all = (map : List (K × V)) (rest : List ℕ) → map_fits cmp Fits map
-      → from_all ≡ map_bytes bytes map ++ rest
+  abbrev pub NoList : List ℕ → Type 0
+  NoList from_all = (list : List A) (rest : List ℕ) → Valid list × Each Fits list × (length list < 2 ^ 64)
+      → from_all ≡ (little_endian 8 (length list) ++ all_bytes bytes list) ++ rest
       → ⊥
 
-  pub no-map : {from_all start at : List ℕ} {count : ℕ} {taken : List (K × V)}
+  pub no-list : {from_all start at : List ℕ} {count : ℕ} {taken : List A}
       → IsReading start count taken at
       → length taken < count
       → Opens from_all start count
       → Blocked Fits bytes at
-      → NoMap from_all
-  no-map reading left opens none_starts map rest (rises, fits, small) is =
-      let front = opens (length map) (all_bytes bytes map ++ rest) small is in
-      let next = next-entry reading left map rest rises fits (sym front.0) front.1 in
+      → NoList from_all
+  no-list reading left opens none_starts list rest (rises, fits, small) is =
+      let front = opens (length list) (all_bytes bytes list ++ rest) small is in
+      let next = next-entry reading left list rest rises fits (sym front.0) front.1 in
       none_starts next.0 (all_bytes bytes next.1 ++ rest) next.3 next.4
 
+  pub whole-list : {from_all start at : List ℕ} {count : ℕ} {taken : List A}
+      → IsReading start count taken at
+      → length taken ≡ count
+      → Opens from_all start count
+      → (list : List A) (rest : List ℕ) → Valid list × Each Fits list × (length list < 2 ^ 64)
+      → from_all ≡ (little_endian 8 (length list) ++ all_bytes bytes list) ++ rest
+      → (taken ≡ list) × (at ≡ rest)
+  whole-list reading done opens list rest (rises, fits, small) is =
+      let front = opens (length list) (all_bytes bytes list ++ rest) small is in
+      reads-all reading done list rest rises fits (sym front.0) front.1
+
+mod _ {K V : Type 0} (cmp : K → K → Ordering) (Fits : K × V → Type 0) (bytes : K × V → List ℕ) where
   -- A key that isn't after the last one belongs to no map.
   pub no-order : {from_all start at : List ℕ} {count : ℕ} {taken : List (K × V)} (order : IsTotalOrder cmp)
       (key last : K)
-      → IsReading start count taken at
+      → IsReading (Ascends cmp) Fits bytes start count taken at
       → length taken < count
       → Opens from_all start count
       → ((other : K × V) (rest : List ℕ) → Fits other → at ≡ bytes other ++ rest → key ≡ other.0)
       → last-of (keys taken) ≡ some last
       → cmp last key ≢ Less
-      → NoMap from_all
+      → NoList (Ascends cmp) Fits bytes from_all
   no-order {taken = taken} order key last reading left opens one_key is_last not_after map rest (rises, fits, small) is =
       let front = opens (length map) (all_bytes bytes map ++ rest) small is in
-      let next = next-entry reading left map rest rises fits (sym front.0) front.1 in
+      let next = next-entry (Ascends cmp) Fits bytes reading left map rest rises fits (sym front.0) front.1 in
       let same = one_key next.0 (all_bytes bytes next.1 ++ rest) next.3 next.4 in
       not_after (ap (cmp last) same
         ∙ last-below order taken next.0 next.1 last (subst (Ascends cmp) next.2 rises) is_last)
-
-  pub whole-map : {from_all start at : List ℕ} {count : ℕ} {taken : List (K × V)}
-      → IsReading start count taken at
-      → length taken ≡ count
-      → Opens from_all start count
-      → (map : List (K × V)) (rest : List ℕ) → map_fits cmp Fits map
-      → from_all ≡ map_bytes bytes map ++ rest
-      → (taken ≡ map) × (at ≡ rest)
-  whole-map reading done opens map rest (rises, fits, small) is =
-      let front = opens (length map) (all_bytes bytes map ++ rest) small is in
-      reads-all reading done map rest rises fits (sym front.0) front.1

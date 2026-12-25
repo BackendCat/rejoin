@@ -8,7 +8,8 @@ from Rattle.rejoin.crate.given use
     or_set-entries_of-given, or_set-impl-OrSet-T-values-given, or_set-insert_unseen-given,
     or_set-remove_all-given, or_set-removed_there-given, stored-impl-Pack-for-BTreeMap-K-V-pack-given,
     stored-impl-Pack-for-BTreeMap-K-V-unpack-given, stored-impl-Pack-for-BTreeSet-T-pack-given,
-    stored-impl-Pack-for-BTreeSet-T-unpack-given, place-impl-Ord-for-Place-cmp-given,
+    stored-impl-Pack-for-BTreeSet-T-unpack-given, stored-impl-Pack-for-Vec-T-pack-given,
+    stored-impl-Pack-for-Vec-T-unpack-given, place-impl-Ord-for-Place-cmp-given,
     place-impl-Place-is_right_of-given, list-impl-List-T-items-given, list-impl-List-T-index_of-given,
     list-impl-List-T-clock-given, list-latest_seats-given, list-first_after-given, list-keep_greatest-given
 from Rattle.rejoin.crate.proofs.Sets use run_of, unkeyed
@@ -22,7 +23,7 @@ use Rattle.rejoin.specs.LwwMap as lww_map
 from Rattle.rejoin.specs.OrSet use
     AreCovered, Dot, arrived, distinct, entries_of, entry_cmp, removed_there, taken_out
 from Rattle.rejoin.specs.Place use is_right_of, place_cmp
-from Rattle.rejoin.specs.Stored use all_bytes, map_bytes, pair_bytes, pair_fits
+from Rattle.rejoin.specs.Stored use all_bytes, list_bytes, map_bytes, pair_bytes, pair_fits
 from Rattle.std.contracts use
     collections-btree_map-BTreeMap-kept_invariants-Hidden,
     collections-btree_map-BTreeMap-read-Hidden,
@@ -176,6 +177,21 @@ stored-impl-Pack-for-BTreeMap-K-V-pack g = record {
       × IsExact now.key-iterator;
 }
 
+abbrev pub stored-impl-Pack-for-Vec-T-pack {𝓁} : (g : _) → stored-impl-Pack-for-Vec-T-pack-given {𝓁, _} g
+stored-impl-Pack-for-Vec-T-pack g = record {
+  loop-value = λ now.
+      (now.to.old ++ all_bytes g.T-Pack.bytes now.value-iterator
+        ≡ now.args.to.old ++ list_bytes g.T-Pack.bytes now.self.now)
+      × (Each g.T-Pack.fits now.value-iterator → Each g.T-Pack.fits now.self.now);
+}
+
+abbrev pub stored-impl-Pack-for-Vec-T-unpack {𝓁} : (g : _) → stored-impl-Pack-for-Vec-T-unpack-given {𝓁, _} g
+stored-impl-Pack-for-Vec-T-unpack g = record {
+  loop-left = λ now.
+      IsReading (λ _. Unit {0}) g.T-Pack.fits g.T-Pack.bytes now.left-initial.now now.for-end now.values now.left.now
+      × (length now.values ≡ now.for-counter);
+}
+
 abbrev pub stored-impl-Pack-for-BTreeSet-T-pack {𝓁} :
     ⦃set_reads : collections-btree_set-BTreeSet-read-Hidden {𝓁}⦄
     ⦃set_keeps : collections-btree_set-BTreeSet-kept_invariants-Hidden {𝓁}⦄ (g : _)
@@ -194,7 +210,7 @@ abbrev pub stored-impl-Pack-for-BTreeMap-K-V-unpack {𝓁} :
     → stored-impl-Pack-for-BTreeMap-K-V-unpack-given {𝓁, _} g
 stored-impl-Pack-for-BTreeMap-K-V-unpack g = record {
   loop-left = λ now.
-      IsReading g.K-Ord.cmp (pair_fits g.K-Pack.fits g.V-Pack.fits) (pair_bytes g.K-Pack.bytes g.V-Pack.bytes)
+      IsReading (Ascends g.K-Ord.cmp) (pair_fits g.K-Pack.fits g.V-Pack.fits) (pair_bytes g.K-Pack.bytes g.V-Pack.bytes)
         now.left-initial.now now.for-end now.map now.left.now
       × (length now.map ≡ now.for-counter);
 }
@@ -205,7 +221,7 @@ abbrev pub stored-impl-Pack-for-BTreeSet-T-unpack {𝓁} :
     → stored-impl-Pack-for-BTreeSet-T-unpack-given {𝓁, _} g
 stored-impl-Pack-for-BTreeSet-T-unpack g = record {
   loop-left = λ now.
-      IsReading g.T-Ord.cmp (λ it. g.T-Pack.fits it.0) (λ it. g.T-Pack.bytes it.0) now.left-initial.now now.for-end
+      IsReading (Ascends g.T-Ord.cmp) (λ it. g.T-Pack.fits it.0) (λ it. g.T-Pack.bytes it.0) now.left-initial.now now.for-end
         now.set now.left.now
       × (length now.set ≡ now.for-counter);
 }

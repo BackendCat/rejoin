@@ -2,7 +2,11 @@
 from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.rejoin.specs.Counts use Counts
+from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp
+use Rattle.rejoin.specs.List as list
+from Rattle.rejoin.specs.List use Kept, Removed, Seat, Slot
 from Rattle.rejoin.specs.OrSet use AreCovered, Dot, Entry, State, entry_cmp
+from Rattle.rejoin.specs.Place use Left, Place, Right, Side, Step, place_cmp
 use Rattle.rejoin.specs.PnCounter as pn_counter
 from Rattle.rejoin.specs.Register use Written
 from native.List use length
@@ -50,6 +54,14 @@ abbrev pub all_bytes : {A : Type 0} → (A → List ℕ) → List A → List ℕ
 all_bytes _ [] = []
 all_bytes bytes (first ∷ rest) = bytes first ++ all_bytes bytes rest
 
+-- A vector is how many values it has and then those.
+mod _ {A : Type 0} where
+  abbrev pub list_fits : (A → Type 0) → List A → Type 0
+  list_fits fits it = Each fits it × (length it < 2 ^ 64)
+
+  abbrev pub list_bytes : (A → List ℕ) → List A → List ℕ
+  list_bytes bytes it = little_endian 8 (length it) ++ all_bytes bytes it
+
 -- A map is how many entries it has and then those, in the order of their keys. A set is a map to nothing.
 mod _ {K V : Type 0} where
   abbrev pub map_fits : (K → K → Ordering) → (K × V → Type 0) → List (K × V) → Type 0
@@ -57,6 +69,38 @@ mod _ {K V : Type 0} where
 
   abbrev pub map_bytes : (K × V → List ℕ) → List (K × V) → List ℕ
   map_bytes bytes it = little_endian 8 (length it) ++ all_bytes bytes it
+
+-- A step and a place of a list, and what stands there. A slot is an option of a write, and a removed item is none.
+abbrev pub side_bytes : Side → List ℕ
+side_bytes Left = [ 0 ]
+side_bytes Right = [ 1 ]
+
+abbrev pub step_fits : Step → Type 0
+step_fits it = (it.run < 2 ^ 64) × (it.site < 2 ^ 64) × (it.offset < 2 ^ 64)
+
+abbrev pub step_bytes : Step → List ℕ
+step_bytes it = side_bytes it.side ++ little_endian 8 it.run ++ little_endian 8 it.site ++ little_endian 8 it.offset
+
+abbrev pub place_fits : Place → Type 0
+place_fits = list_fits step_fits
+
+abbrev pub place_bytes : Place → List ℕ
+place_bytes = list_bytes step_bytes
+
+abbrev pub seat_fits : Seat → Type 0
+seat_fits it = (it.time < 2 ^ 64) × dot_fits it.item
+
+abbrev pub seat_bytes : Seat → List ℕ
+seat_bytes it = little_endian 8 it.time ++ dot_bytes it.item
+
+mod _ {T : Type 0} where
+  abbrev pub slot_fits : (T → Type 0) → Slot T → Type 0
+  slot_fits fits (Kept written) = written_fits fits written
+  slot_fits _ Removed = Unit {0}
+
+  abbrev pub slot_bytes : (T → List ℕ) → Slot T → List ℕ
+  slot_bytes bytes (Kept written) = 1 ∷ written_bytes bytes written
+  slot_bytes _ Removed = [ 0 ]
 
 -- ---- The states. The number in front of each says which type it is, and which version of its format.
 
@@ -97,3 +141,14 @@ mod _ {K V : Type 0} where
 
   abbrev pub lww_map_bytes : (K → List ℕ) → (V → List ℕ) → List (K × Written (Option V)) → List ℕ
   lww_map_bytes key value it = 5 ∷ map_bytes (pair_bytes key (written_bytes (option_bytes value))) it
+
+mod _ {T : Type 0} where
+  abbrev pub list_state_fits : (T → Type 0) → list.State T → Type 0
+  list_state_fits fits it =
+      map_fits dot_cmp (pair_fits dot_fits (slot_fits fits)) it.items
+      × map_fits place_cmp (pair_fits place_fits seat_fits) it.seats
+
+  abbrev pub list_state_bytes : (T → List ℕ) → list.State T → List ℕ
+  list_state_bytes bytes it =
+      6 ∷ (map_bytes (pair_bytes dot_bytes (slot_bytes bytes)) it.items
+        ++ map_bytes (pair_bytes place_bytes seat_bytes) it.seats)

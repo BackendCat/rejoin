@@ -5,6 +5,8 @@ use std::cmp::Ordering;
 use std::marker::Model;
 use std::vec::Vec;
 
+use crate::stored::Pack;
+
 ghost { from Rattle.core.specs.Traits.Cmp use is_eq };
 ghost { from Rattle.std.specs.Collections.BTree use seen };
 
@@ -215,5 +217,53 @@ impl Step {
             && self.site == next.site
             && MIDDLE <= self.offset
             && self.offset < next.offset
+    }
+}
+
+impl Pack for Side {
+    ghost fits = { λ _. ⊤ };
+    ghost bytes = { specs.stored.side_bytes };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        (*self == Side::Right).pack(to);
+    }
+
+    fn unpack(from: &[u8]) -> Option<(Side, &[u8])> {
+        let (is_right, rest) = bool::unpack(from)?;
+        Some((if is_right { Side::Right } else { Side::Left }, rest))
+    }
+}
+
+impl Pack for Step {
+    ghost fits = { specs.stored.step_fits };
+    ghost bytes = { specs.stored.step_bytes };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        self.side.pack(to);
+        self.run.pack(to);
+        self.site.pack(to);
+        self.offset.pack(to);
+    }
+
+    fn unpack(from: &[u8]) -> Option<(Step, &[u8])> {
+        let (side, rest) = Side::unpack(from)?;
+        let (run, rest) = u64::unpack(rest)?;
+        let (site, rest) = u64::unpack(rest)?;
+        let (offset, rest) = u64::unpack(rest)?;
+        Some((Step { side, run, site, offset }, rest))
+    }
+}
+
+impl Pack for Place {
+    ghost fits = { specs.stored.place_fits };
+    ghost bytes = { specs.stored.place_bytes };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        self.steps.pack(to);
+    }
+
+    fn unpack(from: &[u8]) -> Option<(Place, &[u8])> {
+        let (steps, rest) = Vec::unpack(from)?;
+        Some((Place { steps }, rest))
     }
 }

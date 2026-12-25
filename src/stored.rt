@@ -187,6 +187,29 @@ impl<A: Pack + Drop, B: Pack + Drop> Pack for (A, B) {
     }
 }
 
+impl<T: Pack + Drop> Pack for Vec<T> {
+    ghost fits = { specs.stored.list_fits T-Pack.fits };
+    ghost bytes = { specs.stored.list_bytes T-Pack.bytes };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        (self.len() as u64).pack(to);
+        for value in self.iter() {
+            value.pack(to);
+        }
+    }
+
+    fn unpack(from: &[u8]) -> Option<(Vec<T>, &[u8])> {
+        let (count, mut left) = u64::unpack(from)?;
+        let mut values = Vec::new();
+        for _ in 0..count {
+            let (value, after) = T::unpack(left)?;
+            values.push(value);
+            left = after;
+        }
+        Some((values, left))
+    }
+}
+
 /// The keys have to ascend, or two byte strings could give one map.
 impl<K: Pack + Ord + Drop, V: Pack + Drop> Pack for BTreeMap<K, V> {
     ghost fits = { specs.stored.map_fits K-Ord.cmp (specs.stored.pair_fits K-Pack.fits V-Pack.fits) };

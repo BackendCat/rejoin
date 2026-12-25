@@ -6,24 +6,31 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.rejoin.crate.needs use
     counter-impl-Stored-for-PnCounter-from_bytes-returns-goal,
       counter-impl-Stored-for-PnCounter-from_bytes-returns-in_err-added-goal,
+    list-impl-Stored-for-List-T-from_bytes-returns-goal, list-impl-Stored-for-List-T-from_bytes-returns-in_err-items-goal,
     or_set-impl-Stored-for-OrSet-T-from_bytes-returns-goal,
       or_set-impl-Stored-for-OrSet-T-from_bytes-returns-in_err-entries-goal
 from Rattle.rejoin.crate.proofs.Sets use derived-is, derived_cmp, each-covered
 from Rattle.rejoin.specs.Lemmas.Exact use IsExact
 from Rattle.rejoin.specs.Counts use Counts
+use Rattle.rejoin.specs.List as list
 use Rattle.rejoin.specs.OrSet as or_set
+from Rattle.rejoin.specs.OrSet use Dot
 from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering
 from Rattle.std.specs.Collections.BTree use Ascends
 use Rattle.rejoin.specs.PnCounter as pn_counter
 from Rattle.rejoin.specs.Stored use
-    counts_bytes, counts_fits, entry_bytes, entry_fits, map_bytes, map_fits, or_set_bytes, or_set_fits,
+    counts_bytes, counts_fits, entry_bytes, entry_fits, list_state_bytes, list_state_fits, map_bytes, map_fits, or_set_bytes, or_set_fits,
     pn_counter_bytes, pn_counter_fits
 from Rattle.std.contracts use
-    collections-btree_map-BTreeMap-read-Hidden, collections-btree_set-BTreeSet-kept_invariants-Hidden,
+    collections-btree_map-BTreeMap-kept_invariants-Hidden, collections-btree_map-BTreeMap-read-Hidden,
+    collections-btree_set-BTreeSet-kept_invariants-Hidden,
     collections-btree_set-BTreeSet-read-Hidden
 from std.List use List, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev ListParts : Type 0 → Type 0
+ListParts T = List (Dot × list.Slot T) × list.Seats
 
 some-none : {A : Type 0} {it : A} → none ≡ some it → ⊥
 some-none is = subst (λ option. elim option [ some _ ↦ ⊥ | none ↦ Unit {0} ]) is tt
@@ -63,6 +70,35 @@ counter-impl-Stored-for-PnCounter-from_bytes-returns known =
             some-same (sym known.in_ok-added.is
               ∙ known.untagged-added.ensures.back (state.added, state.taken) fits is) in
           ap some (whole ∙ (λ i. record { added = (same i).0; taken = (same i).1 }));
+    }
+
+pub list-impl-Stored-for-List-T-from_bytes-returns-in_err-items {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-impl-Stored-for-List-T-from_bytes-returns-in_err-items-goal {𝓁}
+list-impl-Stored-for-List-T-from_bytes-returns-in_err-items g known = record {
+  accepts = tt;
+  back = λ state fits is.
+      absurd (some-none (sym known.in_err-items.is
+        ∙ known.untagged-items.ensures.back (state.items, state.seats) fits is));
+}
+
+pub list-impl-Stored-for-List-T-from_bytes-returns {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → list-impl-Stored-for-List-T-from_bytes-returns-goal {𝓁}
+list-impl-Stored-for-List-T-from_bytes-returns g known =
+    let whole : ListParts g.T.Value → list.State g.T.Value = λ it. record { items = it.0; seats = it.1 } in
+    let read =
+      subst (Holds (λ it. list_state_fits g.T-Pack.fits (whole it)) (λ it. list_state_bytes g.T-Pack.bytes (whole it))
+        known.args.from.now)
+      known.in_ok-items.is known.untagged-items.ensures.accepts in
+    record {
+      accepts = ((read.0.0.0, read.0.1.0), read.0, read.1);
+      back = λ state fits is.
+          ap (λ it. some (whole it))
+            (some-same (sym known.in_ok-items.is
+              ∙ known.untagged-items.ensures.back (state.items, state.seats) fits is));
     }
 
 -- What `from_parts` says of its result.

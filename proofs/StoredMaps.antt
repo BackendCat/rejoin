@@ -16,13 +16,15 @@ from Rattle.rejoin.crate.needs use
     stored-impl-Pack-for-BTreeSet-T-unpack-returns-in_err-value-goal,
     stored-impl-Pack-for-BTreeSet-T-unpack-returns-then-not-eq-goal,
     stored-impl-Pack-for-BTreeSet-T-unpack-loop-left-preserved-goal,
-    stored-impl-Pack-for-BTreeSet-T-unpack-returns-goal
+    stored-impl-Pack-for-BTreeSet-T-unpack-returns-goal,
+    stored-impl-Pack-for-Vec-T-unpack-loop-left-preserved-goal, stored-impl-Pack-for-Vec-T-unpack-returns-goal,
+    stored-impl-Pack-for-Vec-T-unpack-returns-in_err-value-goal
 from Rattle.rejoin.crate.proofs.Stored use Gives, Takes
 from Rattle.rejoin.specs.Lemmas.Stored use
-    Blocked, IsReading, Only, Opens, all-below, blocked-first, blocked-second, each-of-keys, inserted-last,
-    key-of, keys-bytes, last-key, last-of, no-map, no-order, only-both, only-key, reads-one, whole-map
+    Blocked, IsReading, Only, Opens, all-below, ascends-append, blocked-first, blocked-second, each-of-keys, inserted-last,
+    key-of, keys-bytes, last-key, last-of, no-list, no-order, only-both, only-key, reads-one, whole-list
 from Rattle.rejoin.specs.Stored use all_bytes, pair_bytes, pair_fits
-from Rattle.std.specs.Collections.BTree use Each, keys, seen
+from Rattle.std.specs.Collections.BTree use Ascends, Each, keys, seen
 from Rattle.std.contracts use
     collections-btree_map-BTreeMap-kept_invariants-Hidden, collections-btree_map-BTreeMap-read-Hidden,
     collections-btree_set-BTreeSet-kept_invariants-Hidden, collections-btree_set-BTreeSet-read-Hidden
@@ -84,7 +86,7 @@ stored-impl-Pack-for-BTreeMap-K-V-unpack-returns-in_err-key g known =
       omega (known.loop-left.invariant.1, known.loop-left-test.is) in
     record {
       accepts = tt;
-      back = λ map rest fits is. absurd (no-map _ _ _ known.loop-left.invariant.0 more opens
+      back = λ map rest fits is. absurd (no-list _ _ _ known.loop-left.invariant.0 more opens
         (blocked-first (none-there known.unpack-key.ensures.back known.in_err-key.is)) map rest fits is);
     }
 
@@ -99,7 +101,7 @@ stored-impl-Pack-for-BTreeMap-K-V-unpack-returns-in_err-value g known =
       omega (known.loop-left.invariant.1, known.loop-left-test.is) in
     record {
       accepts = tt;
-      back = λ map rest fits is. absurd (no-map _ _ _ known.loop-left.invariant.0 more opens
+      back = λ map rest fits is. absurd (no-list _ _ _ known.loop-left.invariant.0 more opens
         (blocked-second (only-one known.unpack-key.ensures.back known.in_ok-key.is)
           (none-there known.unpack-value.ensures.back known.in_err-value.is)) map rest fits is);
     }
@@ -145,7 +147,7 @@ stored-impl-Pack-for-BTreeMap-K-V-unpack-loop-left-preserved g known =
           ap (λ it. g.K-Ord.cmp it known.in_ok-key.field-0.0) (sym same) ∙ less
       ] in
     let below =
-      all-below g.K-Ord.total known.in_ok-key.field-0.0 known.loop-left.map known.loop-left.invariant.0.rises after in
+      all-below g.K-Ord.total known.in_ok-key.field-0.0 known.loop-left.map known.loop-left.invariant.0.is_valid after in
     let grown = known.insert.ensures.value.1.1
       ∙ inserted-last g.K-Ord.total known.in_ok-key.field-0.0 known.in_ok-value.field-0.0 known.loop-left.map below in
     let key_read =
@@ -155,15 +157,17 @@ stored-impl-Pack-for-BTreeMap-K-V-unpack-loop-left-preserved g known =
       subst (Takes g.V-Pack.fits g.V-Pack.bytes known.in_ok-key.field-0.1.now) known.in_ok-value.is
         known.unpack-value.ensures.accepts in
     let next =
-      reads-one _ _ _ g.K-Ord.total (known.in_ok-key.field-0.0, known.in_ok-value.field-0.0)
+      reads-one _ _ _ (known.in_ok-key.field-0.0, known.in_ok-value.field-0.0)
         known.loop-left.invariant.0 more
       (key_read.0, value_read.0)
       (key_read.1 ∙ ap (λ it. g.K-Pack.bytes known.in_ok-key.field-0.0 ++ it) value_read.1
         ∙ sym (append_assoc (g.K-Pack.bytes known.in_ok-key.field-0.0) (g.V-Pack.bytes known.in_ok-value.field-0.0)
           known.in_ok-value.field-0.1.now))
-      below (only-both (only-one known.unpack-key.ensures.back known.in_ok-key.is)
+      (ascends-append g.K-Ord.total known.loop-left.map (known.in_ok-key.field-0.0, known.in_ok-value.field-0.0)
+        known.loop-left.invariant.0.is_valid below)
+      (only-both (only-one known.unpack-key.ensures.back known.in_ok-key.is)
         (only-one known.unpack-value.ensures.back known.in_ok-value.is)) in
-    (subst (λ it. IsReading g.K-Ord.cmp (pair_fits g.K-Pack.fits g.V-Pack.fits) (pair_bytes g.K-Pack.bytes g.V-Pack.bytes)
+    (subst (λ it. IsReading (Ascends g.K-Ord.cmp) (pair_fits g.K-Pack.fits g.V-Pack.fits) (pair_bytes g.K-Pack.bytes g.V-Pack.bytes)
         known.in_ok-count.field-0.1.now known.in_ok-count.field-0.0 it known.in_ok-value.field-0.1.now) (sym grown)
           next,
       one-longer known.loop-left.map (known.in_ok-key.field-0.0, known.in_ok-value.field-0.0) grown
@@ -184,12 +188,58 @@ stored-impl-Pack-for-BTreeMap-K-V-unpack-returns g known =
         known.unpack-count.ensures.accepts in
     let reading = known.loop-left.invariant.0 in
     record {
-      accepts = ((reading.rises, reading.fitting, subst (λ n. n < 2 ^ 64) (sym done) count_read.0),
+      accepts = ((reading.is_valid, reading.fitting, subst (λ n. n < 2 ^ 64) (sym done) count_read.0),
         count_read.1 ∙ ap (λ it. little_endian 8 known.in_ok-count.field-0.0 ++ it) reading.before
         ∙ ap (λ it. little_endian 8 it ++
           (all_bytes (pair_bytes g.K-Pack.bytes g.V-Pack.bytes) known.loop-left.map ++ known.loop-left.left.now))
             (sym done));
-      back = whole-map _ _ _ reading done opens;
+      back = whole-list _ _ _ reading done opens;
+    }
+
+pub stored-impl-Pack-for-Vec-T-unpack-returns-in_err-value {𝓁} :
+    stored-impl-Pack-for-Vec-T-unpack-returns-in_err-value-goal {𝓁}
+stored-impl-Pack-for-Vec-T-unpack-returns-in_err-value g known =
+    let opens : Opens known.args.from.now known.in_ok-count.field-0.1.now known.in_ok-count.field-0.0 =
+      only-one {bytes = little_endian 8} known.unpack-count.ensures.back known.in_ok-count.is in
+    let more : length known.loop-left.values < known.in_ok-count.field-0.0 =
+      omega (known.loop-left.invariant.1, known.loop-left-test.is) in
+    record {
+      accepts = tt;
+      back = λ list rest fits is. absurd (no-list _ _ _ known.loop-left.invariant.0 more opens
+        (none-there known.unpack-value.ensures.back known.in_err-value.is) list rest (tt, fits.0, fits.1) is);
+    }
+
+pub stored-impl-Pack-for-Vec-T-unpack-loop-left-preserved {𝓁} :
+    stored-impl-Pack-for-Vec-T-unpack-loop-left-preserved-goal {𝓁}
+stored-impl-Pack-for-Vec-T-unpack-loop-left-preserved g known =
+    let value = known.in_ok-value.field-0.0 in
+    let more : length known.loop-left.values < known.in_ok-count.field-0.0 =
+      omega (known.loop-left.invariant.1, known.loop-left-test.is) in
+    let read = subst (Takes g.T-Pack.fits g.T-Pack.bytes known.loop-left.left.now) known.in_ok-value.is
+      known.unpack-value.ensures.accepts in
+    let next = reads-one _ _ _ value known.loop-left.invariant.0 more read.0 read.1 tt
+      (only-one known.unpack-value.ensures.back known.in_ok-value.is) in
+    (subst (λ it. IsReading (λ _. Unit {0}) g.T-Pack.fits g.T-Pack.bytes known.in_ok-count.field-0.1.now
+        known.in_ok-count.field-0.0 it known.in_ok-value.field-0.1.now) (sym known.push.ensures.value) next,
+      one-longer known.loop-left.values value known.push.ensures.value known.loop-left.invariant.1 known.loop-left-test.is
+        known.ranges-value-field-0.value-field-0)
+
+pub stored-impl-Pack-for-Vec-T-unpack-returns {𝓁} : stored-impl-Pack-for-Vec-T-unpack-returns-goal {𝓁}
+stored-impl-Pack-for-Vec-T-unpack-returns g known =
+    let opens : Opens known.args.from.now known.in_ok-count.field-0.1.now known.in_ok-count.field-0.0 =
+      only-one {bytes = little_endian 8} known.unpack-count.ensures.back known.in_ok-count.is in
+    let done : length known.loop-left.values ≡ known.in_ok-count.field-0.0 =
+      omega (known.loop-left.invariant.1, known.loop-left-test.is, known.loop-left.is-between) in
+    let count_read =
+      subst (Takes (λ n. n < 2 ^ 64) (little_endian 8) known.args.from.now) known.in_ok-count.is
+        known.unpack-count.ensures.accepts in
+    let reading = known.loop-left.invariant.0 in
+    record {
+      accepts = ((reading.fitting, subst (λ n. n < 2 ^ 64) (sym done) count_read.0),
+        count_read.1 ∙ ap (λ it. little_endian 8 known.in_ok-count.field-0.0 ++ it) reading.before
+        ∙ ap (λ it. little_endian 8 it ++ (all_bytes g.T-Pack.bytes known.loop-left.values ++ known.loop-left.left.now))
+            (sym done));
+      back = λ list rest fits. whole-list _ _ _ reading done opens list rest (tt, fits.0, fits.1);
     }
 
 pub stored-impl-Pack-for-BTreeSet-T-pack-loop-value-init {𝓁} :
@@ -236,7 +286,7 @@ stored-impl-Pack-for-BTreeSet-T-unpack-returns-in_err-value g known =
       omega (known.loop-left.invariant.1, known.loop-left-test.is) in
     record {
       accepts = tt;
-      back = λ set rest fits is. absurd (no-map _ _ _ known.loop-left.invariant.0 more opens
+      back = λ set rest fits is. absurd (no-list _ _ _ known.loop-left.invariant.0 more opens
         (λ other. none-there known.unpack-value.ensures.back known.in_err-value.is other.0) set rest fits is);
     }
 
@@ -286,14 +336,16 @@ stored-impl-Pack-for-BTreeSet-T-unpack-loop-left-preserved g known =
           ap (λ it. g.T-Ord.cmp it known.in_ok-value.field-0.0) (sym same) ∙ less
       ] in
     let below =
-      all-below g.T-Ord.total known.in_ok-value.field-0.0 known.loop-left.set known.loop-left.invariant.0.rises after in
+      all-below g.T-Ord.total known.in_ok-value.field-0.0 known.loop-left.set known.loop-left.invariant.0.is_valid after in
     let grown = known.insert.ensures.value.1.1
       ∙ inserted-last g.T-Ord.total known.in_ok-value.field-0.0 tt known.loop-left.set below in
     let read = subst (Takes g.T-Pack.fits g.T-Pack.bytes known.loop-left.left.now) known.in_ok-value.is
       known.unpack-value.ensures.accepts in
-    let next = reads-one _ _ _ g.T-Ord.total (known.in_ok-value.field-0.0, tt) known.loop-left.invariant.0 more
-      read.0 read.1 below one_way in
-    (subst (λ it. IsReading g.T-Ord.cmp (λ it. g.T-Pack.fits it.0) (λ it. g.T-Pack.bytes it.0)
+    let next = reads-one _ _ _ (known.in_ok-value.field-0.0, tt) known.loop-left.invariant.0 more
+      read.0 read.1
+      (ascends-append g.T-Ord.total known.loop-left.set (known.in_ok-value.field-0.0, tt)
+        known.loop-left.invariant.0.is_valid below) one_way in
+    (subst (λ it. IsReading (Ascends g.T-Ord.cmp) (λ it. g.T-Pack.fits it.0) (λ it. g.T-Pack.bytes it.0)
         known.in_ok-count.field-0.1.now known.in_ok-count.field-0.0 it known.in_ok-value.field-0.1.now) (sym grown)
           next,
       one-longer known.loop-left.set (known.in_ok-value.field-0.0, tt) grown known.loop-left.invariant.1
@@ -314,9 +366,9 @@ stored-impl-Pack-for-BTreeSet-T-unpack-returns g known =
         known.unpack-count.ensures.accepts in
     let reading = known.loop-left.invariant.0 in
     record {
-      accepts = ((reading.rises, reading.fitting, subst (λ n. n < 2 ^ 64) (sym done) count_read.0),
+      accepts = ((reading.is_valid, reading.fitting, subst (λ n. n < 2 ^ 64) (sym done) count_read.0),
         count_read.1 ∙ ap (λ it. little_endian 8 known.in_ok-count.field-0.0 ++ it) reading.before
         ∙ ap (λ it. little_endian 8 it ++
           (all_bytes (λ it. g.T-Pack.bytes it.0) known.loop-left.set ++ known.loop-left.left.now)) (sym done));
-      back = whole-map _ _ _ reading done opens;
+      back = whole-list _ _ _ reading done opens;
     }

@@ -11,6 +11,7 @@ use crate::or_set::Dot;
 use crate::place::Place;
 use crate::register::Written;
 use crate::replica::Replica;
+use crate::stored::{Pack, Stored, tagged, untagged};
 
 ghost { from Rattle.std.specs.Collections.BTree use Ascends, lookup, seen };
 ghost { from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp };
@@ -270,6 +271,61 @@ impl<T: Element + Drop> Replica<List<T>> {
         let change = List { items: one(id, Slot::Removed), seats: BTreeMap::new() };
         self.state.merge(&change);
         Ok(change)
+    }
+}
+
+impl Pack for Seat {
+    ghost fits = { specs.stored.seat_fits };
+    ghost bytes = { specs.stored.seat_bytes };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        self.time.pack(to);
+        self.item.pack(to);
+    }
+
+    fn unpack(from: &[u8]) -> Option<(Seat, &[u8])> {
+        let (time, rest) = u64::unpack(from)?;
+        let (item, rest) = Dot::unpack(rest)?;
+        Some((Seat { time, item }, rest))
+    }
+}
+
+impl<T: Pack + Drop> Pack for Slot<T> {
+    ghost fits = { specs.stored.slot_fits T-Pack.fits };
+    ghost bytes = { specs.stored.slot_bytes T-Pack.bytes };
+
+    fn pack(&self, to: &mut Vec<u8>) {
+        match self {
+            Slot::Kept(written) => {
+                true.pack(to);
+                written.pack(to);
+            }
+            Slot::Removed => false.pack(to),
+        }
+    }
+
+    fn unpack(from: &[u8]) -> Option<(Slot<T>, &[u8])> {
+        let (written, rest) = Option::<Written<T>>::unpack(from)?;
+        Some((match written {
+            Some(written) => Slot::Kept(written),
+            None => Slot::Removed,
+        }, rest))
+    }
+}
+
+impl<T: Element + Pack + Drop> Stored for List<T> {
+    ghost fits = { specs.stored.list_state_fits T-Pack.fits };
+    ghost bytes = { specs.stored.list_state_bytes T-Pack.bytes };
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut to = tagged(6, &self.items);
+        self.seats.pack(&mut to);
+        to
+    }
+
+    fn from_bytes(from: &[u8]) -> Option<List<T>> {
+        let (items, seats) = untagged(6, from)?;
+        Some(List { items, seats })
     }
 }
 

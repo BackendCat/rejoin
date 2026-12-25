@@ -10,7 +10,13 @@ from Rattle.rejoin.crate.needs use
     stored-impl-Pack-for-Option-T-unpack-returns-in_err-is_some-goal,
     stored-impl-Pack-for-String-unpack-returns-else-from_utf8-goal, stored-impl-Pack-for-String-unpack-returns-goal,
     stored-impl-Pack-for-char-unpack-returns-goal, stored-untagged-returns-clause-back-goal,
-    stored-untagged-returns-in_err-state-clause-back-goal
+    stored-untagged-returns-in_err-state-clause-back-goal, list-impl-Pack-for-Slot-T-unpack-returns-goal,
+    list-impl-Pack-for-Slot-T-unpack-returns-in_err-written-goal,
+    place-impl-Pack-for-Side-unpack-returns-in_err-is_right-goal
+from Rattle.rejoin.specs.List use Kept, Removed, Slot
+from Rattle.rejoin.specs.Place use Left, Right
+from Rattle.rejoin.specs.Register use Written
+from Rattle.rejoin.specs.Stored use option_bytes, option_fits, slot_bytes, slot_fits, written_bytes, written_fits
 from RattleOwnership.References use RefValue
 from native.List use drop, drop_left, length, length-take_of_le, take, take-append-drop, take_left
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
@@ -39,6 +45,16 @@ stored-impl-Pack-for-char-unpack-returns known =
             (known.unpack-code.ensures.back value rest (grind (auto, fits)) is) in
           (is_value.0 ∙ gives.0, gives.1);
     }
+
+abbrev slot_of : {T : Type 0} → Option (Written T) → Slot T
+slot_of none = Removed
+slot_of (some written) = Kept written
+
+slot-read : {T : Type 0} {fits : T → Type 0} {bytes : T → List ℕ} {from rest : List ℕ} (written : Option (Written T))
+    → option_fits (written_fits fits) written × (from ≡ option_bytes (written_bytes bytes) written ++ rest)
+    → slot_fits fits (slot_of written) × (from ≡ slot_bytes bytes (slot_of written) ++ rest)
+slot-read none read = read
+slot-read (some _) read = read
 
 -- What `String::from_utf8` says of its result.
 abbrev Checks : {E : Type 0} → List ℕ → Result (List ℕ) E → Type 0
@@ -120,3 +136,52 @@ stored-untagged-returns-clause-back g known state fits is =
       grind (auto, append-nil, known.split_first-first.ensures.value, known.in_ok-first.is) in
     let gives = subst (Gives state []) known.in_ok-state.is (known.unpack-state.ensures.back state [] fits left) in
     grind (auto, gives, known.is_empty.ensures.value, known.if-is_empty.branch)
+
+pub place-impl-Pack-for-Side-unpack-returns-in_err-is_right {𝓁} :
+    place-impl-Pack-for-Side-unpack-returns-in_err-is_right-goal {𝓁}
+place-impl-Pack-for-Side-unpack-returns-in_err-is_right known = record {
+  accepts = tt;
+  back = elim [
+    | Left ↦ λ rest _ is.
+        subst (Gives false rest) known.in_err-is_right.is (known.unpack-is_right.ensures.back false rest tt is)
+    | Right ↦ λ rest _ is.
+        subst (Gives true rest) known.in_err-is_right.is (known.unpack-is_right.ensures.back true rest tt is)
+  ];
+}
+
+pub list-impl-Pack-for-Slot-T-unpack-returns-in_err-written {𝓁} :
+    list-impl-Pack-for-Slot-T-unpack-returns-in_err-written-goal {𝓁}
+list-impl-Pack-for-Slot-T-unpack-returns-in_err-written g known = record {
+  accepts = tt;
+  back = elim [
+    | Kept written ↦ λ rest fits is.
+        subst (Gives (some written) rest) known.in_err-written.is
+          (known.unpack-written.ensures.back (some written) rest fits is)
+    | Removed ↦ λ rest _ is.
+        subst (Gives none rest) known.in_err-written.is (known.unpack-written.ensures.back none rest tt is)
+  ];
+}
+
+pub list-impl-Pack-for-Slot-T-unpack-returns {𝓁} : list-impl-Pack-for-Slot-T-unpack-returns-goal {𝓁}
+list-impl-Pack-for-Slot-T-unpack-returns g known =
+    let rest_of = known.in_ok-written.field-0.1.now in
+    let gives : (written : Option (Written g.T.Value)) (rest : List ℕ)
+          → option_fits (written_fits g.T-Pack.fits) written
+          → known.args.from.now ≡ option_bytes (written_bytes g.T-Pack.bytes) written ++ rest
+          → (known.in_ok-written.field-0.0 ≡ written) × (rest_of ≡ rest) =
+      λ written rest fits is.
+        subst (Gives written rest) known.in_ok-written.is (known.unpack-written.ensures.back written rest fits is) in
+    let read = subst (Takes (option_fits (written_fits g.T-Pack.fits)) (option_bytes (written_bytes g.T-Pack.bytes))
+      known.args.from.now) known.in_ok-written.is known.unpack-written.ensures.accepts in
+    let slot_is : known.match-written.value ≡ slot_of known.in_ok-written.field-0.0 =
+      grind (auto, known.match-written.branch) in
+    record {
+      accepts =
+          subst (λ it. slot_fits g.T-Pack.fits it × (known.args.from.now ≡ slot_bytes g.T-Pack.bytes it ++ rest_of))
+            (sym slot_is) (slot-read known.in_ok-written.field-0.0 read);
+      back = elim [
+        | Kept written ↦ λ rest fits is.
+            let same = gives (some written) rest fits is in (slot_is ∙ ap slot_of same.0, same.1)
+        | Removed ↦ λ rest _ is. let same = gives none rest tt is in (slot_is ∙ ap slot_of same.0, same.1)
+      ];
+    }
