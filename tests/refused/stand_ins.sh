@@ -3,11 +3,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-work=$(mktemp -d)
-trap 'rm -rf "${work:?}"' EXIT
-mkdir "$work/.cache"
-ln -s "$(realpath .cache/upstream)" "$work/.cache/upstream"
-
 cmp=core/specs/Traits/Cmp.antt
 linked=std/specs/Lemmas/Ordered.antt
 changed_greatest='s/^  greatest cmp x y = .*/  greatest cmp x y = cond (is_lt (some (cmp x y))) y x/'
@@ -16,7 +11,9 @@ failed=0
 
 # refuses MESSAGE FILE SED-SCRIPT
 refuses() {
-  rm -rf "${work:?}/check"
+  work=$(mktemp -d)
+  mkdir "$work/.cache"
+  ln -s "$(realpath .cache/upstream)" "$work/.cache/upstream"
   cp -r check "$work"
   # Without `--follow-symlinks` a link becomes an edited copy.
   sed -i "$3" "$work/check/src/$2"

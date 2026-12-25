@@ -57,7 +57,6 @@ examples_match() { # examples_match DOCUMENT..
 # Each example that prints gives its `expected.txt`. The one that writes files refuses a folder that is there already.
 examples_print() (
   work=$(mktemp -d)
-  trap 'rm -rf "${work:?}"' EXIT
   for name in hello shopping sites settings; do
     $run_command "$MODULE//examples/$name:$name" -- "$work/files" > "$work/$name.txt" \
       || { echo "$name failed"; exit 1; }
@@ -129,6 +128,5 @@ elif [ "$skipped" = 0 ] || [ "${ALLOW_SKIPS:-}" = 1 ]; then
 else
   status=2
 fi
-[ "$failed" = 1 ] || [ -n "${LOG_DIR:-}" ] || rm -rf "${log_dir:?}"
 echo "$skipped of ${#names[@]} steps skipped, exit status $status"
 exit "$status"
