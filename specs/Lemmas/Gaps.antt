@@ -1,6 +1,6 @@
 -- What two sites put into one gap does not mix. What a site puts in there passes one step of its own, at offsets that nobody
 -- else passes, and any other place is on one side of all of those.
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, nat_total
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, is_lt, nat_cmp, reversed
 from Rattle.rejoin.specs.Lemmas.Exact use nat_exact
@@ -8,7 +8,7 @@ from Rattle.rejoin.specs.Lemmas.Place use
     AreApart, IsBetween, between-them, place-exact, place-total, step-exact, step-total, turn-exact
 from Rattle.rejoin.specs.Place use
     Left, Place, Right, Side, Step, beside, between, child, down, from_child, goes_on, gone_on, hangs, if_between, is_after, is_before, is_between,
-    is_empty, is_right_of, middle, new_step, next_to, place_cmp, side_cmp, step_cmp, to_child, turn_cmp, turned, up, way_to
+    is_empty, is_right_of, middle, new_step, next_to, place_cmp, side_cmp, step_cmp, turn_cmp, turned, up, way_to
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from Rattle.std.specs.Collections.BTree use Each
