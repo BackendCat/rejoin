@@ -89,7 +89,7 @@ impl Sites {
             bytes.len(),
             self.last_change,
             self.longest_change,
-            memory_of_a_copy(&state, bytes.len()),
+            memory_of_one(&bytes),
         );
     }
 }
@@ -107,16 +107,17 @@ fn micros(rounds: usize, mut act: impl FnMut(usize) + Drop) -> u128 {
     start.elapsed().as_micros() / rounds as u128
 }
 
-/// In bytes, by how much the program grows with a hundred megabytes of copies. They stay, so that the next ones need new memory.
-fn memory_of_a_copy(state: &Texts, bytes: usize) -> usize {
-    let count = (100_000_000 / bytes).max(5);
+/// In bytes, by how much the program grows with each of many states that are read. They stay, so that the next ones need new
+/// memory.
+fn memory_of_one(bytes: &[u8]) -> usize {
+    let count = (100_000_000 / bytes.len()).max(5);
     let before = resident();
-    let mut copies = Vec::new();
+    let mut states = Vec::new();
     for _ in 0..count {
-        copies.push(state.clone());
+        states.push(Texts::from_bytes(bytes));
     }
     let after = resident();
-    mem::forget(copies);
+    mem::forget(states);
     after.saturating_sub(before) / count
 }
 
@@ -177,4 +178,13 @@ fn main() {
         sites.insert(turn % 2, turn / 2, turn);
     }
     sites.report("two in turns, in the exact middle");
+
+    for sites_count in [1, 2] {
+        let mut sites = Sites::with_items(sites_count, 2);
+        for round in 0..1000 {
+            sites.insert(0, 1, round);
+            sites.move_to(0, 0, 1);
+        }
+        sites.report(&format!("one of {sites_count} sites, a queue: a job goes in at place 1, and the first one is put off, 1,000 times"));
+    }
 }
