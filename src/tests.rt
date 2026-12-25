@@ -8,7 +8,7 @@ use std::vec::Vec;
 
 use self::model::{Subject, changes_are_enough, merged, obeys_the_laws, run};
 use self::subjects::KEYS;
-use crate::{Dot, EditError, Entry, GCounter, List, LwwMap, LwwRegister, OrSet, Overflow, PnCounter, Replica, Stored};
+use crate::{Dot, EditError, Entry, GCounter, List, LwwMap, LwwRegister, Merge, OrSet, Overflow, PnCounter, Replica, Stored};
 
 const SEEDS: u64 = 40;
 
@@ -389,6 +389,44 @@ fn a_list_that_is_reordered_stays_small() {
     }
     assert!(sites[0].state() == sites[1].state());
     assert!(sites[0].state().to_bytes().len() < 8_000);
+}
+
+/// Every item lies on the way to the next one. A site that got only every other change then gets the whole list, and has two copies
+/// of each way, which it shows and saves as if it had one.
+#[test]
+fn a_deep_list_is_right_after_a_repair() {
+    let mut site = Replica::claim(1, List::new());
+    let mut late = Replica::claim(2, List::new());
+    let mut waiting = List::new();
+    for turn in 0..1000 {
+        let Ok(change) = site.insert(turn / 2, turn as u64) else { panic!("the edit was refused") };
+        waiting.merge(&change);
+        if turn % 2 == 0 {
+            late.merge(&received(&change));
+        }
+    }
+    let first = late.state().clone();
+    late.merge(&received(site.state()));
+    for list in [late.state(), &waiting] {
+        assert!(list == site.state());
+        assert!(numbers(list) == numbers(site.state()));
+        assert!(list.to_bytes() == site.state().to_bytes());
+    }
+    late.merge(&first);
+    assert!(late.state() == site.state());
+    let Ok(change) = late.insert(500, 1000) else { panic!("the edit was refused") };
+    site.merge(&received(&change));
+    assert!(numbers(site.state()) == numbers(late.state()));
+}
+
+fn numbers(list: &List<u64>) -> Vec<u64> {
+    list.items().iter().map(|item| *item.value).collect()
+}
+
+/// The same list in a memory of its own, as it comes from another site.
+fn received(list: &List<u64>) -> List<u64> {
+    let Some(read) = List::from_bytes(&list.to_bytes()) else { panic!("the bytes of a list are refused") };
+    read
 }
 
 fn merged_lists(one: &List<char>, other: &List<char>) -> List<char> {
