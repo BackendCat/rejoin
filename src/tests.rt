@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::string::String;
 use std::vec::Vec;
 
-use self::model::{Logged, Random, Seen, Subject, merged, obeys_the_laws, run};
-use self::subjects::{KEYS, KeyWrite};
-use crate::{Dot, Entry, GCounter, LwwMap, LwwRegister, OrSet, Overflow, PnCounter, Replica};
+use self::model::{Subject, changes_are_enough, merged, obeys_the_laws, run};
+use self::subjects::KEYS;
+use crate::{Dot, EditError, Entry, GCounter, List, LwwMap, LwwRegister, OrSet, Overflow, PnCounter, Replica, Stored};
 
 const SEEDS: u64 = 40;
 
@@ -42,12 +42,19 @@ fn maps_agree_with_the_log() {
 }
 
 #[test]
+fn lists_agree_with_the_log() {
+    run_all::<List<u8>>(&[3, 1, 2], true);
+    run_all::<List<u8>>(&[5, 4, 3, 2, 1], true);
+}
+
+#[test]
 fn sites_that_share_an_id_still_converge() {
     run_all::<GCounter>(&[1, 1, 2], false);
     run_all::<PnCounter>(&[1, 1, 2], false);
     run_all::<LwwRegister<u8>>(&[1, 1, 2], false);
     run_all::<OrSet<u8>>(&[1, 1, 2], false);
     run_all::<LwwMap<u8, u8>>(&[1, 1, 2], false);
+    run_all::<List<u8>>(&[1, 1, 2], false);
 }
 
 fn updated<S: Subject>(state: &S, id: u64, update: fn(&mut Replica<S>)) -> S {
@@ -146,56 +153,11 @@ fn changed_by_lists_the_keys_that_then_read_differently() {
     }
 }
 
-/// In an order of its own, with some of them twice.
-fn hear_all(site: &mut Replica<LwwMap<u8, u8>>, log: &Vec<Logged<KeyWrite>>, random: &mut Random) {
-    let mut left: Vec<usize> = (0..log.len()).collect();
-    while !left.is_empty() {
-        let at = random.below(left.len() as u64) as usize;
-        site.merge(&log[left[at]].update.change);
-        if random.below(4) != 0 {
-            left.swap_remove(at);
-        }
-    }
-}
-
-/// The sites send only their changes. Each arrives late, twice, out of order or not at all until the end, and one site
-/// hears nothing else from the empty map on.
 #[test]
-fn changes_of_a_map_are_enough() {
+fn changes_alone_are_enough() {
     for seed in 0..SEEDS {
-        let mut random = Random(seed);
-        let mut log = Vec::new();
-        let mut sites = Vec::new();
-        for id in 0..3 {
-            sites.push((Replica::claim(id, LwwMap::<u8, u8>::new()), BTreeSet::new()));
-        }
-        for _ in 0..100 {
-            let (site, seen) = &mut sites[random.below(3) as usize];
-            if log.is_empty() || random.below(2) == 0 {
-                let update = LwwMap::update(site, &log, seen, &mut random);
-                assert!(update.change.entries().len() == 1);
-                log.push(Logged { update, before: seen.clone() });
-                seen.insert(log.len() - 1);
-            } else {
-                let at = random.below(log.len() as u64) as usize;
-                site.merge(&log[at].update.change);
-                seen.insert(at);
-            }
-            assert!(site.state().agrees(&log, seen));
-        }
-        let mut whole = LwwMap::new();
-        for (site, _) in &sites {
-            whole = merged(&whole, site.state());
-        }
-        let everything: Seen = (0..log.len()).collect();
-        assert!(whole.agrees(&log, &everything));
-        for (site, _) in &mut sites {
-            hear_all(site, &log, &mut random);
-            assert!(site.state() == &whole);
-        }
-        let mut listener = Replica::claim(9, LwwMap::new());
-        hear_all(&mut listener, &log, &mut random);
-        assert!(listener.state() == &whole);
+        changes_are_enough::<LwwMap<u8, u8>>(seed);
+        changes_are_enough::<List<u8>>(seed);
     }
 }
 
@@ -262,6 +224,144 @@ fn a_last_time_of_a_key_stops_that_key_alone() {
     assert!(site.remove(7, 0) == Err(Overflow));
     assert!(site.state() == &before);
     assert!(site.set(8, 2, 0).is_ok());
+}
+
+#[test]
+fn small_lists_obey_the_laws() {
+    let states = grow::<List<u8>>(2, &[
+        |site| assert!(site.insert(0, 1).is_ok()),
+        |site| { let end = site.state().len(); assert!(site.insert(end, 2).is_ok()); },
+        |site| { let _ = site.set(0, 3); },
+        |site| { let _ = site.move_to(0, 1); },
+        |site| { let _ = site.remove(0); },
+    ]);
+    assert!(states.len() == 27);
+    obeys_the_laws(&states);
+    let states = grow::<List<u8>>(3, &[
+        |site| assert!(site.insert(0, 1).is_ok()),
+        |site| { let _ = site.move_to(0, 1); },
+        |site| { let _ = site.remove(0); },
+    ]);
+    assert!(states.len() == 33);
+    obeys_the_laws(&states);
+}
+
+fn values(list: &List<char>) -> String {
+    let mut text = String::new();
+    for item in list.items() {
+        text.push(*item.value);
+    }
+    text
+}
+
+fn listing(id: u64, text: &str) -> Replica<List<char>> {
+    let mut site = Replica::claim(id, List::new());
+    for value in text.chars() {
+        let end = site.state().len();
+        assert!(site.insert(end, value).is_ok());
+    }
+    site
+}
+
+#[test]
+fn an_item_that_two_sites_move_lands_once() {
+    let mut one = listing(1, "abcd");
+    let mut other = Replica::claim(2, one.state().clone());
+    assert!(one.move_to(0, 3).is_ok());
+    assert!(other.move_to(0, 1).is_ok());
+    assert!(values(one.state()) == "bcda" && values(other.state()) == "bacd");
+    one.merge(other.state());
+    other.merge(one.state());
+    assert!(one.state() == other.state());
+    let both = values(one.state());
+    assert!(both == "bcda" || both == "bacd");
+    // A later move of the item wins over both.
+    assert!(other.move_to(other.state().index_of(Dot { site: 1, count: 1 }).unwrap(), 0).is_ok());
+    one.merge(other.state());
+    assert!(values(one.state()) == "abcd");
+}
+
+#[test]
+fn a_removal_wins_over_a_move_and_a_new_value() {
+    let mut one = listing(1, "abc");
+    let mut other = Replica::claim(2, one.state().clone());
+    assert!(one.remove(1).is_ok());
+    assert!(other.set(1, 'x').is_ok());
+    assert!(other.move_to(1, 2).is_ok());
+    assert!(values(other.state()) == "acx");
+    one.merge(other.state());
+    assert!(values(one.state()) == "ac");
+    assert!(one.state().index_of(Dot { site: 1, count: 2 }) == None);
+}
+
+#[test]
+fn what_two_sites_write_into_one_gap_stays_together() {
+    for backwards in [false, true] {
+        let start = listing(1, "()");
+        let mut sites = Vec::new();
+        for (id, text) in [(1, "abcd"), (2, "wxyz"), (3, "3456")] {
+            let mut site = Replica::claim(id, start.state().clone());
+            let mut index = 1;
+            for value in text.chars() {
+                assert!(site.insert(index, value).is_ok());
+                if !backwards {
+                    index += 1;
+                }
+            }
+            sites.push(site);
+        }
+        let mut whole = merged_lists(sites[0].state(), sites[1].state());
+        whole = merged_lists(&whole, sites[2].state());
+        let text = values(&whole);
+        assert!(text.len() == 14);
+        for run in if backwards { ["dcba", "zyxw", "6543"] } else { ["abcd", "wxyz", "3456"] } {
+            assert!(text.contains(run));
+        }
+    }
+}
+
+fn merged_lists(one: &List<char>, other: &List<char>) -> List<char> {
+    let mut site = Replica::claim(9, one.clone());
+    site.merge(other);
+    site.state().clone()
+}
+
+/// The item leaves its seat, and the site then goes on from the item before. The old seat must not be given out again.
+#[test]
+fn a_seat_that_an_item_left_is_not_reused() {
+    let mut site = listing(1, "abc");
+    let old = site.state().clone();
+    assert!(site.move_to(1, 0).is_ok());
+    assert!(values(site.state()) == "bac");
+    assert!(site.insert(2, 'x').is_ok());
+    assert!(values(site.state()) == "baxc");
+    assert!(site.remove(3).is_ok());
+    assert!(site.insert(3, 'y').is_ok());
+    assert!(values(&merged_lists(site.state(), &old)) == "baxy");
+}
+
+#[test]
+fn a_change_stays_small_while_a_site_goes_on() {
+    let mut forth = Replica::claim(1, List::new());
+    let mut back = Replica::claim(2, List::new());
+    for index in 0..300 {
+        let Ok(change) = forth.insert(index, 1u8) else { panic!() };
+        assert!(change.to_bytes().len() == 108);
+        let Ok(change) = back.insert(0, 1u8) else { panic!() };
+        assert!(change.to_bytes().len() == 108);
+    }
+}
+
+#[test]
+fn an_edit_that_is_refused_changes_nothing() {
+    let mut site = listing(1, "ab");
+    let before = site.state().clone();
+    assert!(site.insert(3, 'x') == Err(EditError::OutOfRange));
+    assert!(site.set(2, 'x') == Err(EditError::OutOfRange));
+    assert!(site.move_to(2, 0) == Err(EditError::OutOfRange));
+    assert!(site.move_to(0, 2) == Err(EditError::OutOfRange));
+    assert!(site.remove(2) == Err(EditError::OutOfRange));
+    assert!(site.state() == &before);
 }
 
 #[test]

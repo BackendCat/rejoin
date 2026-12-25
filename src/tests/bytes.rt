@@ -5,7 +5,7 @@ use std::string::String;
 use std::vec::Vec;
 
 use super::model::{Random, Subject, run};
-use crate::{Dot, Entry, GCounter, LwwMap, LwwRegister, OrSet, Pack, PnCounter, Replica, Stored};
+use crate::{Dot, Entry, GCounter, List, LwwMap, LwwRegister, OrSet, Pack, PnCounter, Replica, Stored};
 
 // `docs/format.md` shows this map: "dark" was set to true, and "wide" was removed.
 const TWO_KEYS: [u8; 68] = [
@@ -74,6 +74,7 @@ fn cut_and_altered_bytes_are_refused_or_read_as_what_they_say() {
     all_survive_damage::<LwwRegister<u8>>(&mut random);
     all_survive_damage::<OrSet<u8>>(&mut random);
     all_survive_damage::<LwwMap<u8, u8>>(&mut random);
+    all_survive_damage::<List<u8>>(&mut random);
 }
 
 /// One to four times: another byte, one more, one less, or two that change places.
@@ -127,6 +128,7 @@ fn mangled_bytes_are_refused_or_read_as_what_they_say() {
     mangled_runs_say_what_they_are::<LwwRegister<u8>>(&mut random);
     mangled_runs_say_what_they_are::<OrSet<u8>>(&mut random);
     mangled_runs_say_what_they_are::<LwwMap<u8, u8>>(&mut random);
+    mangled_runs_say_what_they_are::<List<u8>>(&mut random);
     mangled_bytes_say_what_they_are(&[two_texts()], &OrSet::<String>::new(), &mut random);
     mangled_bytes_say_what_they_are(&[Vec::from(TWO_KEYS)], &LwwMap::<String, bool>::new(), &mut random);
 }

@@ -2,8 +2,8 @@
 
 use std::vec::Vec;
 
-use super::model::{Logged, Random, Seen, Subject};
-use crate::{GCounter, LwwMap, LwwRegister, OrSet, PnCounter, Replica, Written};
+use super::model::{Logged, Random, Seen, SendsChanges, Subject, merged};
+use crate::{Dot, GCounter, List, LwwMap, LwwRegister, Merge, OrSet, PnCounter, Replica, Written};
 
 impl Subject for GCounter {
     type Update = u64;
@@ -188,7 +188,7 @@ impl Subject for LwwMap<u8, u8> {
         };
         let Ok(change) = change else { panic!() };
         assert!(change.entries().len() == 1);
-        assert!(&super::model::merged(&before, &change) == site.state());
+        assert!(&merged(&before, &change) == site.state());
         let time = match greatest_of(key, log, seen) {
             Some((last, _, _)) => now.max(last + 1),
             None => now,
@@ -205,5 +205,186 @@ impl Subject for LwwMap<u8, u8> {
             }
         }
         true
+    }
+}
+
+impl SendsChanges for LwwMap<u8, u8> {
+    fn change_of(update: &KeyWrite) -> &LwwMap<u8, u8> {
+        &update.change
+    }
+}
+
+#[derive(Drop)]
+pub struct ListEdit {
+    pub item: Dot,
+    pub kind: EditKind,
+    /// What the site would send. The model reads its places from there, by asking small lists what they show.
+    pub change: List<u8>,
+}
+
+/// Each with its time, if it has one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EditKind {
+    Insert(u64, u8),
+    Set(u64, u8),
+    Move(u64),
+    Remove,
+}
+
+fn is_removed(item: Dot, log: &Vec<Logged<ListEdit>>, seen: &Seen) -> bool {
+    for at in seen.iter() {
+        if log[*at].update.item == item && log[*at].update.kind == EditKind::Remove {
+            return true;
+        }
+    }
+    false
+}
+
+/// The number that the next edit gets. Any edit of an item tells the number of its insert. A removal forgets the value, and so the time of the last `set`.
+fn next_time(log: &Vec<Logged<ListEdit>>, seen: &Seen) -> u64 {
+    let mut greatest = 0;
+    for at in seen.iter() {
+        let edit = &log[*at].update;
+        greatest = greatest.max(edit.item.count).max(match edit.kind {
+            EditKind::Insert(time, _) | EditKind::Move(time) => time,
+            EditKind::Set(time, _) => if is_removed(edit.item, log, seen) { 0 } else { time },
+            EditKind::Remove => 0,
+        });
+    }
+    greatest + 1
+}
+
+/// The value of an item's greatest write, if it is shown at all.
+fn value_of(item: Dot, log: &Vec<Logged<ListEdit>>, seen: &Seen) -> Option<u8> {
+    let mut greatest: Option<Write> = None;
+    let mut is_placed = false;
+    for at in seen.iter() {
+        let edit = &log[*at].update;
+        if edit.item != item {
+            continue;
+        }
+        match edit.kind {
+            EditKind::Insert(time, value) => {
+                greatest = greatest.max(Some((time, item.site, value)));
+                is_placed = true;
+            }
+            EditKind::Set(time, value) => greatest = greatest.max(Some((time, log[*at].by, value))),
+            EditKind::Move(_) => is_placed = true,
+            EditKind::Remove => return None,
+        }
+    }
+    if is_placed { greatest.map(|(_, _, value)| value) } else { None }
+}
+
+/// A list of what is seen of one item: its values, and only the last of its places. More than one are the last if
+/// several sites moved it at one time.
+fn alone(item: Dot, log: &Vec<Logged<ListEdit>>, seen: &Seen) -> List<u8> {
+    let mut last = 0;
+    for at in seen.iter() {
+        let edit = &log[*at].update;
+        if let EditKind::Insert(time, _) | EditKind::Move(time) = edit.kind
+            && edit.item == item
+        {
+            last = last.max(time);
+        }
+    }
+    let mut alone = List::new();
+    for at in seen.iter() {
+        let edit = &log[*at].update;
+        let counts = match edit.kind {
+            EditKind::Move(time) => time == last,
+            _ => true,
+        };
+        if edit.item == item && counts {
+            alone.merge(&edit.change);
+        }
+    }
+    alone
+}
+
+fn read(list: &List<u8>) -> Vec<(Dot, u8)> {
+    let mut read = Vec::new();
+    for item in list.items() {
+        read.push((item.id, *item.value));
+    }
+    read
+}
+
+impl Subject for List<u8> {
+    type Update = ListEdit;
+
+    fn start() -> List<u8> {
+        List::new()
+    }
+
+    fn update(site: &mut Replica<List<u8>>, log: &Vec<Logged<ListEdit>>, seen: &Seen, random: &mut Random) -> ListEdit {
+        let before = site.state().clone();
+        let mut plain = read(&before);
+        let (time, value) = (next_time(log, seen), random.below(4) as u8);
+        let len = plain.len() as u64;
+        let act = if len == 0 { 0 } else { random.below(8) };
+        let (item, kind, change) = if act < 3 {
+            let index = random.below(len + 1) as usize;
+            let item = Dot { site: site.id, count: time };
+            plain.insert(index, (item, value));
+            (item, EditKind::Insert(time, value), site.insert(index, value))
+        } else {
+            let index = random.below(len) as usize;
+            let (item, _) = plain[index];
+            if act < 5 {
+                plain[index] = (item, value);
+                (item, EditKind::Set(time, value), site.set(index, value))
+            } else if act < 7 {
+                let to = random.below(len) as usize;
+                let moved = plain.remove(index);
+                plain.insert(to, moved);
+                (item, EditKind::Move(time), site.move_to(index, to))
+            } else {
+                plain.remove(index);
+                (item, EditKind::Remove, site.remove(index))
+            }
+        };
+        let Ok(change) = change else { panic!() };
+        assert!(read(site.state()) == plain);
+        assert!(&merged(&before, &change) == site.state());
+        ListEdit { item, kind, change }
+    }
+
+    fn agrees(&self, log: &Vec<Logged<ListEdit>>, seen: &Seen) -> bool {
+        let shown = read(self);
+        let mut items: Vec<Dot> = Vec::new();
+        for at in seen.iter() {
+            let item = log[*at].update.item;
+            if !items.contains(&item) && value_of(item, log, seen).is_some() {
+                items.push(item);
+            }
+        }
+        if self.len() != items.len() || shown.len() != items.len() {
+            return false;
+        }
+        for at in 0..shown.len() {
+            let (item, value) = shown[at];
+            if value_of(item, log, seen) != Some(value)
+                || self.get(at) != Some(&value)
+                || self.id_at(at) != Some(item)
+                || self.index_of(item) != Some(at)
+            {
+                return false;
+            }
+            // Two items stand in the order that their own places have, whatever else is there.
+            if at > 0 {
+                let two = merged(&alone(item, log, seen), &alone(shown[at - 1].0, log, seen));
+                if two.items().len() != 2 || two.id_at(0) != Some(shown[at - 1].0) {
+                    return false;
+                }
+            }
+        }
+        self.get(shown.len()) == None && self.id_at(shown.len()) == None
+    }
+}
+
+impl SendsChanges for List<u8> {
+    fn change_of(update: &ListEdit) -> &List<u8> {
+        &update.change
     }
 }

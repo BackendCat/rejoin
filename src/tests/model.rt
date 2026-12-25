@@ -25,6 +25,8 @@ pub type Seen = BTreeSet<usize>;
 #[derive(Drop)]
 pub struct Logged<U> {
     pub update: U,
+    /// The id of its site.
+    pub by: u64,
     /// What its site had seen when it made the update.
     pub before: Seen,
 }
@@ -40,6 +42,11 @@ pub trait Subject: Merge + Clone + PartialEq + Drop {
 
     /// Whether the state reads as the seen updates say.
     fn agrees(&self, log: &Vec<Logged<Self::Update>>, seen: &Seen) -> bool;
+}
+
+/// A type whose edits give a change to send.
+pub trait SendsChanges: Subject {
+    fn change_of(update: &Self::Update) -> &Self;
 }
 
 #[derive(Drop)]
@@ -85,7 +92,7 @@ fn take_random_steps<S: Subject>(
         let site = &mut sites[at];
         if sent.is_empty() || random.below(2) == 0 {
             let update = S::update(&mut site.replica, log, &site.seen, random);
-            log.push(Logged { update, before: site.seen.clone() });
+            log.push(Logged { update, by: site.replica.id(), before: site.seen.clone() });
             site.seen.insert(log.len() - 1);
         } else {
             let (state, seen) = &sent[random.below(sent.len() as u64) as usize];
@@ -128,4 +135,53 @@ pub fn merged<S: Subject>(one: &S, other: &S) -> S {
     let mut merged = one.clone();
     merged.merge(other);
     merged
+}
+
+/// In an order of its own, with some of them twice.
+fn hear_all<S: SendsChanges>(site: &mut Replica<S>, log: &Vec<Logged<S::Update>>, random: &mut Random) {
+    let mut left: Vec<usize> = (0..log.len()).collect();
+    while !left.is_empty() {
+        let at = random.below(left.len() as u64) as usize;
+        site.merge(S::change_of(&log[left[at]].update));
+        if random.below(4) != 0 {
+            left.swap_remove(at);
+        }
+    }
+}
+
+/// The sites send only their changes. Each arrives late, twice, out of order or not at all until the end, and one site
+/// hears nothing else from the empty state on.
+pub fn changes_are_enough<S: SendsChanges>(seed: u64) {
+    let mut random = Random(seed);
+    let mut log: Vec<Logged<S::Update>> = Vec::new();
+    let mut sites = Vec::new();
+    for id in 0..3 {
+        sites.push(Site { replica: Replica::claim(id, S::start()), seen: BTreeSet::new() });
+    }
+    for _ in 0..100 {
+        let Site { replica, seen } = &mut sites[random.below(3) as usize];
+        if log.is_empty() || random.below(2) == 0 {
+            let update = S::update(replica, &log, seen, &mut random);
+            log.push(Logged { update, by: replica.id(), before: seen.clone() });
+            seen.insert(log.len() - 1);
+        } else {
+            let at = random.below(log.len() as u64) as usize;
+            replica.merge(S::change_of(&log[at].update));
+            seen.insert(at);
+        }
+        assert!(replica.state().agrees(&log, seen));
+    }
+    let mut whole = S::start();
+    for site in &sites {
+        whole = merged(&whole, site.replica.state());
+    }
+    let everything: Seen = (0..log.len()).collect();
+    assert!(whole.agrees(&log, &everything));
+    for site in &mut sites {
+        hear_all(&mut site.replica, &log, &mut random);
+        assert!(site.replica.state() == &whole);
+    }
+    let mut listener = Replica::claim(9, S::start());
+    hear_all(&mut listener, &log, &mut random);
+    assert!(listener.state() == &whole);
 }
