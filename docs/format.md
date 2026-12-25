@@ -45,8 +45,16 @@ one is 0. The others get 1, 2, 3 and so on while the seats are read in their ord
 A place starts at the longest way on it that has a number at that moment, and then has the steps that are left. That can be none, if an earlier place went through this one. So a list has one
 spelling. The numbers hold in this state or change alone: a reader needs nothing that it read elsewhere.
 
+For example, let A, B and C be steps that end in the first, second and third item, by their ids. The first item has the place B A, the second B, and the third B C. The seats are then written as
+
+| Seat | Starts at | Steps after it | Ways that get a number |
+|---|---|---|---|
+| first item, B A | 0 | B, A | B is 1, B A is 2 |
+| second item, B | 1 | none | none |
+| third item, B C | 1 | C | B C is 3 |
+
 A seat has two times. The one of its write, before the place, decides which of two seats of an item stays: the later one. The ones in the steps say when each item was put there, and decide the
-order of steps that start from one way. In a place that an edit gave, the last step has the time of that write.
+order of steps that start from one way. In a seat that an edit wrote, the last step has the site and the time of that write. A reader doesn't check that, and accepts a seat where they differ.
 
 ## Order
 
@@ -74,7 +82,8 @@ A type of your own has to keep its order as it keeps its bytes. If the order is 
 
 The context covers an entry if the entry's count is at most the count that the context has for its site, or 0 if it has none for that site. Two kinds of sets pass that no `add` makes. An entry with the count 0 is always covered, and a merge with a set that lacks it drops it. And two values may have the same dot. Both are valid states: merging them obeys the same laws.
 
-The clock of a list is at least every number in it: the count of each item, the time of each write, and in each step the time and the count. The last step of a place names the item that has
+The clock of a list is at least the count of each item that the list or a step names, the time of each write and the time of each step. Site ids, lengths and the numbers of ways are not
+compared with it, so a list with the clock 0 can name sites and have ways. The last step of a place names the item that has
 the place, so no two items have the same one. `from_bytes` refuses a list that breaks either rule, a place that starts at a number that no way has yet, and one that spells out a step though
 the way with it has a number. An item may have a value and no place, or a place and no value: a change of a list is like
 that. Such an item isn't shown. Other places are accepted, also those that no `insert` would choose, and a clock that is ahead of all numbers.

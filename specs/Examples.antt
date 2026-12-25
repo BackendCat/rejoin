@@ -296,3 +296,18 @@ shared_once :
       ∷ seat second_item (record { from = 1; steps = [ right_step second_item ] }) ∷ []
 unfolding seat right_step first_item second_item
 shared_once = refl
+
+-- Both the first and the third item stand behind the second. The first place takes the ways 1 and 2, so the second has no step of
+-- its own, and the third starts from the way 1.
+third_item : Dot
+third_item = record { site = 1; count = 3 }
+
+branches_once :
+    shorts [] (seat first_item (right_step second_item ∷ right_step first_item ∷ [])
+      ∷ seat second_item [ right_step second_item ]
+      ∷ seat third_item (right_step second_item ∷ right_step third_item ∷ []) ∷ [])
+    ≡ seat first_item (record { from = 0; steps = right_step second_item ∷ right_step first_item ∷ [] })
+      ∷ seat second_item (record { from = 1; steps = [] })
+      ∷ seat third_item (record { from = 1; steps = [ right_step third_item ] }) ∷ []
+unfolding seat right_step first_item second_item third_item
+branches_once = refl
