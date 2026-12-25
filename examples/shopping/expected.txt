@@ -10,4 +10,4 @@ both:
   eggs
   rye bread
   apples
-the two lists are equal: true
+the two lists are equal
