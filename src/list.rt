@@ -31,7 +31,8 @@ impl<T> Model for Slot<T> {
 }
 
 /// Keeps the last value and the last place of each item, and a mark for each removed one: without it, an older change could
-/// bring back what a later one took away.
+/// bring back what a later one took away. It is not `Send`, since its places share memory by `Rc`: to give a list to another
+/// thread, send its bytes.
 #[derive(Clone, Drop, PartialEq, Eq)]
 pub struct List<T: ExactClone> {
     /// The greatest number that this site has seen. An edit gets the next one, so it wins over all that the site knew of.
@@ -46,7 +47,8 @@ impl<T: ExactClone> Model for List<T> {
     ghost List = { λ clock items seats. record { clock = clock; items = items; seats = seats } };
 }
 
-/// An item of a list. Its id stays when the item moves or gets another value, and no other item ever has it.
+/// An item of a list. Its id stays when the item moves or gets another value. No other item gets it, unless two sites share an id
+/// or one went back to an older state: then one of two items with the same id vanishes in a merge.
 #[derive(Drop)]
 pub struct Item<'a, T> {
     pub id: Dot,
@@ -124,7 +126,7 @@ impl<T: Element + Drop> List<T> {
         Some(item.value)
     }
 
-    /// The name of an item for as long as the list lives, as a key for what else you keep of it.
+    /// The name of an item, as a key for what else you keep of it. It stays as long as the item does, see `Item`.
     pub fn id_at(&self, index: usize) -> Option<Dot>
         ensures { result ≡ specs.list.id_at index (specs.list.entries self.now) }
     {
@@ -144,6 +146,15 @@ impl<T: Element + Drop> List<T> {
             }
         }
         None
+    }
+
+    /// The greatest number that this list has seen. The next edit gets the one after it, and each edit counts one up from what its
+    /// site had seen, so a list has at most one for each edit. A number far above that is damage or malice, and at 2^64 - 1 all
+    /// edits but removals fail for good: look at a list from elsewhere before you merge it.
+    pub fn newest(&self) -> u64
+        ensures { result ≡ self.now.clock }
+    {
+        self.clock
     }
 
     /// Merges `other`, and gives the seats that it took from there.
@@ -223,7 +234,7 @@ impl<T: Element + Drop> Replica<List<T>> {
     }
 
     /// Takes the item at `from` out, and puts it at `to` of the list that is left. If two sites move one item at once, it
-    /// ends where the later one put it, and only there. With `from` equal to `to`, the change is empty: a drag that ends
+    /// ends where the later one put it, and only there. A move and a new value at once are both kept. With `from` equal to `to`, the change is empty: a drag that ends
     /// where it began doesn't undo another site's move.
     pub fn move_to(&mut self, from: usize, to: usize) -> Result<List<T>, EditError>
         ensures outcome {

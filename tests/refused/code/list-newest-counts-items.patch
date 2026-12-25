@@ -1,0 +1,14 @@
+`newest` tells how many items the list knows of, and not the greatest number, so a list with a poisoned clock looks harmless.
+Refused: goal returns, line 157 : ⟦result ≡ self.now.clock⟧
+
+--- a/src/list.rt
++++ b/src/list.rt
+@@ -154,7 +154,7 @@
+     pub fn newest(&self) -> u64
+         ensures { result ≡ self.now.clock }
+     {
+-        self.clock
++        self.items.len() as u64
+     }
+ 
+     /// Merges `other`, and gives the seats that it took from there.
