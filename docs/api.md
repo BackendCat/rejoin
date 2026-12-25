@@ -18,7 +18,8 @@ the id of its site, so `OrSet::new().add(5)` finds no method `add`. `merge` also
 | `Replica<S>` | `claim(id: u64, state: S) -> Replica<S>` | `merge(&mut self, other: &S)` | `id() -> u64`, `state() -> &S` |
 
 `T`, `K` and `V` are `u8`, `u16`, `u32`, `u64`, `i64`, `bool`, `char`, `String`, `Dot`, a pair of such types, or a type of your own that is `Element` (see below). With `Element` alone you
-can edit, merge and read. To save or send bytes, your type also needs `Pack`. An `Option` is `Pack` but no `Element`, so it can be a part of what you save and not a `T`, `K` or `V`. All six states are `Clone` and `PartialEq`; a `Replica` and an `Item` are neither.
+can edit, merge and read. A function of yours that is generic over it needs `T: Element + Drop`, since the proof that a call returns covers what is dropped. To save or send bytes, your
+type also needs `Pack`. An `Option` is `Pack` but no `Element`, so it can be a part of what you save and not a `T`, `K` or `V`. All six states are `Clone` and `PartialEq`; a `Replica` and an `Item` are neither.
 None has `Debug` or `Display`: print what you read. The proof of `==` is `same_sets` and its siblings in
 [`examples/restore`](../examples/restore/src/lib.rt).
 
@@ -86,37 +87,54 @@ returns the change, a small list that any site may merge.
 - `move_to(i, i)` changes nothing and gives an empty change, so a drag that ends where it began doesn't undo another site's move. `set` to the value that is there already is an edit,
   and can win over another site's new value: skip it if you don't mean that.
 - A removal is final. It wins over every move and value that other sites give the item at the same time, and a later `insert` of the same value makes a new item.
-- What several sites insert or move into one gap all stays, and doesn't mix: everything that one site puts there comes before everything that the other does, in whatever order each
-  works. That holds until one of them hears of the other's items, or its neighbours move away.
-- `EditError::OutOfRange` means that the index is not in the list, and `EditError::Overflow` that the list has seen the number 2^64 - 1. Then nothing changes. `remove` never overflows.
+- A move wins a place, and not an index or a neighbour. So after a merge the item can stand at another index than the one that the move gave it, and two sites that show the same list can show
+  another one once they merge. From A B C D, site 1 calls `move_to(0, 1)` and `move_to(2, 3)`, and site 2 `move_to(3, 2)` and `move_to(1, 0)`. Both show B A D C, and merged it is B D A C: A and
+  D both went before the old place of C, and C has gone from there. Two moves that belong together, such as a swap, are two edits, and one of them can lose. So merge also if the two lists read
+  the same, and compare again afterwards.
+- What several sites insert or move into one gap all stays, and what two of them put there doesn't mix: all of the one comes before all of the other, in whatever order each works. That holds if
+  both start with the same two places around the gap (the start or the end of the list may be one), and each puts every item next to those two or to what it put there itself. For a move, count
+  the neighbours after the item is taken out.
+- It ends when one of them hears of an item that somebody else put there. If a third site has 31 in the gap, and site 1 merges that and puts 12 between it and its own 11, then the 21 and 22 of
+  site 2 can land between 12 and 11. It also says nothing about an item that both move: site 1 moves 9 and 8 into the gap, site 2 moves 7 and 9 there, and merged it reads 9 7 8, since the later
+  move of 9 counts.
+- `EditError::OutOfRange` means that the index is not in the list, and `EditError::Overflow` that the list has seen the number 2^64 - 1. Then nothing changes. `OutOfRange` goes first, and `move_to(i, i)` and `remove` never overflow.
   That number can come from a list that shows nothing, so a hostile peer can end all edits but removals.
 - A list compares and merges like the other types, so what was said of changes of a map holds: save the state, and the changes that wait, before you send one. A change that got lost comes
-  with the next whole state, so send one now and then, and never restore a site from a change.
+  with the next whole state of a site that has seen it, so send one now and then, and never restore a site from a change.
+- Changes that wait for a signal can be joined: keep one list of them, `waiting.merge(&change)`, and send that. Any site may merge it, once or twice, before or after others. A change alone spells
+  out the whole way to its place, and joined ones share it: 1,000 moves of three items made offline are 16.6 MB one by one, and 33 KB joined. Save `waiting` together with the state. Keep what you
+  sent until the other side says that it has saved it, and collect later changes in a new list.
 
 Every reader makes the whole list first. So call `items()` once to draw a list, and don't call `get` for each index. A list keeps a mark for each removed item, because an older change could
-otherwise bring it back. It doesn't keep where an item was before.
+otherwise bring it back. Only the latest place of each item competes. Parts of older ones can remain on the way to other items, also after a removal, so don't take an item's old position for
+erased.
 
-Measured on one core of a laptop, with texts of 12 bytes, by [`bench/lists`](../bench/lists/src/main.rt), which sends every change at once:
+### How large a list can be
 
-| Edits | Items | One insert | `items()` | Bytes of the state | Bytes of the last change | Memory |
+Measured on one core of a laptop by [`bench/lists`](../bench/lists/src/main.rt), optimized (`o3 = True`), with texts of 12 bytes and every change merged at once. A time is the mean of 20 rounds.
+The insert is one into the middle by a site that has not written before. The change is the longest that one edit gave, and the memory is that of a state that was read from its bytes:
+
+| Edits | Items | `items()` | One insert | Bytes of the state | Longest change | Memory |
 |---|---|---|---|---|---|---|
-| one site, each item behind the last | 1,000 | 0.05 ms | 0.05 ms | 127 KB | 152 | 0.21 MB |
-| | 5,000 | 0.3 ms | 0.3 ms | 635 KB | 152 | 1.0 MB |
-| two sites in turns, at the end | 1,000 | 0.1 ms | 0.1 ms | 143 KB | 152 | 0.21 MB |
-| | 5,000 | 0.6 ms | 0.6 ms | 717 KB | 152 | 1.1 MB |
-| the same, before the last item | 5,000 | 1.6 ms | 1.6 ms | 1.0 MB | 218 | 1.4 MB |
-| the same, on top | 5,000 | 0.7 ms | 0.7 ms | 882 KB | 185 | 1.2 MB |
-| three sites, anywhere, as many moves as items | 1,000 | 0.5 ms | 0.5 ms | 454 KB | 627 | 0.58 MB |
-| | 5,000 | 4 ms | 4 ms | 2.8 MB | 825 | 3.6 MB |
-| 2,000 moves to random places, two sites in turns | 10 | under 0.01 ms | under 0.01 ms | 3 KB | 363 | under 0.01 MB |
-| 1,000 moves to the middle, two sites in turns | 3 | 0.2 ms | 0.02 ms | 99 KB | 33 KB | 0.12 MB |
-| 10,000 of them | 3 | 2 ms | 0.2 ms | 990 KB | 330 KB | 1.2 MB |
-| two sites in turns, in the exact middle | 1,000 | 15 ms | 16 ms | 17 MB | 33 KB | 22 MB |
+| one site, each item behind the last | 1,000 | 0.02 ms | 0.03 ms | 135 KB | 160 | 0.27 MB |
+| | 5,000 | 0.12 ms | 0.15 ms | 675 KB | 160 | 1.4 MB |
+| two sites in turns, at the end | 5,000 | 0.16 ms | 0.18 ms | 675 KB | 193 | 1.4 MB |
+| the same, before the last item | 5,000 | 0.45 ms | 0.45 ms | 675 KB | 259 | 1.4 MB |
+| the same, on top | 5,000 | 0.16 ms | 0.21 ms | 675 KB | 226 | 1.4 MB |
+| three sites, anywhere, as many moves as items | 1,000 | 0.5 ms | 0.5 ms | 147 KB | 853 | 0.30 MB |
+| | 5,000 | 2.5 ms | 2.5 ms | 738 KB | 1,183 | 1.5 MB |
+| two sites in turns, in the exact middle | 1,000 | 0.05 ms | 0.9 ms | 135 KB | 33 KB | 0.26 MB |
+| a queue with one writer: a job goes in at index 1, and the first one is put off by `move_to(0, 1)`, 1,000 times | 1,002 | 0.08 ms | 0.08 ms | 168 KB | 66 KB | 0.36 MB |
+| 2,000 moves to random places, two sites in turns | 10 | under 0.01 ms | under 0.01 ms | 2 KB | 701 | under 0.01 MB |
+| the last and the first of three to the middle, in turns, 1,000 moves | 3 | under 0.01 ms | 0.08 ms | 33 KB | 33 KB | 0.10 MB |
+| 10,000 of them | 3 | 0.1 ms | 1.1 ms | 330 KB | 330 KB | 1.0 MB |
 
-So a list is pleasant up to some thousand items. Its size goes with the items it has or had, and with the length of their places, not with the number of moves. A place has 33 bytes for each
-step on the way to it in the tree. It has one to four if two sites add at one spot, in turns or not, and ten to fifteen if everybody inserts anywhere. One habit makes places long: two sites that
-in turns put every item into the exact middle, or that shuffle two or three items for ever. Then each edit adds a step, as the last three rows show, and a change is as long as its place. If
-that ever matters, a later format can store what places share, under another first byte.
+So a list is pleasant up to some thousand items. A place is a way through a tree, and a state writes and keeps each step of the ways once, however many items stand behind it. An item
+takes 90 bytes and those of its text, and each step 33. That is about one step for each item. Steps that lead to no item any more are left out.
+
+What can still be long is the change of one edit, since it spells out the whole way to its place, 33 bytes for a step. If each edit goes between the last two that were
+put there, that way gets longer with every edit. The rows with a change of 33 KB or more have such a history, and one writer is enough for it. Join changes that wait, as
+[above](#lists), and they share their ways too.
 
 ## Saving and loading a state
 
@@ -138,7 +156,7 @@ A change and a whole state have the same type and go through the same two calls,
 
 - Never restore a site from a change. Nothing in the bytes tells them apart, and what is missing comes back wrong: a site that forgot a removal
   takes the older value again when it arrives late.
-- The site's own id is not in the bytes, and nor is a list of who wrote: an id can be missing there though its site has written. Keep the id beside the file, and never choose a new one by
+- No part of the bytes says which site wrote them, though its id can be in them many times. Nor do they list who wrote: an id can be missing there though its site has written. Keep the id beside the file, and never choose a new one by
   looking at which are absent.
 - If the newest state is lost, an older one is not enough under the old id: the site would use counts and dots again that others have seen, and its new updates would be taken for
   old ones. Claim a new id, and merge a whole state of another site before you edit.
@@ -156,7 +174,8 @@ pub fn written_and_read<S: Stored>(state: &S) -> Option<S>
 
 - What `from_bytes` accepts is a valid state, and the input is exactly its bytes. For anything else it returns `None`. With the types of this crate it always
   returns, doesn't panic, and reserves no memory for a length that the input only claims. With a type of your own, that also rests on your `Pack`.
-- Bound the length of a file or a message before you read it into memory. A long input that is right is read whole, and what is in it can stay in your state for ever.
+- Bound the length of a file or a message before you read it into memory. A long input that is right is read whole, and what is in it can stay in your state for ever. Reading takes memory in
+  proportion to the input: up to 12 times its length for the worst lists that we could build. That is measured and not proved, and the values of a type of your own come on top.
 - Read the bytes as the type that wrote them. They name `LwwMap`, but not `K` and `V`: a map of `u64` read as one of `i64` may be accepted.
 - There is no checksum. A changed bit in a time or a count can give another valid state, so use one if your disk or network needs it.
 

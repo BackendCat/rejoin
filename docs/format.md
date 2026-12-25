@@ -11,7 +11,7 @@ A state is one byte that says what follows, and then its parts, with nothing bet
 | 3 | `LwwRegister<T>` | an option of a write of `T` |
 | 4 | `OrSet<T>` | the set of entries, then the context, a map of counts |
 | 5 | `LwwMap<K, V>` | a map from `K` to writes of an option of `V` |
-| 6 | `List<T>` | the clock, a `u64`, then the map from items to slots of `T`, then the map from items to slots of places |
+| 6 | `List<T>` | the clock, a `u64`, then the map from items to slots of `T`, then the seats: a map from items to slots of places |
 
 The first byte is the number of the format, and a format never changes under its number. `from_bytes` reads exactly the format of its type. If a type ever needs another one, that gets another number, and the old bytes get a call of their own.
 
@@ -29,13 +29,24 @@ The first byte is the number of the format, and a format never changes under its
 | dot, also the id of an item | the site and the count, each a `u64` |
 | entry of a set | the value, and then its dot |
 | slot | `0` if the item is removed, or `1` and then the write of its value or its place |
-| place | a `Vec` of steps |
+| place | the number of the way where it starts, a `u64`, and then a `Vec` of the steps after that |
 | step | `0` for left or `1` for right, then the site and the time of the write that put the item there, each a `u64`, and then the item |
 | map | how many entries it has, as a `u64`, and then each key with its value, the keys strictly ascending |
 | set | how many values it has, as a `u64`, and then those, strictly ascending |
 | map of counts | a map from sites to counts, both `u64` |
 
 A type of your own that is `Pack` has the bytes that its impl gives it.
+
+## Places that share a way
+
+The place of an item is a way through a tree, from the root down: a list of steps. Many places start alike, so a state or a change writes each way once. The ways have numbers. The empty
+one is 0. The others get 1, 2, 3 and so on while the seats are read in their order: each step after the start of a place makes the next way, which is the one before it and that step.
+
+A place starts at the longest way on it that has a number at that moment, and then has the steps that are left. That can be none, if an earlier place went through this one. So a list has one
+spelling. The numbers hold in this state or change alone: a reader needs nothing that it read elsewhere.
+
+A seat has two times. The one of its write, before the place, decides which of two seats of an item stays: the later one. The ones in the steps say when each item was put there, and decide the
+order of steps that start from one way. In a place that an edit gave, the last step has the time of that write.
 
 ## Order
 
@@ -64,7 +75,8 @@ A type of your own has to keep its order as it keeps its bytes. If the order is 
 The context covers an entry if the entry's count is at most the count that the context has for its site, or 0 if it has none for that site. Two kinds of sets pass that no `add` makes. An entry with the count 0 is always covered, and a merge with a set that lacks it drops it. And two values may have the same dot. Both are valid states: merging them obeys the same laws.
 
 The clock of a list is at least every number in it: the count of each item, the time of each write, and in each step the time and the count. The last step of a place names the item that has
-the place, so no two items have the same one. `from_bytes` refuses a list that breaks either rule. An item may have a value and no place, or a place and no value: a change of a list is like
+the place, so no two items have the same one. `from_bytes` refuses a list that breaks either rule, a place that starts at a number that no way has yet, and one that spells out a step though
+the way with it has a number. An item may have a value and no place, or a place and no value: a change of a list is like
 that. Such an item isn't shown. Other places are accepted, also those that no `insert` would choose, and a clock that is ahead of all numbers.
 
 The bytes do not say what `T`, `K` and `V` are. A map of `u64` read as a map of `i64` may be accepted, with other values. They have no checksum either: a changed time or count can be the bytes of another state.
@@ -89,7 +101,7 @@ An `LwwMap<String, bool>` in which site 1 set `"dark"` to `true` at time 10, and
 
 A `List<char>` in which site 2 put in `'m'` and `'n'`, and site 1 moved `'m'` behind `'n'` and then removed `'n'`.
 
-<!-- example: src/tests/bytes.rt 27-48 -->
+<!-- example: src/tests/bytes.rt 28-50 -->
 ```rust
     0x06, // a List
     0x03, 0, 0, 0, 0, 0, 0, 0, // the clock: the greatest number is 3
@@ -104,7 +116,8 @@ A `List<char>` in which site 2 put in `'m'` and `'n'`, and site 1 moved `'m'` be
     0x02, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // the item of site 2 with the count 1
     0x01, // it has a place
     0x03, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, // since time 3, by site 1
-    0x02, 0, 0, 0, 0, 0, 0, 0, // a place of two steps
+    0, 0, 0, 0, 0, 0, 0, 0, // a place that starts at the way 0, which is empty
+    0x02, 0, 0, 0, 0, 0, 0, 0, // and has two steps after it, which get the numbers 1 and 2
     0x01, // right
     0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // put there by site 2 at time 2
     0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // the item of site 2 with the count 2

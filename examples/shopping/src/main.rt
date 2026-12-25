@@ -51,7 +51,8 @@ fn share_a_list() -> Result<bool, EditError> {
     print_list("at home", home.state());
     print_list("in the shop", shop.state());
 
-    // The signal is back. The order in which the changes arrive doesn't matter.
+    // The signal is back. The order in which the changes arrive doesn't matter. One that got lost would come with the next whole
+    // state of a site that has seen it, so a program sends that now and then too.
     let before = shown(home.state());
     for change in &from_shop {
         home.merge(change);

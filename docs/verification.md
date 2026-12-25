@@ -31,9 +31,10 @@ and the constructors `from_counts` and `from_parts` promise it of what they buil
 | A list shows an item once, whoever moved it. An item with a value and a place that was not removed is shown. | `shown-once`, `living-is-shown` |
 | An item that one side removed is in no merge with that side. | `removal-stays` |
 | The place of a new item is after its lower neighbour and before the higher one, whatever the two are. | `between-them` |
-| Two sites insert and move items into one gap of a list, each in any order, next to the ends of the gap or to what it put there itself. Then all places of one site are before all places of the other. The numbers in the two ends are at most the clock with which they start, and neither hears of the other's items. | `gaps-do-not-mix` |
+| Two sites insert and move items into one gap of a list, each in any order, next to the ends of the gap or to what it put there itself. Then all places of one site are before all places of the other. The two ends are the same for both, the numbers in them are at most the clock with which each starts, and neither hears of the other's items. It is about places: that two histories of edits give out such places is not a theorem. | `gaps-do-not-mix` |
 | The `change()` of a counter, merged into any valid state, gives the larger of the two counts of this site and leaves the other sites' counts. | `share-brings`, the clause `brings` of `change` |
 | A change counts as seen like a whole state does, so sites that have heard the same changes and states hold equal states. | `change-reaches` |
+| The places of a list are saved with each shared way written once, and reading gives the same places. | `reads-back`, the clauses of `shorten` and `lengthen` in `src/seats.rt` |
 | `from_bytes` of what `to_bytes` gave is that state. What it accepts is valid, and the input is exactly the bytes of what it returns, so each state has one byte string. | the clauses `back` and `accepts` of `Stored`; `written_and_read` and `received` in `examples/restore` |
 | `==` on two states is true exactly if they are equal, for every type. | the clauses of `same_sets`, `same_registers`, `same_maps`, `same_lists`, `same_counters`, `same_pn_counters` in `examples/restore` |
 | Two writes that tie in time, site and value are equal, so both sides keep the same one. | `written-exact` |
@@ -83,16 +84,21 @@ the examples print, the AnTT check and the broken definitions: run `check/all.sh
 ## Histories
 
 Two facts about arbitrary whole histories are tested and not proved: that a counter's value is the sum of all increments it
-has seen, and that a set holds exactly the values with a seen add that no seen removal observed. For lists, `gaps-do-not-mix` speaks of the places that two sites
-give out in one gap. That the merged list then shows two blocks follows, since it shows items by their places, but it is only tested as a whole
-(`what_two_sites_write_into_one_gap_stays_together`, `what_two_sites_move_into_one_gap_stays_together`, and `one_gap` in `specs/Examples.antt`). Both are tested on every
-history of up to five steps with two sites and a few values (`check/src/history.antt`, in AnTT against a log of all updates),
-and on random histories of three to five sites against a log, in `src/tests/` (`counters_agree_with_the_log`,
+has seen, and that a set holds exactly the values with a seen add that no seen removal observed. Both are tested on every
+history of up to five steps with two sites and a few values (`check/src/history.antt`, in AnTT against a log of all updates).
+
+For lists, `gaps-do-not-mix` speaks of the places that two sites give out in one gap. That the merged list then shows two blocks is tested
+(`what_two_sites_write_into_one_gap_stays_together`, `what_two_sites_move_into_one_gap_stays_together`, and `one_gap` in `specs/Examples.antt`). The premises matter:
+[`api.md`](api.md#lists) has them, with two histories that break them. No check goes through every short history of lists.
+
+All types are tested on random histories of three to five sites against a log, in `src/tests/` (`counters_agree_with_the_log`,
 `registers_agree_with_the_log`, `sets_agree_with_the_log`, `maps_agree_with_the_log`, `lists_agree_with_the_log`). For a map the log also decides the time and the site of each key's
-last write, and for a list the value and the place of each item. `changes_alone_are_enough` sends only the changes of maps and lists, also to a site that starts from the empty state, and compares with the log.
+last write, and for a list which value and which place of each item wins. That log takes the places that the library gave out, and asks the library which of two comes first. The order of places and
+the choice of a new one are checked apart from it: they are proved against `specs/Place.antt`, and `the_order_of_places_stays` and `specs/Examples.antt` have fixed cases. `changes_alone_are_enough` sends only the changes of maps and lists, also to a site that starts from the empty state, and compares with the log.
 `sites_that_share_an_id_still_converge` compares the sites with each other and not with the log, since shared ids lose updates. The tests themselves
 are not proved. `src/tests/bytes.rt` holds the bytes of a state of each type, of each kind of value and of the order of each key type, written
-without `Pack`. It cuts and mangles the bytes of random states: what is accepted has to give the same bytes again.
+without `Pack`. For a list it also has bytes that spell a shared way in another way, which are refused, and a file of 1.6 MB whose places have 200 million steps if each
+is spelled out. It cuts and mangles the bytes of random states: what is accepted has to give the same bytes again.
 
 ## Outside the proofs
 
@@ -126,8 +132,10 @@ without `Pack`. It cuts and mangles the bytes of random states: what is accepted
 - The costs count comparisons and copies of keys and values. One of a `String` takes time in its length.
 - Costs in a map of n keys: `get`, `set` and `remove` take O(log n). `merge` and `changed_by` look up each key of the other map, and `newest_time` reads
   the whole map. `to_bytes` and `from_bytes` take each entry once, and `from_bytes` inserts it into a tree.
-- Costs in a list that knows n items, removed ones too, whose places have p steps in all: every reader and every edit takes O(n log n + p), as long as the places share little of their way. Two
-  places are compared step by step, so with long shared ways it is O(n log n) times their length. `docs/api.md` has measurements.
+- Costs in a list that knows n items, removed ones too: every reader and every edit sorts the places that are shown, with O(n log n) comparisons at most, and fewer if the order of the
+  ids is nearly that of the list. Places that share a way share it in memory, and each step has a link that jumps far back, so a comparison takes O(log d) steps for places of up to d steps.
+  An edit also reads the way to one neighbour, d steps. `to_bytes` and `from_bytes` take each shared step once, with a look-up in a tree for it. A merge that brings long
+  ways that the list has already shares them again now and then, so memory stays in proportion to the bytes. `docs/api.md` has measurements.
 - Costs in a set of n entries: `contains` takes O(log n), `add` and `remove` O(log n) for each entry of that value, and a
   merge reads both sets whole. The first three clone the value to look it up.
 - A `Replica` of your own `Merge` type can only merge and be read. Edits need a method of this crate.

@@ -161,7 +161,7 @@ Both have apples, milk and bread. One of them is in the shop without a signal ([
     ];
 ```
 
-After merging each other's changes, both hold eggs, rye bread and apples, the apples once. `items()` gives each `id` and `value`. As with settings, save the state and the waiting changes before you send, and now and then send a whole state. At 5,000 items, an edit takes up to 4 ms.
+After merging each other's changes, both hold eggs, rye bread and apples, the apples once. `items()` gives each `id` and `value`. As with settings, save the state and the waiting changes before you send, and now and then send a whole state. Join waiting changes with `merge`: together they are smaller. [Times and sizes](docs/api.md#how-large-a-list-can-be).
 
 ## Prove your own function
 
@@ -185,7 +185,7 @@ The compiler proves the following in every proved build:
 - After an `add` that returned `Ok`, a set holds that value and what it held before. After `remove`, it holds the rest.
 - If each site has its own id, an add that the removing site had not seen survives the merge. A state that it had already merged cannot bring the value back.
 - `from_bytes` gives back the state that `to_bytes` was given. It accepts nothing but the exact bytes of the state that it returns, and that state is valid to merge.
-- After an edit of a list that returned `Ok`, it reads as the old one with just that edit. An item is shown once, whoever moved it, and one whose removal has arrived is gone for good. What two sites put into one gap doesn't mix.
+- After an edit of a list that returned `Ok`, it reads as the old one with just that edit. An item is shown once, whoever moved it, and one whose removal has arrived is gone for good. The places that two sites give out in one gap don't mix, [if neither builds on what others put there](docs/api.md#lists).
 - `changed_by` lists exactly the keys whose value a merge changes, each once.
 - A map after a `set` or `remove` that returned `Ok` is the map before, merged with the change.
 - Every call returns, and none panics, as long as the code of your own types does the same.
@@ -200,7 +200,7 @@ Tests compare every type with a log of the updates. Details: [`docs/verification
 - Both ends have to be Rattle programs, or read `docs/format.md`.
 - Registers and sets have no small change, only their whole state. Counters and sets keep every site's id for ever.
 - A hostile peer can empty your set or list. Networking is yours.
-- A list keeps a mark for each removed item. 5,000 items took 0.6 to 2.8 MB, and far more if two sites always insert in the exact middle.
+- A list keeps a mark for each removed item. 5,000 items took 0.7 MB.
 - There is no text type. A type of your own needs a proof about its order.
 - Running out of memory aborts the program.
 - The Rattle compiler is not itself verified; its [threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md) lists what you trust.

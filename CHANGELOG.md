@@ -3,9 +3,9 @@
 ## 0.3.0 (2026-12-25)
 
 - New type `List<T>`, a list that several sites edit and reorder, for tasks, playlists and the lines of an order. `insert`, `set`, `move_to` and `remove` on its
-  replica return the change. An item that two sites move lands once, a removal is final, and what two sites put into one gap doesn't mix. `docs/api.md` says up to
-  what size it is pleasant.
-- `to_bytes()` and `from_bytes()` for it, with the first byte 6. `Vec<T>` is `Pack`.
+  replica return the change. An item that two sites move lands once, and a removal is final. The places that two sites give out in one gap don't mix, under the conditions
+  in `docs/api.md`, which also has times and sizes.
+- `to_bytes()` and `from_bytes()` for it, with the first byte 6. What the places of a list share is written once. `Vec<T>` is `Pack`.
 - The rule set `with_states` also covers lists of numbers and of `String`.
 - New example `examples/shopping`: two people, one shopping list, one of them offline.
 
@@ -14,7 +14,9 @@ No call was removed or renamed, and no clause and no byte of 0.2 changed. But ne
 - `List`, `Item` and `EditError` are new, and `use rejoin::*` would bring them in.
 - `Vec<T>` is `Pack` now. If a trait of yours gives it a `pack` or `unpack` too, write `YourTrait::pack(&values, ..)`.
 - A proof that uses `Rattle.rejoin.specs.Lemmas.Stored` has to change, since that now reads lists as well as maps: `NoMap`, `no-map` and `whole-map` are `NoList`,
-  `no-list` and `whole-list`, the field `rises` of `IsReading` is `is_valid`, and `IsReading` with its lemmas takes `Ascends cmp` where it took `cmp`.
+  `no-list` and `whole-list`, and the field `rises` of `IsReading` is `is_valid`. `IsReading` and its lemmas take `Ascends cmp` where they took `cmp`, but `no-order` still takes `cmp`.
+  `starts-reading` also wants that the empty list is valid (`tt` for a map). `reads-one` no longer takes the order, and wants that the list with the new entry is valid, where it took a bound on
+  the last key. `git diff v0.2.0 v0.3.0 -- proofs/StoredMaps.antt` shows such a change.
 
 ## 0.2.0
 
