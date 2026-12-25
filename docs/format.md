@@ -85,7 +85,7 @@ The bytes do not say what `T`, `K` and `V` are. A map of `u64` read as a map of 
 
 An `LwwMap<String, bool>` in which site 1 set `"dark"` to `true` at time 10, and site 2 removed `"wide"` at time 300. A test compares both examples with what `to_bytes` gives.
 
-<!-- example: src/tests/bytes.rt 13-22 -->
+<!-- example: src/tests/bytes.rt 14-23 -->
 ```rust
     0x05, // an LwwMap
     0x02, 0, 0, 0, 0, 0, 0, 0, // two entries
