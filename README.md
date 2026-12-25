@@ -200,7 +200,7 @@ Tests compare every type with a log of the updates. Details: [`docs/verification
 - Both ends have to be Rattle programs, or read `docs/format.md`.
 - Registers and sets have no small change, only their whole state. Counters and sets keep every site's id for ever.
 - A hostile peer can empty your set or list. Networking is yours.
-- A list keeps a mark for each removed item. 5,000 items took 0.7 MB.
+- A list keeps a mark for each removed item. 5,000 items took 0.7 MB on disk.
 - There is no text type. A type of your own needs a proof about its order.
 - Running out of memory aborts the program.
 - The Rattle compiler is not itself verified; its [threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md) lists what you trust.
