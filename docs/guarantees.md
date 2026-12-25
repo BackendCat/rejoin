@@ -86,8 +86,8 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 ## What we do not promise
 
 - **That the write which lost can be found.** Its value is gone from every copy, and nobody is told. If both matter, use a set, or a key for each site.
-- **Safety from whoever may send you a state.** A state is not signed, and can speak for every site, yours too. It can empty a set or a list for good, and with a number at its maximum
-  it ends your increments, adds, writes, or all edits of a list but removals. Take states only from sites that you trust, and
+- **Safety from whoever may send you a state.** A state is not signed, and can speak for every site, yours too. It can empty a set, a map or a list, and make adds and
+  items vanish that others have yet to send. With a number at its maximum it ends your increments, adds, writes, or all edits of a list but removals. Take states only from sites that you trust, and
   [compare before you merge](api.md#before-you-merge-what-somebody-sent).
 - **That a removed text is gone from every disk.** It leaves the state, but old files and messages have it, and parts of places stay.
 - **That states get smaller.** Each id stays in counters and sets, each key in a map, 34 bytes for each removed item of a list. A list can also grow by moves alone: three items that

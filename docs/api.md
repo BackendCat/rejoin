@@ -207,10 +207,10 @@ wrong one can do, and what to look at first:
 | Type | What a wrong state can do | Compare before the merge |
 |---|---|---|
 | `GCounter`, `PnCounter` | make a count as large as it likes. With your count at 2^64 - 1, each `increment` is `Overflow` | `counts()`, for `PnCounter` of `added()` and `taken()`: yours must not be above the one in your state, and another's not above what it can have counted |
-| `LwwRegister` | win until your clock passes its time. At 2^64 - 1, each `write` is `Overflow` | the `time` in `written()` with your clock |
-| `LwwMap` | the same, for each key | `newest_time()` with your clock |
-| `OrSet` | remove every value, by naming all adds as seen. With your count at 2^64 - 1, each `add` is `Overflow` | `context()`: your count must not be above the one in your state. That values are removed looks like an honest removal |
-| `List` | remove every item. With the clock at 2^64 - 1, only `remove` works | `newest()` with that of your list: it grows by one at most for each edit that somebody made. That items are removed looks like an honest removal |
+| `LwwRegister` | win until your clock passes its time, or replace the value with a time that looks right. At 2^64 - 1, each `write` is `Overflow` | the `time` in `written()` with your clock, and its value with yours |
+| `LwwMap` | the same for each key, or remove them all | `newest_time()` with your clock. `changed_by` shows which keys will read differently, also when the time looks right |
+| `OrSet` | remove every value, by naming all adds as seen, and make the coming adds of any site vanish. With your count at 2^64 - 1, each `add` is `Overflow` | `context()`: your count must not be above the one in your state, and another's not above what it can have added: adds up to that number count as seen and removed. That values are removed looks like an honest removal |
+| `List` | remove every item, and some that others are just inserting. With the clock at 2^64 - 1, only `remove` works | `newest()` with that of your list: it grows by one at most for each edit that somebody made. That items are removed looks like an honest removal |
 
 If an honest state has a higher count for your id than your own state, then you are the one that was set back: claim a new id.
 

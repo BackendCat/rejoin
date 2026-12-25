@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.1 (2026-12-26)
+## 0.3.1 (2026-12-25)
 
 - New `List::newest()`: the greatest number that a list has seen. Compare it before you merge a list from elsewhere: one at 2^64 - 1 ends all edits but removals.
 - Proved: once a site has heard of the removal of an item, it never shows the item again, whatever arrives later (`removed-for-good`). Before, that was proved for one merge.

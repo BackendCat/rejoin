@@ -112,11 +112,11 @@ A merge keeps the larger count of each site (`GCounter`, `PnCounter`), the later
 | `GCounter` | `increment(u64)` | `value() -> u128` |
 | `PnCounter` | `increment(u64)`, `decrement(u64)` | `value() -> i128` |
 | `LwwRegister<T>` | `write(T, now: u64)` | `value() -> Option<&T>` |
-| `LwwMap<K, V>` | `set(K, V, now: u64)`, `remove(K, now: u64)` | `get(&K) -> Option<&V>`, `entries()` |
+| `LwwMap<K, V>` | `set(K, V, now: u64)`, `remove(K, now: u64)` | `get(&K) -> Option<&V>`, `entries()`, `newest_time()` |
 | `OrSet<T>` | `add(T)`, `remove(&T) -> bool` | `contains(&T)`, `values() -> Vec<&T>` |
-| `List<T>` | `insert(usize, T)`, `set(usize, T)`, `move_to(usize, usize)`, `remove(usize)` | `items()`, `get(usize)`, `len()`, `id_at(usize)`, `index_of(Dot)` |
+| `List<T>` | `insert(usize, T)`, `set(usize, T)`, `move_to(usize, usize)`, `remove(usize)` | `items()`, `get(usize)`, `len()`, `id_at(usize)`, `index_of(Dot)`, `newest()` |
 
-Each edit but `remove` of a set returns a `Result`. If a number no longer fits or an index is out of range, nothing changes. The getters lend, so `.clone()` what you keep. [`docs/api.md`](docs/api.md) has every call.
+Each edit but `remove` of a set returns a `Result`. If a number no longer fits or an index is out of range, nothing changes. The getters lend, so `.clone()` what you keep.
 
 ## Settings on two devices
 
@@ -194,9 +194,9 @@ Tests compare every type with a log of the updates. **[All promises](docs/guaran
 
 - Every site needs an id of its own: draw 64 random bits from the system once, and save them beside the state. Sites that share one lose increments, adds and items without an error. A copied phone or an old backup needs a new id, and a whole state from another site before you edit.
 - Of two writes at once the later stays, and nothing tells of the other. `now` needs one unit on all sites and in all versions of your program: milliseconds win over seconds for good. A clock far ahead wins until the others pass it.
-- States are not signed. A hostile peer, or one flipped bit, can raise a count, empty your set or list, or end your edits for good, and it spreads. [Compare before you merge](docs/api.md#before-you-merge-what-somebody-sent).
+- States are not signed. A hostile peer, or one flipped bit, can raise a count, empty your set, map or list, make coming edits of others vanish, or end yours for good, and it spreads. [Compare before you merge](docs/api.md#before-you-merge-what-somebody-sent).
 - A list keeps a mark for each removed item, and can grow by moves alone: three items took 330 KB after 10,000 moves, and so did the next change. 5,000 items took 0.7 MB.
-- A map keeps one entry for each key ever used, also after `remove`.
+- A map keeps an entry for each key ever used.
 - Registers and sets have only their whole state to send. Counters and sets keep every site's id for ever.
 - There is no text type.
 - Running out of memory aborts the program.

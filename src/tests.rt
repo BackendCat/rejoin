@@ -576,6 +576,24 @@ fn a_shared_id_loses_both_adds() {
 }
 
 #[test]
+fn a_state_that_raises_the_count_of_a_site_takes_its_coming_adds() {
+    let mut one = Replica::claim(1, OrSet::new());
+    assert!(one.add(7u8).is_ok());
+    let mut other = Replica::claim(2, one.state().clone());
+    let mut counts = one.state().context().clone();
+    counts.insert(2, 1000);
+    let Some(wrong) = OrSet::from_parts(one.state().entries().clone(), counts) else { panic!() };
+    // Nothing looks different to site 1, whose own count is right.
+    assert!(wrong.values() == one.state().values() && wrong.context().get(&1) == one.state().context().get(&1));
+    one.merge(&wrong);
+    assert!(other.add(8).is_ok());
+    one.merge(other.state());
+    assert!(!one.state().contains(&8));
+    other.merge(one.state());
+    assert!(!other.state().contains(&8));
+}
+
+#[test]
 fn a_concurrent_add_wins_and_a_seen_one_goes() {
     let mut one = Replica::claim(1, OrSet::new());
     assert!(one.add(String::from("pear")).is_ok());

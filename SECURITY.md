@@ -9,8 +9,8 @@ rejoin merges states that may come from other sites. A report is wanted for:
 - a theorem in `specs/Lemmas/` that is stated so that it is empty, or proved from an axiom;
 - a build rule that turns proofs off without saying so.
 
-Not a vulnerability, since the README says it: a hostile peer or a changed bit that raises a count, empties a set or a list, or ends the
-edits of a site with a number at its maximum ([`docs/api.md`](docs/api.md#before-you-merge-what-somebody-sent) says what to compare before a merge), sites that share an id and
+Not a vulnerability, since the README says it: a hostile peer or a changed bit that raises a count, empties a set, a map or a list, makes coming edits
+of a site vanish, or ends the edits of a site with a number at its maximum ([`docs/api.md`](docs/api.md#before-you-merge-what-somebody-sent) says what to compare before a merge), sites that share an id and
 lose edits, and a program that runs out of memory. Nor is it one that a list of many megabytes takes long to compare or to merge with a copy that was read apart, since that time grows with the
 square of the size: bound what you accept from others, to 1 MB for example, which takes up to 0.3 s ([`docs/api.md`](docs/api.md#saving-and-loading-a-state)). A problem in Rattle's compiler or in AnTT belongs to
 [Rattle](https://github.com/anthropics/rattle).
