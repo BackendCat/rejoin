@@ -835,29 +835,17 @@ abbrev pub shifted : ℕ → Option ℕ → Option ℕ
 shifted _ none = none
 shifted count (some index) = some (count + index)
 
--- What a reader of one item gets, by what the whole list has there.
-pub id-of : {T : Type 0} (all : List (Place × (Dot × T))) (index : ℕ)
-    → list.id_at index (map (λ it. it.1) all) ≡ elim (get_elem? all index) [ none ↦ none | some it ↦ some it.1.0 ]
-id-of [] _ = refl
-id-of (_ ∷ _) zero = refl
-id-of (_ ∷ rest) (suc index) = id-of rest index
-
-pub value-of : {T : Type 0} (all : List (Place × (Dot × T))) (index : ℕ)
-    → list.value_at index (map (λ it. it.1) all) ≡ elim (get_elem? all index) [ none ↦ none | some it ↦ some it.1.1 ]
-value-of [] _ = refl
-value-of (_ ∷ _) zero = refl
-value-of (_ ∷ rest) (suc index) = value-of rest index
-
-pub index-found : {T : Type 0} (id : Dot) (all : List (Place × (Dot × T))) (index : ℕ) (it : Place × (Dot × T))
+-- What a reader that looks for an item gets, one step on.
+pub index-found : {T : Type 0} (id : Dot) (all : List (Dot × T)) (index : ℕ) (it : Dot × T)
     → get_elem? all index ≡ some it
-    → shifted index (list.index_of id (map (λ it. it.1) (drop index all)))
-      ≡ cond (is_eq (dot_cmp it.1.0 id)) (some index)
-          (shifted (index + 1) (list.index_of id (map (λ it. it.1) (drop (index + 1) all))))
+    → shifted index (list.index_of id (drop index all))
+      ≡ cond (is_eq (dot_cmp it.0 id)) (some index)
+          (shifted (index + 1) (list.index_of id (drop (index + 1) all)))
 index-found id all index it is =
-    ap (λ it. shifted index (list.index_of id (map (λ it. it.1) it))) (at-index all index it is)
-    ∙ by_tie (is_eq (dot_cmp it.1.0 id)) (list.index_of id (map (λ it. it.1) (drop (suc index) all)))
-    ∙ ap (λ next. cond (is_eq (dot_cmp it.1.0 id)) (some index)
-        (shifted next (list.index_of id (map (λ it. it.1) (drop next all))))) (let next : suc index ≡ index + 1 = omega in next)
+    ap (λ it. shifted index (list.index_of id it)) (at-index all index it is)
+    ∙ by_tie (is_eq (dot_cmp it.0 id)) (list.index_of id (drop (suc index) all))
+    ∙ ap (λ next. cond (is_eq (dot_cmp it.0 id)) (some index)
+        (shifted next (list.index_of id (drop next all)))) (let next : suc index ≡ index + 1 = omega in next)
   where
     by_tie : (tied : Bool) (later : Option ℕ)
         → shifted index (cond tied (some 0) (elim later [ none ↦ none | some it ↦ some (suc it) ]))

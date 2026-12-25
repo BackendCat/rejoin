@@ -6,7 +6,7 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Iterator.Counted use IsExact
 from Rattle.core.specs.Traits.Cmp use Ordering, is_eq, is_lt
 from Rattle.rejoin.crate.needs use
-    list-impl-List-T-items-loop-place-preserved-goal, list-latest_seats-loop-place-preserved-2-goal,
+    list-impl-List-T-placed-loop-place-preserved-goal, list-latest_seats-loop-place-preserved-2-goal,
     list-impl-List-T-id_at-returns-in_err-item-goal, list-impl-List-T-get-returns-in_err-item-goal,
     list-impl-Replica-List-T-insert-returns-clause-outcome-goal,
     list-impl-Replica-List-T-move_to-returns-clause-outcome-goal,
@@ -19,7 +19,7 @@ from Rattle.rejoin.specs.Greatest use better, joined, raised
 from Rattle.rejoin.specs.Lemmas.Entries use stored-again
 from Rattle.rejoin.specs.Lemmas.Exact use dot_cmp
 from Rattle.rejoin.specs.Lemmas.List use
-    holds, id-of, inserts, later-put, later_of, map-length, moves, no-name, removes-named, sets-named, value-of
+    holds, inserts, later-put, later_of, map-length, moves, no-name, removes-named, sets-named
 from Rattle.rejoin.specs.Lemmas.Seats use dot-total
 use Rattle.rejoin.specs.List as list
 from Rattle.rejoin.specs.List use
@@ -52,11 +52,11 @@ either : {A : Type 0} (test : Bool) → cond {A = Option A} test none none ≡ n
 either true = refl
 either false = refl
 
-pub list-impl-List-T-items-loop-place-preserved {𝓁} :
+pub list-impl-List-T-placed-loop-place-preserved {𝓁} :
     ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
     ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
-    → list-impl-List-T-items-loop-place-preserved-goal {𝓁}
-list-impl-List-T-items-loop-place-preserved g known =
+    → list-impl-List-T-placed-loop-place-preserved-goal {𝓁}
+list-impl-List-T-placed-loop-place-preserved g known =
     let place = known.in-Some.field-0.0.now in
     let seat = known.in-Some.field-0.1.now in
     let state = known.args.self.now in
@@ -243,14 +243,14 @@ pub list-impl-List-T-id_at-returns-in_err-item {𝓁} :
     ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
     → list-impl-List-T-id_at-returns-in_err-item-goal {𝓁}
 list-impl-List-T-id_at-returns-in_err-item g known =
-    grind (auto, known.get-item.ensures.value, known.in_err-item.is, get_elem?-eq-none, id-of)
+    grind (auto, known.get-item.ensures.value, known.in_err-item.is, get_elem?-eq-none)
 
 pub list-impl-List-T-get-returns-in_err-item {𝓁} :
     ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
     ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
     → list-impl-List-T-get-returns-in_err-item-goal {𝓁}
 list-impl-List-T-get-returns-in_err-item g known =
-    grind (auto, known.get-item.ensures.value, known.in_err-item.is, get_elem?-eq-none, value-of)
+    grind (auto, known.get-item.ensures.value, known.in_err-item.is, get_elem?-eq-none)
 
 -- ---- The edits
 
@@ -281,9 +281,9 @@ list-impl-Replica-List-T-insert-returns-clause-outcome g known =
     let time : known.in-Some.field-0 ≡ suc (clock state) =
       grind (auto, known.checked_add-time.ensures.value, known.in-Some.is, known.clock.ensures.value) in
     let items : known.deref.result.now ≡ shown state =
-      grind (auto, known.deref.ensures.value, known.items-items.ensures.value) in
+      grind (auto, known.deref.ensures.value, known.placed-items.ensures.value) in
     let fits : index ≤ length (entries state) =
-      grind (auto, map-length, known.if-len-index.is, known.len.ensures.value, known.items-items.ensures.value) in
+      grind (auto, map-length, known.if-len-index.is, known.len.ensures.value, known.placed-items.ensures.value) in
     let place : known.new_place-place.result ≡ new_place (suc (clock state)) site index (shown state) state.seats =
       known.new_place-place.ensures.value
         ∙ (λ i. new_place (time i) site index (items i) (sym known.fields_of-self-state.is i).seats) in
@@ -300,7 +300,7 @@ list-impl-Replica-List-T-insert-returns-clause-outcome g known =
       (λ it. Inserts g.T-Ord.cmp it.0 index value it.1 it.2 it.3)
       (λ i. (ap (λ it. it.id) known.fields_of-self.is i, ap (λ it. it.state) known.fields_of-self.is i, change_is i,
         (ap (λ it. it.state) known.end-self ∙ known.merge.ensures.joins ∙ ap (list.joined g.T-Ord.cmp state) change_is) i))
-      (inserts g.T-Ord.total g.T-Element.exact site index value state known.items-items.ensures.is_valid fits)
+      (inserts g.T-Ord.total g.T-Element.exact site index value state known.placed-items.ensures.is_valid fits)
 
 pub list-impl-Replica-List-T-move_to-returns-clause-outcome {𝓁} :
     ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
@@ -315,28 +315,29 @@ list-impl-Replica-List-T-move_to-returns-clause-outcome g known =
     let time : known.in-Some.field-0 ≡ suc (clock state) =
       grind (auto, known.checked_add-time.ensures.value, known.in-Some.is, known.clock.ensures.value) in
     let at : get_elem? (shown state) from ≡ some item =
-      ap (λ it. get_elem? it from) (sym known.items-items.ensures.value) ∙ known.remove-id.ensures.value in
+      ap (λ it. get_elem? it from) (sym known.placed-items.ensures.value) ∙ known.remove-id.ensures.value in
     let left : known.deref.result.now ≡ list.without from (shown state) =
-      grind (auto, known.deref.ensures.value, known.remove-id.ensures.rest, known.items-items.ensures.value, unary_clauses) in
+      grind (auto, known.deref.ensures.value, known.remove-id.ensures.rest, known.placed-items.ensures.value, unary_clauses) in
     let fits : to ≤ length (list.without from (entries state)) =
       let from_fits : from < length (entries state) =
-        grind (auto, map-length, known.if-len-from.is, known.len.ensures.value, known.items-items.ensures.value) in
+        grind (auto, map-length, known.if-len-from.is, known.len.ensures.value, known.placed-items.ensures.value) in
       let to_fits : to < length (entries state) =
         grind (auto, map-length, known.if-len-to.is, known.len-else-len-from.ensures.value,
-          known.items-items.ensures.value) in
+          known.placed-items.ensures.value) in
       grind (lengths, from_fits, to_fits) in
     let place : known.new_place-place.result
           ≡ new_place (suc (clock state)) site to (list.without from (shown state)) state.seats =
       known.new_place-place.ensures.value
         ∙ (λ i. new_place (time i) site to (left i) (sym known.fields_of-self-state.is i).seats) in
-    let id : known.fields_of-value.id ≡ item.1.0 = ap (λ it. it.1.0) (sym known.fields_of-value.is) in
+    let id : known.fields_of-value-item.id ≡ item.1.0 =
+      ap (λ it. it.0) (sym known.fields_of-value-item.is) ∙ ap (λ it. it.1.0) (sym known.fields_of-value.is) in
     edited (list.moved from to) (ap (λ it. it.state) known.fields_of-self.is)
       (λ i. record {
         items = known.new.ensures.value i;
         seats = (known.one.ensures.value ∙ (λ i. [ (place i, record { time = time i; item = id i }) ])) i;
       })
       (ap (λ it. it.state) known.end-self ∙ known.merge.ensures.joins)
-      (moves g.T-Ord.total g.T-Element.exact state known.items-items.ensures.is_valid from item.0 item.1.0 item.1.1 at site to
+      (moves g.T-Ord.total g.T-Element.exact state known.placed-items.ensures.is_valid from item.0 item.1.0 item.1.1 at site to
         fits)
 
 pub list-impl-Replica-List-T-set-returns-clause-outcome {𝓁} :

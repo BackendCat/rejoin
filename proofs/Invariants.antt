@@ -10,7 +10,7 @@ from Rattle.rejoin.crate.given use
     stored-impl-Pack-for-BTreeMap-K-V-unpack-given, stored-impl-Pack-for-BTreeSet-T-pack-given,
     stored-impl-Pack-for-BTreeSet-T-unpack-given, stored-impl-Pack-for-Vec-T-pack-given,
     stored-impl-Pack-for-Vec-T-unpack-given, place-impl-Ord-for-Place-cmp-given,
-    place-impl-Place-is_right_of-given, list-impl-List-T-items-given, list-impl-List-T-index_of-given,
+    place-impl-Place-is_right_of-given, list-impl-List-T-items-given, list-impl-List-T-placed-given, list-impl-List-T-index_of-given,
     list-impl-List-T-clock-given, list-latest_seats-given, list-first_after-given, list-keep_greatest-given
 from Rattle.rejoin.crate.proofs.Sets use run_of, unkeyed
 from Rattle.rejoin.specs.Counts use joined, total, valid
@@ -228,9 +228,18 @@ stored-impl-Pack-for-BTreeSet-T-unpack g = record {
 
 abbrev pub list-impl-List-T-items {𝓁} :
     ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
-    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄
+    → (g : _)
     → list-impl-List-T-items-given {𝓁, _} g
 list-impl-List-T-items g = record {
+  loop-placed = λ now. now.items ++ map (λ it. it.1) now.placed-iterator ≡ list.entries now.self.now;
+}
+
+abbrev pub list-impl-List-T-placed {𝓁} :
+    ⦃map_reads : collections-btree_map-BTreeMap-read-Hidden {𝓁}⦄
+    ⦃map_keeps : collections-btree_map-BTreeMap-kept_invariants-Hidden {𝓁}⦄ (g : _)
+    → list-impl-List-T-placed-given {𝓁, _} g
+list-impl-List-T-placed g = record {
   loop-place = λ now.
       (now.shown ++ list.gathered (list.held now.self.now) now.place-iterator.left ≡ list.shown now.self.now)
       × IsExact now.place-iterator;
@@ -242,7 +251,7 @@ abbrev pub list-impl-List-T-index_of {𝓁} :
     → list-impl-List-T-index_of-given {𝓁, _} g
 list-impl-List-T-index_of g = record {
   loop-index = λ now.
-      shifted now.index (list.index_of now.id (map (λ it. it.1) (drop now.index now.items)))
+      shifted now.index (list.index_of now.id (drop now.index now.items))
       ≡ list.index_of now.id (list.entries now.self.now);
 }
 

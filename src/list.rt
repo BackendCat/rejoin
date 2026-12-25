@@ -59,12 +59,22 @@ impl<T> Model for List<T> {
 pub struct Item<'a, T> {
     pub id: Dot,
     pub value: &'a T,
-    place: &'a Place,
 }
 
 impl<'a, T> Model for Item<'a, T> {
+    ghost Value = { specs.or_set.Dot × T };
+    ghost Item = { λ id value. (id, value.now) };
+}
+
+#[derive(Drop)]
+struct Placed<'a, T> {
+    place: &'a Place,
+    item: Item<'a, T>,
+}
+
+impl<'a, T> Model for Placed<'a, T> {
     ghost Value = { specs.place.Place × (specs.or_set.Dot × T) };
-    ghost Item = { λ id value place. (place.now, (id, value.now)) };
+    ghost Placed = { λ place item. (place.now, item) };
 }
 
 /// Why a list wasn't edited. It is as it was.
@@ -90,6 +100,16 @@ impl<T: Element + Drop> List<T> {
 
     /// The whole list, in order. The other readers each make this first, so to show a list, ask for it once.
     pub fn items(&self) -> Vec<Item<'_, T>>
+        ensures { result ≡ specs.list.entries self.now }
+    {
+        let mut items = Vec::new();
+        for placed in self.placed() {
+            items.push(placed.item);
+        }
+        items
+    }
+
+    fn placed(&self) -> Vec<Placed<'_, T>>
         ensures { result ≡ specs.list.shown self.now }
         ensures is_valid { specs.list.valid self.now }
     {
@@ -101,7 +121,7 @@ impl<T: Element + Drop> List<T> {
                 && *at == place
                 && let Some(Slot::Kept(written)) = self.items.get(&seat.item)
             {
-                shown.push(Item { id: seat.item, value: &written.value, place });
+                shown.push(Placed { place, item: Item { id: seat.item, value: &written.value } });
             }
         }
         shown
@@ -115,7 +135,8 @@ impl<T: Element + Drop> List<T> {
 
     pub fn get(&self, index: usize) -> Option<&T>
         ensures {
-            elim result [ Some value ↦ Some value.now | None ↦ None ] ≡ specs.list.value_at index (specs.list.entries self.now)
+            elim result [ Some value ↦ Some value.now | None ↦ None ]
+            ≡ specs.list.value_at index (specs.list.entries self.now)
         }
     {
         let items = self.items();
@@ -187,7 +208,7 @@ impl<T: Element + Drop> Replica<List<T>> {
         }
         ensures id { self.new.id ≡ self.old.id }
     {
-        let items = self.state.items();
+        let items = self.state.placed();
         if items.len() < index {
             return Err(EditError::OutOfRange);
         }
@@ -241,12 +262,12 @@ impl<T: Element + Drop> Replica<List<T>> {
         }
         ensures id { self.new.id ≡ self.old.id }
     {
-        let mut items = self.state.items();
+        let mut items = self.state.placed();
         if items.len() <= from || items.len() <= to {
             return Err(EditError::OutOfRange);
         }
         let Some(time) = self.state.clock().checked_add(1) else { return Err(EditError::Overflow) };
-        let id = items.remove(from).id;
+        let id = items.remove(from).item.id;
         let place = new_place(time, self.id, to, &items, &self.state.seats);
         let change = List { items: BTreeMap::new(), seats: one(place, Seat { time, item: id }) };
         self.state.merge(&change);
@@ -349,7 +370,7 @@ fn latest_seats(seats: &BTreeMap<Place, Seat>) -> BTreeMap<Dot, (&Place, u64)>
 }
 
 /// A place for an item at `index` of what is shown. The seats that show nothing count as neighbours too.
-fn new_place<T: Drop>(time: u64, site: u64, index: usize, items: &[Item<'_, T>], seats: &BTreeMap<Place, Seat>) -> Place
+fn new_place<T: Drop>(time: u64, site: u64, index: usize, items: &[Placed<'_, T>], seats: &BTreeMap<Place, Seat>) -> Place
     requires { index ≤ length items.now }
     ensures { result ≡ specs.list.new_place time site index items.now seats.now }
 {
@@ -369,7 +390,10 @@ fn first_after<'a>(low: Option<&Place>, seats: &'a BTreeMap<Place, Seat>) -> Opt
 }
 
 /// Keeps the greater of two values that both maps have of a key, and all that only one of them has.
-fn keep_greatest<K: Ord + Clone + ExactClone + Drop, V: Ord + Clone + ExactClone + Drop>(ours: &mut BTreeMap<K, V>, theirs: &BTreeMap<K, V>)
+fn keep_greatest<K: Ord + Clone + ExactClone + Drop, V: Ord + Clone + ExactClone + Drop>(
+    ours: &mut BTreeMap<K, V>,
+    theirs: &BTreeMap<K, V>,
+)
     ensures { ours.new ≡ specs.greatest.joined K-Ord.cmp V-Ord.cmp ours.old theirs.now }
     ensures ascends {
         Ascends K-Ord.cmp ours.old × Ascends K-Ord.cmp theirs.now × Ascends K-Ord.cmp ours.new
