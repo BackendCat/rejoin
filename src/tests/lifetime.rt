@@ -1,0 +1,180 @@
+//! What can go wrong between the calls: old messages, old files, repeated edits. Each test is a short history that a program could
+//! have, and most show a loss that the library can't prevent. `docs/guarantees.md` says what a program does to avoid it.
+
+use super::{listing, values};
+use crate::{List, LwwMap, Merge, OrSet, Replica, Stored};
+
+#[test]
+fn agreement_does_not_retire_old_messages() {
+    let mut a = listing(7, "");
+    let Ok(insert) = a.insert(0, 'a') else { panic!() };
+    let mut b = Replica::claim(8, insert.clone());
+    let Ok(delete) = a.remove(0) else { panic!() };
+    b.merge(&delete);
+    assert!(a.state() == b.state() && a.state().len() == 0);
+
+    let mut rebuilt = listing(7, "b");
+    rebuilt.merge(&delete);
+    assert!(rebuilt.state().len() == 0);
+    let mut fresh = listing(9, "");
+    fresh.merge(&insert);
+    assert!(values(fresh.state()) == "a");
+
+    // A program that has to start afresh numbers its documents, and merges only messages with the number of the new one.
+    let mut next = listing(9, "b");
+    for (generation, bytes) in [(1, delete.to_bytes()), (1, insert.to_bytes()), (1, b.state().to_bytes()),
+                                (2, listing(10, "c").state().to_bytes())] {
+        if generation == 2 {
+            next.merge(&List::<char>::from_bytes(&bytes).unwrap());
+        }
+    }
+    assert!(next.state().len() == 2 && next.state().index_of(insert.id_at(0).unwrap()).is_none());
+
+    // The list that was not rebuilt knows the old item, so neither message changes it.
+    assert!(a.insert(0, 'b').is_ok());
+    a.merge(&delete);
+    a.merge(&insert);
+    assert!(values(a.state()) == "b");
+}
+
+#[test]
+fn a_clock_is_not_a_receipt() {
+    let mut a = listing(1, "ab");
+    let mut b = a.state().clone();
+    let Ok(first) = a.remove(0) else { panic!() };
+    let Ok(second) = a.remove(0) else { panic!() };
+    assert!(a.state().newest() == b.newest());
+    b.merge(&second);
+    assert!(b.newest() == first.newest() && values(&b) == "a");
+    b.merge(&first);
+    assert!(b == *a.state());
+}
+
+#[test]
+fn two_valid_parts_can_invent_a_removal() {
+    let mut a = Replica::claim(1, OrSet::new());
+    assert!(a.add(1u8).is_ok());
+    let stale = a.state().entries().clone();
+    assert!(a.add(2).is_ok());
+    let Some(mixed) = OrSet::from_parts(stale, a.state().context().clone()) else { panic!() };
+    let mut good = a.state().clone();
+    good.merge(&mixed);
+    good.merge(a.state());
+    assert!(good.contains(&1) && !good.contains(&2));
+}
+
+type Map = LwwMap<u8, u8>;
+
+#[test]
+fn save_even_an_invisible_receive() {
+    let mut a = Replica::claim(1, Map::new());
+    let Ok(late) = a.set(1, 8, 10) else { panic!() };
+    let Ok(delete) = a.remove(1, 11) else { panic!() };
+    let mut b = Map::new();
+    let backup = b.to_bytes();
+    assert!(b.changed_by(&delete).is_empty());
+    b.merge(&delete);
+    let commit = b.to_bytes();
+    let mut restored = Replica::claim(3, Map::from_bytes(&backup).unwrap());
+    restored.merge(&late);
+    assert!(restored.state().get(&1) == Some(&8));
+    let mut repaired = Map::from_bytes(&backup).unwrap();
+    repaired.merge(&delete);
+    assert!(repaired.to_bytes() == commit);
+    repaired.merge(&late);
+    assert!(repaired.get(&1).is_none());
+}
+
+#[test]
+fn refusal_and_an_unknown_save_need_different_retries() {
+    let mut a = listing(1, "ab");
+    let before = a.state().to_bytes();
+    let Ok(change) = a.remove(0) else { panic!() };
+    let packet = change.to_bytes();
+    assert!(List::<char>::from_bytes(&packet[..packet.len() - 1]).is_none());
+    // After a failed save, the file can be the old or the new one. Merging the change again is right for both.
+    for disk in [before, a.state().to_bytes()] {
+        let mut reopened = Replica::claim(2, List::<char>::from_bytes(&disk).unwrap());
+        reopened.merge(&change);
+        reopened.merge(&change);
+        assert!(values(reopened.state()) == "b");
+        // Calling `remove(0)` again is another edit, and deletes the next item.
+        assert!(reopened.remove(0).is_ok() && reopened.state().len() == 0);
+    }
+}
+
+#[test]
+fn resolve_a_selection_again_after_a_merge() {
+    let mut a = listing(1, "ab");
+    let selected = a.state().id_at(0).unwrap();
+    let mut b = Replica::claim(2, a.state().clone());
+    assert!(b.insert(0, 'x').is_ok());
+    a.merge(b.state());
+    assert!(a.state().id_at(0) != Some(selected));
+    let at = a.state().index_of(selected).unwrap();
+    assert!(a.remove(at).is_ok() && values(a.state()) == "xb");
+    assert!(a.state().index_of(selected).is_none());
+}
+
+#[test]
+fn a_later_human_edit_can_lose() {
+    let mut a = Replica::claim(1, Map::new());
+    let mut b = Replica::claim(2, Map::new());
+    assert!(a.set(1, 8, 1000000).is_ok());
+    assert!(b.set(1, 9, 200).is_ok());
+    b.merge(a.state());
+    assert!(b.state().get(&1) == Some(&8));
+    assert!(b.set(1, 8, 1).is_ok());
+    assert!(b.state().newest_time() == Some(1000001));
+    assert!(a.state().changed_by(b.state()).is_empty());
+}
+
+#[test]
+fn even_an_empty_page_can_exceed_the_repair_budget() {
+    let mut a = listing(1, "");
+    let limit = a.state().to_bytes().len() + 34;
+    for i in 0..2 {
+        assert!(a.insert(0, 'a').is_ok() && a.remove(0).is_ok());
+        let bytes = a.state().to_bytes();
+        assert!(a.state().len() == 0 && (bytes.len() <= limit) == (i == 0));
+        assert!(List::<char>::from_bytes(&bytes).unwrap() == *a.state());
+    }
+}
+
+#[test]
+fn a_valid_checkpoint_can_belong_to_another_document() {
+    let mut notes = Replica::claim(1, Map::new());
+    assert!(notes.set(1, 8, 10).is_ok());
+    let mut other = Replica::claim(2, Map::new());
+    assert!(other.set(1, 9, 11).is_ok());
+    let bytes = other.state().to_bytes();
+    notes.merge(&Map::from_bytes(&bytes).unwrap());
+    assert!(notes.state().get(&1) == Some(&9));
+}
+
+#[test]
+fn keep_the_reader_for_pending_work_too() {
+    // The state was saved before the last edit, whose change waits in a queue. `None` stands for a queue that can't be read any
+    // more, say since its key is gone. The old state alone would open without a word about the missing edit.
+    let mut a = listing(1, "a");
+    let archive = a.state().to_bytes();
+    let Ok(edit) = a.insert(1, 'b') else { panic!() };
+    let pending = edit.to_bytes();
+    let recover = |queue: Option<&[u8]>| -> Option<List<char>> {
+        let mut page = List::<char>::from_bytes(&archive)?;
+        page.merge(&List::<char>::from_bytes(queue?)?);
+        Some(page)
+    };
+    assert!(recover(None).is_none());
+    assert!(recover(Some(&pending)).unwrap() == *a.state());
+}
+
+#[test]
+fn the_format_number_does_not_identify_the_value_type() {
+    let mut a = Replica::claim(1, LwwMap::new());
+    assert!(a.set(1u8, u64::MAX, 10).is_ok());
+    let bytes = a.state().to_bytes();
+    let signed = LwwMap::<u8, i64>::from_bytes(&bytes).unwrap();
+    assert!(signed.get(&1) == Some(&-1i64));
+    assert!(signed.to_bytes() == bytes);
+}
