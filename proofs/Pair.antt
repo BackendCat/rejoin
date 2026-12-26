@@ -1,0 +1,37 @@
+from Prim.Native.Nat use ℕ, ◌≤◌
+from RattleGenerated.Prelude use ThisTarget
+mod Pair ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.rejoin.crate.needs use pair-parts-returns-clause-accepts-goal, pair-parts-returns-clause-back-goal
+from RattleOwnership.References use RefValue
+from native.List use drop, drop_left, length, length-append, length-take_of_le, take, take-append-drop, take_left
+from std.List use List, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+abbrev Slices : Type 0
+Slices = Option (RefValue (List ℕ) × RefValue (List ℕ))
+
+abbrev Split : ℕ → List ℕ → Slices → Type 0
+Split n xs = Gets (n ≤ length xs) (λ it. (it.0.now ≡ take n xs) × (it.1.now ≡ drop n xs))
+
+accepts : (n : ℕ) (xs : List ℕ) (parts : Slices) → Split n xs parts →
+    elim parts [ some it ↦ (length it.0.now ≡ n) × (xs ≡ it.0.now ++ it.1.now) | none ↦ Unit {0} ]
+accepts n xs none _ = tt
+accepts n xs (some it) (bound, (left, right)) =
+    (ap length left ∙ length-take_of_le n xs bound,
+     sym ((λ i. left i ++ right i) ∙ take-append-drop n xs))
+
+back : (n : ℕ) (xs : List ℕ) (parts : Slices) → Split n xs parts →
+    (a b : List ℕ) → length a ≡ n → xs ≡ a ++ b →
+    elim parts [ some it ↦ (it.0.now ≡ a) × (it.1.now ≡ b) | none ↦ ⊥ ]
+back n xs none short a b size bytes = short (grind (length-append a b))
+back n xs (some it) (_, (left, right)) a b size bytes =
+    (left ∙ (λ i. take (sym size i) (bytes i)) ∙ take_left a b,
+     right ∙ (λ i. drop (sym size i) (bytes i)) ∙ drop_left a b)
+
+pub pair-parts-returns-clause-accepts {𝓁} : pair-parts-returns-clause-accepts-goal {𝓁}
+pair-parts-returns-clause-accepts k = accepts _ _ _ k.split_at_checked.ensures.value
+
+pub pair-parts-returns-clause-back {𝓁} : pair-parts-returns-clause-back-goal {𝓁}
+pair-parts-returns-clause-back k = back _ _ _ k.split_at_checked.ensures.value

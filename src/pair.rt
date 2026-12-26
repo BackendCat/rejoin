@@ -1,0 +1,60 @@
+//! The left length lets each Stored reader check its entire slice, including in nested pairs.
+
+use crate::{Merge, Pack, Stored};
+use std::vec::Vec;
+
+ghost { from std.List use List };
+
+impl<A: Merge, B: Merge> Merge for (A, B) {
+    ghost valid = { specs.pair.both A-Merge.valid B-Merge.valid };
+    ghost join = { specs.pair.joined A-Merge.join B-Merge.join };
+
+    fn merge(&mut self, other: &Self) {
+        self.0.merge(&other.0);
+        self.1.merge(&other.1);
+    }
+}
+
+impl<A: Stored + Drop, B: Stored + Drop> Stored for (A, B) {
+    ghost fits = { specs.pair.fits A-Stored.fits B-Stored.fits A-Stored.bytes };
+    ghost bytes = { specs.pair.bytes A-Stored.bytes B-Stored.bytes };
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let left = self.0.to_bytes();
+        let mut out = Vec::new();
+        out.push(9);
+        (left.len() as u64).pack(&mut out);
+        out.extend_from_copies(&left);
+        out.extend_from_copies(&self.1.to_bytes());
+        out
+    }
+
+    fn from_bytes(from: &[u8]) -> Option<Self> {
+        let (tag, rest) = from.split_first()?;
+        if *tag != 9 {
+            return None;
+        }
+
+        let (size, rest) = u64::unpack(rest)?;
+        let (left, right) = parts(rest, size)?;
+        let a = A::from_bytes(left)?;
+        let b = B::from_bytes(right)?;
+        Some((a, b))
+    }
+}
+
+
+fn parts(rest: &[u8], size: u64) -> Option<(&[u8], &[u8])>
+    ensures accepts {
+        elim result [
+            | Some it ↦ (length it.0.now ≡ size) × (rest.now ≡ it.0.now ++ it.1.now)
+            | None ↦ ⊤
+        ]
+    }
+    ensures back {
+        (a b : List ℕ) → length a ≡ size → rest.now ≡ a ++ b →
+        elim result [ Some it ↦ (it.0.now ≡ a) × (it.1.now ≡ b) | None ↦ ⊥ ]
+    }
+{
+    rest.split_at_checked(size as usize)
+}

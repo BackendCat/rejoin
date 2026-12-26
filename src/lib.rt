@@ -10,6 +10,7 @@ mod list;
 mod lww_map;
 mod merge;
 mod or_set;
+mod pair;
 mod place;
 mod register;
 mod replica;
