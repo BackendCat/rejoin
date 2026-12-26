@@ -8,17 +8,44 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
+# Unique tag groups protect pending runs as well as the active one.
 concurrency:
-  group: proved-${{ github.ref }}
-  cancel-in-progress: true
+  group: proved-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
+  history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      green: ${{ steps.previous.outputs.green }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check the exact commit and workflow
+        id: previous
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/green.py
+
+  faults:
+    needs: history
+    if: github.ref_type != 'tag' && !needs.history.outputs.green
+    uses: ./.github/workflows/faults.yml
+
   proved:
+    needs: history
+    if: "!needs.history.outputs.green"
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: BackendCat/rattle-prebuilt@9bde8fad45121c3e5e35e1cc96818e9d8195668a # v1
         with:
@@ -28,19 +55,14 @@ jobs:
       - name: Free disk
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
 
-      - name: Changed stand-ins are refused
-        run: tests/refused/stand_ins.sh
-
       - name: Proved build
         run: bazel build --jobs=4 --local_resources=memory=12288 //:rejoin //examples/... //tests/states
 
+      - name: Preserve both journals on repair
+        run: python3 tests/repair.py bazel-bin/examples/notes/notes
+
       - name: Tests
         run: bazel test --jobs=4 --local_resources=memory=12288 //:test
-
-      - name: Broken code is refused by the proved build
-        env:
-          RATTLE_BUILD: bazel build --noshow_progress --jobs=4 --local_resources=memory=12288
-        run: tests/refused/code.sh
 
       - name: Disk and memory
         if: always()
