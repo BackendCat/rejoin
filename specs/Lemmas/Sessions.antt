@@ -161,13 +161,19 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
   received w local (_ ∷ rest) i (inr later) d here =
       in-front laws (exchange w local rest).seen (received w local rest i later d here)
 
+  pub all-seen : {r : Writers} {w : World A} → Calls valid join edit base r w
+      → (j : ℕ) (ids : List ℕ) → ((i : ℕ) → Active i r → Among i ids)
+      → (e : ℕ × A × A) → Among e w.made → Among e.2 (exchange w (w.disk j) ids).seen
+  all-seen {w = w} past j ids all e is =
+      let (i, live, here) = source past e is in
+      received w (w.disk j) ids i (all i live) e.2 here
+
   pub merged-all : {r : Writers} {w : World A} → Calls valid join edit base r w
       → (j : ℕ) (ids : List ℕ) → ((i : ℕ) → Active i r → Among i ids)
       → (e : ℕ × A × A) → Among e w.made
       → let end = (exchange w (w.disk j) ids).state in join e.2 end ≡ end
   merged-all {w = w} past j ids all e is =
-      let (i, live, here) = source past e is in
-      (seen-below laws (gathered past j ids) e.2 (received w (w.disk j) ids i (all i live) e.2 here)).1
+      (seen-below laws (gathered past j ids) e.2 (all-seen past j ids all e is)).1
 
 mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
     {edit : ℕ → A → A → Type 0} {base : A} {r : Writers} {w : World A}

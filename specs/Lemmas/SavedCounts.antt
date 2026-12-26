@@ -1,0 +1,51 @@
+-- At a receiver that has merged all contributions, remove the
+-- delivery test from the accounting theorem. Count once per event,
+-- even if two events had the same amount or crossed several crashes.
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.rejoin.specs.Counts use Counts, count_of, joined, total, valid
+from Rattle.rejoin.specs.History use World
+from Rattle.rejoin.specs.Lemmas.CounterHistory use Edit, SignedEdit, start
+from Rattle.rejoin.specs.Lemmas.Counts use laws
+from Rattle.rejoin.specs.Lemmas.History use Log
+use Rattle.rejoin.specs.Lemmas.PnCounter as pn
+from Rattle.rejoin.specs.Lemmas.Sessions use history
+from Rattle.rejoin.specs.Lemmas.Sums use credited, signed-value, value
+from Rattle.rejoin.specs.Lemmas.Totals use gain, member
+use Rattle.rejoin.specs.PnCounter as signed
+from Rattle.rejoin.specs.Semilattice use Among
+from Rattle.rejoin.specs.Sessions use Calls, Writers
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  abbrev pub All : List A → Log {A = A} → Type 0
+  All seen log = (e : ℕ × A × A) → Among e log → Among e.2 seen
+
+  mod _ (component : A → Counts) where
+    abbrev read : ℕ → A → ℕ
+    read i a = count_of i (component a)
+
+    abbrev pub saved : Log {A = A} → ℕ
+    saved [] = 0
+    saved (e ∷ log) = gain (read e.0) e + saved log
+
+    all-count : (seen : List A) (log : Log {A = A}) → All seen log → credited component seen log ≡ saved log
+    all-count seen [] _ = refl
+    all-count seen (e ∷ log) all =
+        grind only (member (read e.0) seen e.2 (all e (inl refl)),
+                    all-count seen log (λ f is. all f (inr is)))
+
+pub unsigned : {r : Writers} {w : World Counts} → Calls valid joined Edit [] r w → (j : ℕ)
+    → All (w.disk j).seen w.made → total (w.disk j).state ≡ saved (λ x. x) w.made
+unsigned {w = w} past j all =
+    value (history laws tt past) j ∙ all-count (λ x. x) (w.disk j).seen w.made all
+
+pub both : {r : Writers} {w : World signed.State} → Calls signed.valid signed.joined SignedEdit start r w
+    → (j : ℕ) → All (w.disk j).seen w.made
+    → (total (w.disk j).state.added ≡ saved (λ x. x.added) w.made)
+      × (total (w.disk j).state.taken ≡ saved (λ x. x.taken) w.made)
+both {w = w} past j all =
+    let (up, down) = signed-value (history pn.laws (tt, tt) past) j in
+    (up ∙ all-count (λ x. x.added) (w.disk j).seen w.made all,
+     down ∙ all-count (λ x. x.taken) (w.disk j).seen w.made all)

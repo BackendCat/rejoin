@@ -157,7 +157,7 @@ mod _ {A : Type 0} (read : A → ℕ) where
   upper (x ∷ xs) n all =
       omega only (all x (inl refl), upper xs n λ y is. all y (inr is))
 
-  member : (xs : List A) (x : A) → Among x xs → read x ≤ highest read xs
+  pub member : (xs : List A) (x : A) → Among x xs → read x ≤ highest read xs
   member [] _ is = absurd is
   member (_ ∷ _) _ (inl is) = omega only (ap read is)
   member (_ ∷ xs) x (inr is) = omega only (member xs x is)
