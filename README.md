@@ -71,10 +71,11 @@ steps: 12 and 12
 
 ## Install
 
-Start in an empty directory on Linux. You need an x86-64-v3 processor, Bash, Git, GCC, Python 3, curl, GNU tar, zstd, [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, and Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`. These lines fetch it [already built](https://github.com/BackendCat/rattle-prebuilt), unofficially, and run the example:
+Start in an empty directory on x86-64-v3 Linux. You need Bash, Git, GCC, Python 3, curl, GNU tar, zstd, [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, and Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`. These lines fetch it [already built](https://github.com/BackendCat/rattle-prebuilt), unofficially, and run the example:
 
 ```sh
-curl -fL https://github.com/BackendCat/rejoin/archive/refs/tags/v1.0.0.tar.gz | tar -xz &&
+command -v bazel >/dev/null &&
+  curl -fL https://github.com/BackendCat/rejoin/archive/refs/tags/v1.0.0.tar.gz | tar -xz &&
   cd ./rejoin-1.0.0 && mkdir -p .cache/upstream &&
   curl -fL https://github.com/BackendCat/rattle-prebuilt/releases/download/rattle-3237c1496/rattle-3237c1496-linux-x86_64.tar.zst |
   tar --zstd -xC .cache/upstream &&
