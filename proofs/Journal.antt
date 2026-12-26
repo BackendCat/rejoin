@@ -12,7 +12,7 @@ from Rattle.rejoin.crate.needs use
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements
 from Rattle.rejoin.crate.needs use
     journal-changes-same-loop-i-preserved-goal, journal-changes-write-loop-i-preserved-goal, journal-changes-write-returns-goal, journal-changes-next-returns-then-at-eq18446744073709551615-clause-back-goal,
-    journal-parts-returns-in_err-chain-goal, journal-parts-returns-in_err-offset-goal, journal-parts-returns-goal,
+    journal-parts-returns-in_err-chain-clause-back-goal, journal-parts-returns-in_err-offset-clause-back-goal, journal-parts-returns-clause-back-goal,
     journal-changes-next-returns-in_err-at-clause-back-goal
 from Rattle.rejoin.crate.proofs.Stored use Gives
 from Rattle.rejoin.specs.Integrity use DamagedAt
@@ -98,15 +98,15 @@ ends offset chain changes body covered sum is (front_is, end_is) =
     let cut = front (length body - 8) (content offset changes) (little_endian 8 chain) (sym size) in
     (front_is ∙ ap (take (length body - 8)) is ∙ cut.0, end_is ∙ ap (drop (length body - 8)) is ∙ cut.1)
 
-pub journal-parts-returns-in_err-chain {𝓁} : journal-parts-returns-in_err-chain-goal {𝓁}
-journal-parts-returns-in_err-chain k offset chain changes _ fits is =
+pub journal-parts-returns-in_err-chain-clause-back {𝓁} : journal-parts-returns-in_err-chain-clause-back-goal {𝓁}
+journal-parts-returns-in_err-chain-clause-back k offset chain changes _ fits is =
     let split : Ends k.args.body.now k.in_ok-data.field-0.0.now k.in_ok-data.field-0.1.now =
       grind (k.split_at_checked-data.ensures.value, k.in_ok-data.is, k.checked_sub.ensures.value, k.in_ok-checked_sub.is, k.len.ensures.value) in
     subst (Gives chain []) k.in_err-chain.is
       (k.unpack-chain.ensures.back chain [] fits (ends offset chain changes _ _ _ is split).1)
 
-pub journal-parts-returns-in_err-offset {𝓁} : journal-parts-returns-in_err-offset-goal {𝓁}
-journal-parts-returns-in_err-offset k offset chain changes fit fits is =
+pub journal-parts-returns-in_err-offset-clause-back {𝓁} : journal-parts-returns-in_err-offset-clause-back-goal {𝓁}
+journal-parts-returns-in_err-offset-clause-back k offset chain changes fit fits is =
     let split : Ends k.args.body.now k.in_ok-data.field-0.0.now k.in_ok-data.field-0.1.now =
       grind (k.split_at_checked-data.ensures.value, k.in_ok-data.is, k.checked_sub.ensures.value, k.in_ok-checked_sub.is, k.len.ensures.value) in
     let covers = (ends offset chain changes _ _ _ is split).0 in
@@ -114,8 +114,8 @@ journal-parts-returns-in_err-offset k offset chain changes fit fits is =
       grind (k.split_first-tag.ensures.value, k.in_ok-tag.is, covers) in
     subst (Gives offset changes) k.in_err-offset.is (k.unpack-offset.ensures.back offset changes fit rest)
 
-pub journal-parts-returns {𝓁} : journal-parts-returns-goal {𝓁}
-journal-parts-returns k offset chain changes fit fits is =
+pub journal-parts-returns-clause-back {𝓁} : journal-parts-returns-clause-back-goal {𝓁}
+journal-parts-returns-clause-back k offset chain changes fit fits is =
     let split : Ends k.args.body.now k.in_ok-data.field-0.0.now k.in_ok-data.field-0.1.now =
       grind (k.split_at_checked-data.ensures.value, k.in_ok-data.is, k.checked_sub.ensures.value, k.in_ok-checked_sub.is, k.len.ensures.value) in
     let (covers, last) = ends offset chain changes _ _ _ is split in

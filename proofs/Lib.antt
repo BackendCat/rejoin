@@ -17,6 +17,7 @@ pub mod Stored
 pub mod Document
 pub mod Pair
 pub mod Journal
+pub mod Replay
 pub mod StoredMaps
 pub mod StoredStates
 

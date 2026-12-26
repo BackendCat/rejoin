@@ -397,8 +397,10 @@ journal-checksum = record {
 -- Whatever the commands from the start put out is what they have put out until now, and what the rest of them does.
 abbrev pub journal-changes-apply {𝓁} : journal-changes-apply-given {𝓁, _}
 journal-changes-apply = record {
-  loop-rest = λ now. (new : List ℕ) → Patch now.old.now 0 now.raw.now new →
-      (more : List ℕ) × (new ≡ now.out ++ more) × Patch now.old.now now.from now.rest.now more;
+  loop-rest = λ now. ((new : List ℕ) → Patch now.old.now 0 now.raw.now new →
+      (more : List ℕ) × (new ≡ now.out ++ more) × Patch now.old.now now.from now.rest.now more)
+      × ((more : List ℕ) → Patch now.old.now now.from now.rest.now more →
+          Patch now.old.now 0 now.raw.now (now.out ++ more));
   loop-rest-measure = λ now. length now.rest;
 }
 

@@ -176,6 +176,7 @@ impl Journal {
     }
 
     fn apply(&self, body: &[u8]) -> Option<Self>
+        ensures sound { (after : _) → result ≡ Some after → specs.journal.Step self.now body.now after }
         ensures integrity { specs.integrity.Wrong self.now body.now → result ≡ None }
         ensures value { (after : specs.journal.State) → specs.journal.Step self.now body.now after → result ≡ Some after }
     {
@@ -191,7 +192,11 @@ impl Journal {
 
 /// What the checksum of a frame covers, and then the offset and the changes in it, and the checksum.
 fn parts(body: &[u8]) -> Option<(&[u8], u64, &[u8], u64)>
-    ensures {
+    ensures sound {
+        (it : _) → result ≡ Some it →
+        (it.0.now ≡ specs.journal.content it.1 it.2.now) × (body.now ≡ it.0.now ++ little_endian 8 it.3)
+    }
+    ensures back {
         (offset chain : ℕ) (changes : List ℕ) → offset < 2 ^ 64 → chain < 2 ^ 64 →
         body.now ≡ specs.journal.content offset changes ++ little_endian 8 chain →
         elim result [

@@ -1,0 +1,92 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Replay ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.core.specs.Sequences.Slice use Gets
+use Rattle.rejoin.crate.needs as needs
+from Rattle.rejoin.crate.proofs.Stored use Takes
+from Rattle.rejoin.specs.Journal use Bytes, Patch, copy, copy_bytes, done, literal, literal_bytes
+from Rattle.rejoin.specs.Stored use pair_bytes, pair_fits
+from native.List use drop, length, length-append, length-drop, length-take_of_le, take, take-append-drop
+from RattleOwnership.References use RefValue
+from std.Option use Option
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+nil : (xs : Bytes) → length xs ≡ 0 → xs ≡ []
+nil [] _ = refl
+nil (_ ∷ _) zero = absurd (omega zero)
+
+pub journal-changes-apply-returns-clause-sound {𝓁} : needs.journal-changes-apply-returns-clause-sound-goal {𝓁}
+journal-changes-apply-returns-clause-sound k new is =
+    let empty = nil k.loop-rest.rest.now (grind (k.loop-rest-test.is, k.is_empty.ensures.value)) in
+    let end = subst (λ it. Patch k.args.old.now k.loop-rest.from it []) (sym empty) (done k.loop-rest.from) in
+    subst (Patch k.args.old.now 0 k.args.raw.now) (grind (is, append-nil k.loop-rest.out)) (k.loop-rest.invariant.1 [] end)
+
+abbrev pair : Bytes → Option ((ℕ × ℕ) × RefValue Bytes) → Type 0
+pair = Takes (pair_fits (λ n. n < 2 ^ 64) (λ n. n < 2 ^ 64)) (pair_bytes (little_endian 8) (little_endian 8))
+
+pub journal-changes-next-returns-then-at-eq18446744073709551615-clause-sound {𝓁} :
+    needs.journal-changes-next-returns-then-at-eq18446744073709551615-clause-sound-goal {𝓁}
+journal-changes-next-returns-then-at-eq18446744073709551615-clause-sound k it is new rest =
+    let read = subst (pair k.args.raw.now) k.in_ok-at.is k.unpack-at.ensures.accepts in
+    let cut = subst (Gets _ _) k.in_ok-piece.is k.split_at_checked-piece.ensures.value in
+    let n = k.in_ok-at.field-0.0.1 in
+    let tail = k.in_ok-at.field-0.1.now in
+    let size : length it.0.now ≡ n = grind (is, cut, length-take_of_le n tail cut.0) in
+    let head = little_endian 8 (2 ^ 64 - 1) ++ little_endian 8 (length it.0.now) in
+    let raw : k.args.raw.now ≡ literal_bytes it.0.now ++ it.2.now =
+      grind (read.1, is, cut, size, k.if-at-eq18446744073709551615.is, take-append-drop n tail,
+        append_assoc head it.0.now it.2.now) in
+    subst (λ bytes. Patch k.args.old.now k.args.from bytes (it.0.now ++ new)) (sym raw)
+      (literal k.args.from it.0.now (grind (size, k.if-count-eq0.is)) (grind (size, read.0))
+        (subst (λ at. Patch k.args.old.now at it.2.now new) (grind is) rest))
+
+pub journal-changes-next-returns-clause-sound {𝓁} : needs.journal-changes-next-returns-clause-sound-goal {𝓁}
+journal-changes-next-returns-clause-sound k it is new rest =
+    let read = subst (pair k.args.raw.now) k.in_ok-at.is k.unpack-at.ensures.accepts in
+    let tail = subst (Gets _ _) k.in_ok-tail.is k.split_at_checked-tail.ensures.value in
+    let cut = subst (Gets _ _) k.in_ok-piece-2.is k.split_at_checked-piece-2.ensures.value in
+    let at = k.in_ok-at.field-0.0.0 in
+    let n = k.in_ok-at.field-0.0.1 in
+    let old = k.args.old.now in
+    let inside : at + n ≤ length old = grind (tail, cut, length-drop at old) in
+    let fit : at + n < 2 ^ 64 - 1 = omega (inside, k.wide_words.address_space, k.ranges.old-length) in
+    let same : it.1 ≡ at + n = grind (is, k.checked_add.ensures.value, k.in_ok-checked_add.is) in
+    let part : it.0.now ≡ take n (drop at old) = grind (is, cut, tail) in
+    let raw : k.args.raw.now ≡ copy_bytes at n ++ it.2.now = grind (read.1, is) in
+    subst (λ bytes. Patch old k.args.from bytes (it.0.now ++ new)) (sym raw)
+      (subst (λ p. Patch old k.args.from (copy_bytes at n ++ it.2.now) (p ++ new)) (sym part)
+        (copy k.args.from at n k.if-at-from.is (grind k.if-count-eq0.is) inside fit
+          (subst (λ at. Patch old at it.2.now new) same rest)))
+
+pub journal-parts-returns-clause-sound {𝓁} : needs.journal-parts-returns-clause-sound-goal {𝓁}
+journal-parts-returns-clause-sound k it is =
+    let cut = subst (Gets _ _) k.in_ok-data.is k.split_at_checked-data.ensures.value in
+    let word = Takes (λ n. n < 2 ^ 64) (little_endian 8) in
+    let at = subst (word _) k.in_ok-offset.is k.unpack-offset.ensures.accepts in
+    let sum = subst (word _) k.in_ok-chain.is k.unpack-chain.ensures.accepts in
+    let n = k.in_ok-checked_sub.field-0 in
+    let body = k.args.body.now in
+    let end = nil k.in_ok-chain.field-0.1.now (grind (ap length sum.1, cut, length-drop n body,
+        k.len.ensures.value, k.checked_sub.ensures.value, k.in_ok-checked_sub.is)) in
+    elim k.if-tag-eq10.branch [
+      | inl way ↦ grind (way.value-is, way.if-tag-eq10.is, is, k.split_first-tag.ensures.value, k.in_ok-tag.is,
+          at.1, sum.1, end, cut, take-append-drop n body)
+      | inr way ↦ absurd (grind (way.value-is, is))
+    ]
+
+pub journal-impl-Journal-apply-returns-clause-sound {𝓁} : needs.journal-impl-Journal-apply-returns-clause-sound-goal {𝓁}
+journal-impl-Journal-apply-returns-clause-sound k after is =
+    let parts = k.parts-data.ensures.sound _ k.in_ok-data.is in
+    let patch = k.apply-file.ensures.sound _ k.in_ok-file.is in
+    (k.in_ok-data.field-0.2.now, grind (is, k.fields_of-self.is, with_elements, k.deref.ensures.value, patch),
+      grind (is, parts, k.fields_of-self.is, k.if-offset-bytes.is, k.checksum.ensures.value, k.if-checksum-chain.is),
+      grind (is, parts, k.fields_of-self.is, k.if-offset-bytes.is),
+      grind (is, k.fields_of-self.is, k.if-offset-bytes.is, k.checked_add.ensures.value, k.in_ok-checked_add.is,
+        k.checked_add-bytes.ensures.value, k.in_ok-bytes.is, k.len.ensures.value),
+      grind (is, k.ranges-value-field-0-3.value),
+      grind (k.fields_of-self.is, k.ranges-fields_of-self.self-bytes),
+      grind (is, k.ranges-value-field-0.value-field-3))
