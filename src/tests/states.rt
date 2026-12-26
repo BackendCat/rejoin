@@ -129,6 +129,9 @@ fn a_file_and_a_packet_that_0_4_0_wrote_are_read() {
     let Ok((_, pending)) = Document::<OrSet<u64>>::open(scope, 5, &file, Recovery::Latest) else { panic!() };
     let here = pending.saved();
     assert!(here.view().values() == [&7, &10]);
+    // What 0.3.2 saved goes over.
+    let old = OrSet::<u64>::from_bytes(&from_hex(v0_3_2::OR_SET)).unwrap();
+    assert!(Document::adopt(scope, 7, old).1.saved().view().values() == [&7, &9]);
     let there = Document::<OrSet<u64>>::new(scope, 6).1.saved();
     let Ok((_, pending)) = there.receive(&packet) else { panic!() };
     assert!(pending.saved().view() == here.view());

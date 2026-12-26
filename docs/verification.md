@@ -201,6 +201,8 @@ The program needs only its own latest file and a fresh id on restart.
   edit log for the unsigned counter and both sides of the signed one.
   [Restart](../specs/Lemmas/Restart.antt) checks five, crash before
   sending, two more under a fresh writer, duplicate delivery and seven.
+- Several edits with one save are several `save` steps at one moment. No packet leaves in between, so it is a
+  history like any other.
 - `body` checks the role and all three scope fields before decoding
   the state. `receive.foreign` returns the exact old handle on mismatch,
   even for an arbitrary payload. `open` checks file and repair separately.

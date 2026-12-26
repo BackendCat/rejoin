@@ -102,6 +102,9 @@ The edits are those of a `Replica`, by the same names and arguments. Each uses t
 | `OrSet<T>` | `add(value)`, `remove(&value)` | `Err(doc)`. `remove` can't fail, and gives the `Save` itself |
 | `List<T>` | `insert(index, value)`, `set(index, value)`, `move_to(from, to)`, `remove(index)` | `Err((doc, reason))`, with an `EditError` |
 
+Each edit writes the whole file: 0.7 MB for [a list of 5,000 items](#how-large-a-list-can-be). If several belong together, call `saved()` after each without writing, and write only the last bytes. That is right as long as you
+send and show nothing before they are on the disk: a crash then takes back all of these edits or none. If you edit as fast as somebody types, use a `Replica`.
+
 `doc` is the document as it was. The value that you gave is dropped, so clone it before if you need it again. To keep a document in a struct, let the struct's methods take `self` and give it back, as `Device` in
 [`examples/settings`](../examples/settings/src/main.rt) does: an edit can't move the document out of a `&mut self`.
 

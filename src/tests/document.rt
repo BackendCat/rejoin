@@ -462,3 +462,15 @@ fn an_uncovered_restore_loses_what_nobody_else_had() {
     let b = saved(b.receive(&back.packet()));
     assert!(b.view().value() == 115 && back.view() == b.view());
 }
+
+#[test]
+fn several_edits_with_one_save() {
+    let (before, a) = Page::new(NOTES, 1);
+    // Nothing of this is sent or shown before the last bytes are on the disk. So a crash takes back all of it or nothing.
+    let a = saved(a.saved().insert(0, 'a'));
+    let a = saved(a.insert(1, 'b'));
+    let Ok((file, _)) = a.move_to(0, 1) else { panic!() };
+    for (disk, text) in [(before, ""), (file, "ba")] {
+        assert!(values(Page::open(NOTES, 2, &disk, Recovery::Latest).ok().unwrap().1.saved().view()) == text);
+    }
+}
