@@ -3,7 +3,8 @@
 ## 0.5.1 - 2026-12-26
 
 The notes example stops before replacing a damaged journal if it cannot save a fresh recovery copy.
-It syncs the copy and the directory first. The library and the file format stay the same.
+It syncs the copy and the directory first. The public API and the file format stay the same.
+The journal proofs now account for every accepted record and the last good bytes on an offset or checksum error.
 
 ## 0.5.0 (2026-12-26)
 
