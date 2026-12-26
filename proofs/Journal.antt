@@ -5,8 +5,14 @@ from Rattle.rejoin.crate.needs use
 from Rattle.rejoin.crate.proofs.Stored use Gives
 from Rattle.rejoin.specs.Journal use header
 from native.List use length
-from std.List use append_assoc, ◌++◌
+from std.List use append_assoc, map, map-append, [], ◌∷◌, ◌++◌
 from std.Path use subst, ◌∙◌
+from Rattle.rejoin.crate.needs use journal-frames-returns-else-next-goal, journal-frames-loop-rest-preserved-goal
+from Rattle.rejoin.specs.Journal use Bytes
+from Rattle.rejoin.specs.Lemmas.Journal use advance, done
+from RattleOwnership.References use RefValue
+from std.Option use Option, some, none
+from std.Path use ap, ◌≡◌
 
 pub journal-read-returns-in_err-size-clause-short {𝓁} : journal-read-returns-in_err-size-clause-short-goal {𝓁}
 journal-read-returns-in_err-size-clause-short k n rest fits _ is =
@@ -17,3 +23,24 @@ journal-read-returns-in_err-size-clause-back k body rest fits is =
     let n = length body in
     subst (Gives (n, n) (body ++ rest)) k.in_err-size.is
       (k.unpack-size.ensures.back (n, n) (body ++ rest) (fits, fits) (is ∙ append_assoc (header n) body rest))
+
+abbrev GivesBody : Bytes → Bytes → Option (Option (RefValue Bytes × RefValue Bytes)) → Type 0
+GivesBody body rest result = elim result [
+    | some it ↦ elim it [ some pair ↦ (pair.0.now ≡ body) × (pair.1.now ≡ rest) | none ↦ ⊥ ]
+    | none ↦ ⊥
+  ]
+
+pub journal-frames-returns-else-next {𝓁} : journal-frames-returns-else-next-goal {𝓁}
+journal-frames-returns-else-next k =
+    done k.loop-rest.invariant (λ x xs ok is. subst (GivesBody x xs)
+      (k.in-Some.is ∙ ap some k.in-None-next.is) (k.read-next.ensures.back x xs ok is))
+
+pub journal-frames-loop-rest-preserved {𝓁} : journal-frames-loop-rest-preserved-goal {𝓁}
+journal-frames-loop-rest-preserved k =
+    let exact = k.in-Some.is ∙ ap some k.in-Some-next.is in
+    advance {body = k.in-Some-next.field-0.0.now} k.loop-rest.invariant record {
+      enough = λ small. grind (exact, k.read-next.ensures.tiny small);
+      complete = λ n xs fit small is. grind (exact, k.read-next.ensures.short n xs fit small is);
+      same = λ x xs ok is. subst (GivesBody x xs) exact (k.read-next.ensures.back x xs ok is)
+    } (ap (map (λ it. it.now)) k.push.ensures.value
+      ∙ map-append (λ it. it.now) k.loop-rest.taken [ k.in-Some-next.field-0.0 ])

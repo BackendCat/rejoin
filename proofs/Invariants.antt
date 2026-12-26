@@ -3,6 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Traits.Iterator.Counted use IsExact
 from Rattle.rejoin.crate.given use
+    journal-frames-given,
     counts-merge_counts-given, counts-total-given, lww_map-impl-LwwMap-K-V-changed_by-given,
     lww_map-impl-LwwMap-K-V-newest_time-given, lww_map-impl-Merge-for-LwwMap-K-V-merge-given, or_set-are_covered-given,
     or_set-entries_of-given, or_set-impl-OrSet-T-values-given, or_set-insert_unseen-given,
@@ -17,6 +18,7 @@ from Rattle.rejoin.crate.given use
     list-keep_greatest-given
 from Rattle.rejoin.crate.proofs.Placed use plain
 from Rattle.rejoin.crate.proofs.Sets use run_of, unkeyed
+from Rattle.rejoin.specs.Journal use Progress
 from Rattle.rejoin.specs.Counts use joined, total, valid
 use Rattle.rejoin.specs.Greatest as greatest
 from Rattle.rejoin.specs.Lemmas.List use shifted
@@ -378,4 +380,10 @@ seats-lengthen = record {
   loop-step = λ now.
       (grown now.ways now.place now.step-iterator ≡ grown now.ways-initial now.place-initial now.seat.now.value.steps)
       × (now.place ++ now.step-iterator ≡ now.place-initial ++ now.seat.now.value.steps);
+}
+
+abbrev pub journal-frames {𝓁} : journal-frames-given {𝓁, _}
+journal-frames = record {
+  loop-rest = λ now. Progress now.raw.now (map (λ x. x.now) now.taken) now.rest.now;
+  loop-rest-measure = λ now. length now.rest;
 }

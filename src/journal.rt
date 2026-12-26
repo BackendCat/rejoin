@@ -6,7 +6,7 @@ use std::vec::Vec;
 
 use crate::Pack;
 
-ghost { from std.List use List };
+ghost { from std.List use List, map };
 
 fn frame(body: &[u8]) -> Vec<u8>
     ensures { result ≡ specs.journal.frame body.now }
@@ -52,6 +52,25 @@ fn read(raw: &[u8]) -> Option<Option<(&[u8], &[u8])>>
     }
     let pair = crate::pair::parts(rest, size)?;
     Some(Some(pair))
+}
+
+/// Separate the complete bodies from any suffix before applying changes. A bad header has no usable suffix.
+fn frames(raw: &[u8]) -> (Vec<&[u8]>, Option<&[u8]>)
+    ensures {
+        elim result.1 [
+            | Some rest ↦ specs.journal.Finished raw.now (map (λ x. x.now) result.0) rest.now
+            | None ↦ specs.journal.Broken raw.now
+        ]
+    }
+{
+    let mut taken = Vec::new();
+    let mut rest = raw;
+    loop {
+        let Some(next) = read(rest) else { return (taken, None) };
+        let Some((body, after)) = next else { return (taken, Some(rest)) };
+        taken.push(body);
+        rest = after;
+    }
 }
 
 /// The base of the next append. Keep it with the file it came from.
@@ -100,23 +119,19 @@ impl Journal {
 
     /// Inspect every frame. Never accept an incomplete suffix as a clean end.
     pub fn open(raw: &[u8]) -> Result<Self, Error> {
+        let (bodies, suffix) = frames(raw);
         let mut here = Self::empty();
-        let mut rest = raw;
-        for _ in 0..raw.len() {
-            if rest.is_empty() {
-                return Ok(here);
-            }
+        for body in bodies.iter() {
             let at = here.bytes as usize;
-            let Some(next) = read(rest) else { return Err(Error::Damaged(at)) };
-            let Some((body, after)) = next else { return Err(Error::Incomplete(at)) };
-            let Some(file) = here.apply(body) else { return Err(Error::Damaged(at)) };
-            here = file;
-            rest = after;
+            let Some(next) = here.apply(body) else { return Err(Error::Damaged(at)) };
+            here = next;
         }
-        if raw.is_empty() {
-            return Err(Error::Incomplete(0));
+        let at = here.bytes as usize;
+        match suffix {
+            None => Err(Error::Damaged(at)),
+            Some(rest) if raw.is_empty() || !rest.is_empty() => Err(Error::Incomplete(at)),
+            Some(_) => Ok(here),
         }
-        if rest.is_empty() { Ok(here) } else { Err(Error::Damaged(here.bytes as usize)) }
     }
 
     fn apply(self, body: &[u8]) -> Option<Self> {

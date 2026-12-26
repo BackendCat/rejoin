@@ -1,0 +1,44 @@
+-- The loop never needs to guess the location of a boundary.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.rejoin.specs.Journal use
+    Bytes, Finished, Progress, Stream, fits, frame, header, short, tiny, whole
+from native.List use length
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Blocked : Bytes → Type 0
+Blocked raw = (x xs : Bytes) → fits x → raw ≡ frame x ++ xs → ⊥
+
+end : {raw tail : Bytes} {xs : List Bytes} → Stream raw xs tail → Blocked raw →
+    (xs ≡ []) × (raw ≡ tail)
+end (tiny _ _) _ = (refl, refl)
+end (short _ _ _ _) _ = (refl, refl)
+end (whole body {rest} ok _) no_body = absurd (no_body body rest ok refl)
+
+pub done : {raw rest : Bytes} {taken : List Bytes} → Progress raw taken rest → Blocked rest →
+    Finished raw taken rest
+done {taken = taken} progress stopped past tail stream =
+    let (more, left, is) = progress past tail stream in
+    let (empty, exact) = end left stopped in
+    (sym (is ∙ ap (λ xs. taken ++ xs) empty ∙ append-nil taken), exact)
+
+pub record Consumes (raw body rest : Bytes) : Type 0 where
+  pub enough : length raw < 16 → ⊥
+  pub complete : (n : ℕ) (xs : Bytes) → n < 2 ^ 64 → length xs < n → raw ≡ header n ++ xs → ⊥
+  pub same : (x xs : Bytes) → fits x → raw ≡ frame x ++ xs → (body ≡ x) × (rest ≡ xs)
+
+ahead : {raw tail body rest : Bytes} {xs : List Bytes} → Stream raw xs tail → Consumes raw body rest →
+    (ys : List Bytes) × Stream rest ys tail × (xs ≡ body ∷ ys)
+ahead (tiny _ small) reads = absurd (reads.enough small)
+ahead (short n xs ok small) reads = absurd (reads.complete n xs ok small refl)
+ahead (whole x {rest} {tail} {more} ok next) reads =
+    let (head, suffix) = reads.same x rest ok refl in
+    (more, subst (λ it. Stream it more tail) (sym suffix) next, ap (λ it. it ∷ more) (sym head))
+
+pub advance : {raw at body rest : Bytes} {taken grown : List Bytes} → Progress raw taken at →
+    Consumes at body rest → grown ≡ taken ++ [ body ] → Progress raw grown rest
+advance {body = body} {taken = taken} progress reads added past tail stream =
+    let (more, current, is) = progress past tail stream in
+    let (ys, next, step) = ahead current reads in
+    (ys, next, is ∙ ap (λ xs. taken ++ xs) step ∙ sym (append_assoc taken [ body ] ys)
+      ∙ ap (λ xs. xs ++ ys) (sym added))
