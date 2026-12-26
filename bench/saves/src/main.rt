@@ -12,7 +12,7 @@ use std::time::Instant;
 use std::vec::Vec;
 
 use rejoin::journal::Journal;
-use rejoin::{Document, List, LwwMap, OrSet, Pack, Save, Scope, Stored};
+use rejoin::{Document, List, LwwMap, OrSet, Pack, Recovery, Save, Scope, Stored};
 
 type Notes = (LwwMap<u64, String>, (List<String>, OrSet<String>));
 
@@ -91,9 +91,10 @@ fn measure(count: u64, rounds: u64) {
         log.extend_from_copies(packet);
     }
     let start = Instant::now();
-    let recovered = Journal::open(&log).unwrap();
+    let recovered = Journal::latest(&log).unwrap();
     let elapsed = start.elapsed().as_micros();
-    assert!(recovered.file() == journal.file());
+    let back = Document::<Notes>::open(label, 3, &recovered, Recovery::Latest).unwrap().1.saved();
+    assert!(back.view() == doc.view());
     println!("replay {count} {rounds} {} {elapsed}", log.len());
 }
 
@@ -111,6 +112,30 @@ fn times() {
 
 fn main() {
     run();
+}
+
+/// How long a start takes after many appends: each of them makes the whole file again.
+#[test]
+#[unconfined]
+fn starts() {
+    for (count, rounds) in [(100u64, 1000u64), (5000, 100), (5000, 1000), (5000, 3500)] {
+        let label = Scope { document: 7, generation: 1, schema: 1 };
+        let notes = (LwwMap::new(), (sample(count), OrSet::new()));
+        let (file, pending) = Document::adopt(label, 2, notes);
+        let size = file.len();
+        let (mut log, mut base) = Journal::start(file);
+        let mut doc = pending.saved();
+        for turn in 1..rounds + 1 {
+            let (file, next) = change(doc, count as usize / 2, turn);
+            let (packet, after) = base.append(file);
+            log.extend_from_copies(&packet);
+            base = after;
+            doc = next.saved();
+        }
+        let start = Instant::now();
+        black_box(Journal::latest(&log).unwrap());
+        println!("start {count} {rounds} {size} {} {}", log.len(), start.elapsed().as_micros());
+    }
 }
 
 /// Use a private test directory. Measure the same edit through the sync that precedes saved().
@@ -164,7 +189,7 @@ fn durable(folder: &str, count: u64, rounds: u64) {
     println!("append-sync {count} {rounds} {nanos}");
     let log = fs::read(&path).unwrap();
     let full = fs::read(&name).unwrap();
-    assert!(Journal::open(&log).unwrap().file() == full.as_slice());
+    assert!(Journal::latest(&log).unwrap() == full);
 }
 
 #[test]
