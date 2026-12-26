@@ -3,6 +3,7 @@
 from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering
 use Rattle.rejoin.specs.Counts as counts
+from Rattle.rejoin.specs.Document use Edits, Insert, ListEdit, Move, Remove, Set
 from Rattle.rejoin.specs.Lemmas.CounterHistory use Edit, SignedEdit
 use Rattle.rejoin.specs.Lemmas.Edits as edits
 from Rattle.rejoin.specs.Lemmas.Exact use IsExact
@@ -55,3 +56,10 @@ pub edit : {T : Type 0} (cmp : T → T → Ordering) (i : ℕ) (old d new : list
     → edits.Operation cmp i old d new
     → Effect list.IsValid (list.joined cmp) (edits.ListEdit cmp) i old new
 edit cmp i old d new op = (d, (new, op), edits.item-edit cmp i old d (new, op))
+
+pub list-change : {T : Type 0} (cmp : T → T → Ordering) (i : ℕ) (op : ListEdit T) (old new : list.State T)
+    → Edits cmp i op old new → Effect list.IsValid (list.joined cmp) (edits.ListEdit cmp) i old new
+list-change cmp i (Insert k v) old new (d, ok) = edit cmp i old d new (edits.insert k v ok)
+list-change cmp i (Set k v) old new (d, ok) = edit cmp i old d new (edits.assign k v ok)
+list-change cmp i (Move a b) old new (d, ok) = edit cmp i old d new (edits.move a b ok)
+list-change cmp i (Remove k) old new (d, ok) = edit cmp i old d new (edits.remove k ok)

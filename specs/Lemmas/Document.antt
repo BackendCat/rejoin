@@ -1,0 +1,78 @@
+-- A save has two results. The exact file read by the next open and
+-- the handle returned by saved both represent the same history step.
+from Prim.Native.Nat use ℕ
+from Rattle.rejoin.specs.Document use Change, Document, Input, New, Output, Scope
+from Rattle.rejoin.specs.History use Copy, World, publish
+from Rattle.rejoin.specs.Lemmas.Sessions use edited, joined, repaired, restarted, unused
+from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice
+from Rattle.rejoin.specs.Sessions use
+    Active, Calls, Effect, Fresh, Writers, crash, create, merge, reopen, send, take
+from std.List use List, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} (fits : A → Type 0) (bytes : A → List ℕ) (scope : Scope) where
+  abbrev current : ℕ → A → Document A
+  current i state = record { scope = scope; site = record { id = i; state = state } }
+
+  abbrev Save : Type 0
+  Save = List ℕ × Document A
+
+  abbrev pub Ready : World A → ℕ → Save → Type 0
+  Ready w i file = Input fits bytes 7 scope file.0 i (w.disk i).state
+      × (file.1 ≡ current i (w.disk i).state)
+
+  ready : (w : World A) (i : ℕ) (file : Save)
+      → New fits bytes scope i (w.disk i).state file → Ready w i file
+  ready w i file (staged, same, writer, state) =
+      let eq : file.1 ≡ current i (w.disk i).state = λ t. record {
+          scope = same t; site = record { id = writer t; state = state t }; } in
+      (subst (λ d. Output fits bytes 7 d file.0) eq staged, eq)
+
+  mod _ {valid : A → Type 0} {join : A → A → A} {edit : ℕ → A → A → Type 0} {base : A}
+      {r : Writers} {w : World A} (past : Calls valid join edit base r w) where
+    pub created : (i : ℕ) → Fresh i r → (file : Save) → New fits bytes scope i base file
+        → Calls valid join edit base ((i, none) ∷ r) w × Ready w i file
+    created i fresh file ok =
+        (create past i fresh, ready w i file
+          (subst (λ s. New fits bytes scope i s file) (sym (ap (λ c. c.state) (unused past i fresh))) ok))
+
+    mod _ (i : ℕ) (live : Active i r) where
+      pub saved : (file : Save) → Change fits bytes (current i (w.disk i).state) file
+          → Effect valid join edit i (w.disk i).state file.1.site.state
+          → (next : World A) × Calls valid join edit base r next × Ready next i file
+            × (d : A) × Among (i, (w.disk i).state, d) next.made × (join (w.disk i).state d ≡ file.1.site.state)
+      saved file (output, same, writer) effect =
+          let (next, calls, eq, d, logged, merged) = edited past i live _ effect in
+          (next, calls, ready next i file (output, same, writer, sym eq), d, logged, merged)
+
+      pub sent : (raw : List ℕ) → Output fits bytes 8 (current i (w.disk i).state) raw
+          → Calls valid join edit base r (publish w (w.disk i)) × Input fits bytes 8 scope raw i (w.disk i).state
+      sent raw (header, fit, eq) = (send past i live, (header, fit, eq))
+
+      pub received : (p : Copy A) → Among p w.sent → (file : Save)
+          → Change fits bytes (current i (w.disk i).state) file
+          → file.1.site.state ≡ join (w.disk i).state p.state
+          → (next : World A) × Calls valid join edit base r next × Ready next i file
+      received p is file (output, same, writer) merged =
+          let (next, calls, eq) = joined past i live p is in
+          (next, calls, ready next i file (output, same, writer, merged ∙ sym eq))
+
+    mod _ (laws : IsSemilattice valid join) (vb : valid base)
+        (old i : ℕ) (live : Active old r) (fresh : Fresh i r) where
+      pub latest : (file : Save) → New fits bytes scope i (w.disk old).state file
+          → let next = reopen join w old i in
+            Calls valid join edit base ((i, some old) ∷ r) next × Ready next i file
+      latest file ok = (crash past old i live fresh, ready (reopen join w old i) i file
+          (subst (λ s. New fits bytes scope i s file) (sym (restarted laws vb past old i fresh)) ok))
+
+      pub covering : (p : Copy A) → Among p w.sent
+          → (backup : A) → valid backup → join backup (w.disk old).state ≡ (w.disk old).state
+          → join (w.disk old).state (join backup p.state) ≡ join backup p.state
+          → (file : Save) → New fits bytes scope i (join backup p.state) file
+          → let next = reopen join (take join w old p) old i in
+            Calls valid join edit base ((i, some old) ∷ r) next × Ready next i file
+      covering p is backup good earlier covers file ok =
+          (crash (merge past old live p is) old i live fresh, ready (reopen join (take join w old p) old i) i file
+            (subst (λ s. New fits bytes scope i s file)
+              (sym (repaired laws vb past old i live fresh p is backup good earlier covers)) ok))

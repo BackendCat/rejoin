@@ -225,6 +225,16 @@ impl<S: Stored + Drop> Document<S> {
             specs.document.Input S-Stored.fits S-Stored.bytes 8 scope packet sender other → fresh ≢ writer →
             elim result [ Some it ↦ it.1.site.state ≡ S-Merge.join state other | None ↦ ⊥ ]
         }
+        ensures file_scope {
+            (tag : ℕ) (other : specs.document.Scope) (writer : ℕ) (rest : List ℕ) →
+            specs.document.fits other writer → file.now ≡ specs.document.frame tag other writer rest →
+            elim result [ Some _ ↦ (7 ≡ tag) × (scope ≡ other) | None ↦ ⊤ ]
+        }
+        ensures repair_scope {
+            (tag : ℕ) (other : specs.document.Scope) (writer : ℕ) (rest : List ℕ) →
+            specs.document.fits other writer → recovery ≡ Some (specs.document.frame tag other writer rest) →
+            elim result [ Some _ ↦ (8 ≡ tag) × (scope ≡ other) | None ↦ ⊤ ]
+        }
         ensures reuse {
             (state : S) → specs.document.Input S-Stored.fits S-Stored.bytes 7 scope file.now fresh state → result ≡ None
         }
