@@ -56,7 +56,7 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 | Bytes that are cut short, go on, or are of another of the six types give `None` | proof (cut and longer: by how the types are built), tests with each cut | `accepts`, `untagged`; the same test, `is_written_as` |
 | What is accepted can be merged, and all promises of merging hold for it | proof | `accepts` (`valid`) |
 | Equal states have equal bytes, on every machine | proof | `to_bytes` |
-| What 0.2.0, 0.3.0 and 0.3.1 saved is read, edited further and saved as the same bytes. 0.1 had no bytes | tests with states that those versions wrote, and with fixed bytes for each type and order | `states_that_0_2_0_saved_are_read`, `states_that_0_3_0_saved_are_read`, `states_that_0_3_1_saved_are_read`; `the_bytes_of_counters_stay` and its siblings |
+| Bare states from 0.2.0, 0.3.0, 0.3.1 and 0.3.2 read back and save as the same bytes. You can keep editing them. 0.1 had no bytes | tests with states that those versions wrote, and with fixed bytes for each type and order | `states_that_0_2_0_saved_are_read`, `states_that_0_3_0_saved_are_read`, `states_that_0_3_1_saved_are_read`, `states_that_0_3_2_saved_are_read`, `the_bytes_of_counters_stay` and its siblings |
 
 **In any program**
 
