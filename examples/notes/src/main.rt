@@ -1,0 +1,207 @@
+#![targets("x86_64-linux")]
+
+//! A note on several devices: a title, lines and tags in one file, which a journal keeps short to save.
+//! `tests/crashes.py` stops this program at every byte that it writes.
+
+use std::env;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::process::ExitCode;
+use std::string::String;
+use std::time::{SystemTime, UNIX_EPOCH};
+use std::vec::Vec;
+
+use rejoin::journal::{Error, Journal};
+use rejoin::{Document, List, LwwRegister, OpenError, OrSet, Recovery, Refused, Save, Scope};
+
+type Note = (LwwRegister<String>, (List<String>, OrSet<String>));
+const SCOPE: Scope = Scope { document: 77, generation: 1, schema: 1 };
+
+#[derive(Drop)]
+enum Trouble {
+    File(io::Error),
+    Damaged,
+    CannotOpen(OpenError),
+    Packet(Refused),
+    Edit,
+    Usage,
+}
+
+impl From<io::Error> for Trouble {
+    fn from(error: io::Error) -> Trouble {
+        Trouble::File(error)
+    }
+}
+
+#[unconfined]
+fn new_id() -> io::Result<u64> {
+    let mut id = [0; 8];
+    File::open("/dev/urandom")?.read_exact(&mut id)?;
+    Ok(u64::from_le_bytes(id))
+}
+
+/// Seconds, on every device and in every version of the program.
+#[unconfined]
+fn now() -> u64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(since) => since.as_secs(),
+        Err(_) => 0,
+    }
+}
+
+/// The lock is a file of its own, since a new journal takes the place of the old one.
+#[derive(Drop)]
+struct Store {
+    folder: String,
+    lock: File,
+}
+
+#[derive(Drop)]
+struct Device {
+    store: Store,
+    journal: Journal,
+    note: Document<Note>,
+}
+
+impl Store {
+    #[unconfined]
+    fn lock(folder: &str) -> io::Result<Store> {
+        let lock = File::create(format!("{folder}/lock"))?;
+        lock.try_lock()?;
+        Ok(Store { folder: String::from(folder), lock })
+    }
+
+    /// A new journal, in place of the one that is there.
+    #[unconfined]
+    fn start(self, save: Save<Note>) -> Result<Device, Trouble> {
+        let (file, pending) = save;
+        let (bytes, journal) = Journal::start(file);
+        let folder = &self.folder;
+        let mut out = File::create(format!("{folder}/note.new"))?;
+        out.write_all(&bytes)?;
+        out.sync_all()?;
+        fs::rename(format!("{folder}/note.new"), format!("{folder}/note"))?;
+        File::open(folder)?.sync_all()?;
+        Ok(Device { store: self, journal, note: pending.saved() })
+    }
+
+    /// If this fails, nothing is left to edit or to append with: start the program again.
+    #[unconfined]
+    fn append(self, journal: Journal, save: Save<Note>) -> Result<Device, Trouble> {
+        let path = format!("{}/note", self.folder);
+        if fs::metadata(&path)?.len() > 2 * save.0.len() as u64 {
+            return self.start(save);
+        }
+        let (file, pending) = save;
+        let (bytes, journal) = journal.append(file);
+        let mut out = OpenOptions::new().append(true).open(&path)?;
+        out.write_all(&bytes)?;
+        out.sync_all()?;
+        Ok(Device { store: self, journal, note: pending.saved() })
+    }
+}
+
+impl Device {
+    /// `recovery` is an old copy and a packet of another device if the person asks for a repair.
+    #[unconfined]
+    fn open(folder: &str, recovery: Recovery<'_>) -> Result<Device, Trouble> {
+        let store = Store::lock(folder)?;
+        let path = format!("{folder}/note");
+        if !fs::exists(&path)? {
+            let empty = (LwwRegister::new(), (List::new(), OrSet::new()));
+            return store.start(Document::adopt(SCOPE, new_id()?, empty));
+        }
+        let bytes = fs::read(&path)?;
+        let file = match Journal::latest(&bytes) {
+            Ok(file) => file,
+            Err(Error::Cut(file)) => {
+                eprintln!("the last save was cut off, so its edit is not here");
+                file
+            }
+            Err(Error::Damaged(file)) => {
+                if let Recovery::Latest = &recovery {
+                    return Err(Trouble::Damaged);
+                }
+                fs::write(format!("{folder}/note.damaged"), &bytes)?;
+                file
+            }
+        };
+        match Document::<Note>::open(SCOPE, new_id()?, &file, recovery) {
+            Ok(save) => store.start(save),
+            Err(why) => Err(Trouble::CannotOpen(why)),
+        }
+    }
+
+    /// Three edits and one save: a crash leaves all of them or none.
+    #[unconfined]
+    fn add(self, title: &str, line: &str, tag: &str) -> Result<Device, Trouble> {
+        let Ok(draft) = self.note.draft().left().write(String::from(title), now()) else { return Err(Trouble::Edit) };
+        let lines = draft.up().right().left();
+        let end = lines.view().len();
+        let Ok(lines) = lines.insert(end, String::from(line)) else { return Err(Trouble::Edit) };
+        let Ok(tags) = lines.up().right().add(String::from(tag)) else { return Err(Trouble::Edit) };
+        self.store.append(self.journal, tags.up().up().finish())
+    }
+
+    #[unconfined]
+    fn receive(self, packet: &[u8]) -> Result<Device, Trouble> {
+        match self.note.receive(packet) {
+            Ok(save) => self.store.append(self.journal, save),
+            Err((_, why)) => Err(Trouble::Packet(why)),
+        }
+    }
+
+    #[unconfined]
+    fn print(&self) {
+        let (title, (lines, tags)) = self.note.view();
+        if let Some(title) = title.value() {
+            println!("# {title}");
+        }
+        for line in lines.items() {
+            println!("- {}", line.value);
+        }
+        for tag in tags.values() {
+            println!("+ {tag}");
+        }
+    }
+}
+
+#[unconfined]
+fn run(args: &[String]) -> Result<(), Trouble> {
+    let Some(folder) = args.get(1) else { return Err(Trouble::Usage) };
+    let word = match args.get(2) {
+        Some(word) => word.as_str(),
+        None => "show",
+    };
+    if let ("repair", Some(packet)) = (word, args.get(3)) {
+        Device::open(folder, Recovery::OldCopy(&fs::read(packet)?))?.print();
+        return Ok(());
+    }
+    let device = Device::open(folder, Recovery::Latest)?;
+    match (word, args.get(3), args.get(4), args.get(5)) {
+        ("show", None, _, _) => device.print(),
+        ("add", Some(title), Some(line), Some(tag)) => device.add(title, line, tag)?.print(),
+        ("send", Some(packet), None, _) => fs::write(packet, device.note.packet())?,
+        ("receive", Some(packet), None, _) => device.receive(&fs::read(packet)?)?.print(),
+        _ => return Err(Trouble::Usage),
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> ExitCode {
+    let mut args = Vec::new();
+    for arg in env::args() {
+        args.push(arg);
+    }
+    match run(&args) {
+        Ok(()) => return ExitCode::SUCCESS,
+        Err(Trouble::File(why)) => eprintln!("{why}"),
+        Err(Trouble::Damaged) => eprintln!("the note is damaged: repair it with a packet of another device"),
+        Err(Trouble::CannotOpen(why)) => eprintln!("this is no note that this version can open: {why:?}"),
+        Err(Trouble::Packet(why)) => eprintln!("the packet was refused, and nothing changed: {why:?}"),
+        Err(Trouble::Edit) => eprintln!("the edit was refused, and nothing changed"),
+        Err(Trouble::Usage) => eprintln!("notes FOLDER [add TITLE LINE TAG | send FILE | receive FILE | repair FILE]"),
+    }
+    ExitCode::FAILURE
+}

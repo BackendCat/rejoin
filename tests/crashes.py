@@ -1,0 +1,76 @@
+"""crashes.py PROGRAM HISTORIES SEED: runs examples/notes as two devices, each save cut at every byte by a file size limit (the kernel writes the bytes before it,
+then kills the program, or refuses the rest as a full disk does). After each cut a new start must show every edit that was
+acknowledged, and nothing but those and the one that was cut."""
+import os, random, resource, shutil, signal, subprocess, sys, tempfile
+
+program, count, seed = os.path.abspath(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+starts = kills = kept = 0
+
+def run(limit, full, *args):
+    global starts
+    starts += 1
+    def pre():
+        if full:
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        else:
+            signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+        resource.setrlimit(resource.RLIMIT_CORE, (1, 1))  # 0 still starts a dump program, 1 does not
+        if limit is not None:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+    done = subprocess.run([program, *args], capture_output=True, text=True, preexec_fn=pre)
+    return done.returncode, done.stdout, done.stderr
+
+def lines(out):
+    return {row[2:] for row in out.splitlines() if row.startswith("- ")}
+
+def tags(out):
+    return {row[2:] for row in out.splitlines() if row.startswith("+ ")}
+
+def check(folder, acked, tried, why):
+    global kept
+    code, out, err = run(None, False, folder)
+    assert code == 0, (why, code, err)
+    shown = lines(out)
+    assert acked <= shown <= acked | tried, (why, "lost", acked - shown, "extra", shown - acked - tried)
+    assert {"t" + it for it in shown} == tags(out), (why, "half an edit")
+    kept += shown != acked
+
+def step(folder, acked, tried, args, rng, root):
+    """Every cut of this step on a copy, then the step itself."""
+    global kills
+    trial = root + "/trial"
+    cut = 0
+    while True:
+        shutil.rmtree(trial, ignore_errors=True)
+        shutil.copytree(folder, trial)
+        code, out, err = run(cut, rng.random() < .5, trial, *args)
+        if code == 0:
+            break
+        kills += 1
+        if rng.random() < .2:       # the start after the cut is cut as well
+            run(rng.randrange(cut + 200), rng.random() < .5, trial)
+        check(trial, acked, tried, (args, cut, err))
+        cut += 1
+    code, out, err = run(None, False, folder, *args)
+    assert code == 0, (args, err)
+    return acked | tried
+
+for history in range(seed, seed + count):
+    rng = random.Random(history)
+    root = tempfile.mkdtemp(dir="/dev/shm")
+    have = {}
+    for name in "ab":
+        os.mkdir(f"{root}/{name}")
+        have[name] = step(f"{root}/{name}", set(), set(), [], rng, root)
+    for turn in range(3):
+        name = rng.choice("ab")
+        folder = f"{root}/{name}"
+        if rng.random() < .7 or not have["a"] | have["b"]:
+            line = f"{history}-{turn}" + "x" * rng.randrange(60)
+            have[name] = step(folder, have[name], {line}, ["add", f"title {turn}", line, "t" + line], rng, root)
+        else:
+            other = "b" if name == "a" else "a"
+            assert run(None, False, f"{root}/{other}", "send", root + "/packet")[0] == 0
+            have[name] = step(folder, have[name], have[other], ["receive", root + "/packet"], rng, root)
+    shutil.rmtree(root)
+print(f"histories {count} starts {starts} cuts {kills} cut saves that were whole all the same {kept}")
