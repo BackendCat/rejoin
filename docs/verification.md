@@ -17,7 +17,7 @@ and the constructors `from_counts` and `from_parts` promise it of what they buil
 | Sites that have seen the same updates hold equal states, whatever the order, the repeats and the route. "The same" is said below. | `converges` |
 | Each update of the library is such an update. A history takes merges as they are. | `increment-reaches`, `decrement-reaches`, `write-reaches`, `add-reaches`, `remove-reaches`; for a map, `merges` of `Writes` with `change-reaches`, and for a list `merges` of `Edits` with the same |
 | Two sites that grow from one state, with no id on both sides, lose no increment: the merge holds the common total and both sides' increments. | `no-lost-increments`, `no-lost-updates` (`PnCounter`) |
-| With one id on both sides, a counter keeps only the larger sum. | `shared-site-keeps-larger` |
+| For one shared id, `GCounter` keeps the larger sum. `PnCounter` takes separate maxima for increments and decrements. | `shared-site-keeps-larger` |
 | After an `add v` that returned `Ok`, a value is in the set exactly if it is `v` or was there. | `values-added`, `addition-spares` |
 | After `remove v`, a value is in the set exactly if it was there and is not `v`. | `values-removed`, `removal-spares` |
 | An add that one side holds and whose dot the other never saw is in the merge, and so is its value. If two sites share an id, or one was set back, a new add can have a dot that others have seen. | `unseen-add-wins`, `unseen-value-wins` |
