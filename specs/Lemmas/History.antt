@@ -154,7 +154,7 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
 
   -- A witness for any fact a join can only take from one of its inputs.
   -- For a list this applies separately to an item's seat and value.
-  from-leaf : (P : A → Type 0)
+  pub from-leaf : (P : A → Type 0)
       → ((x y : A) → valid x → valid y → P (join x y) → P x ⊎ P y)
       → {seen : List A} {state : A} → Reached valid join seen state → P state
       → (x : A) × Among x seen × P x
