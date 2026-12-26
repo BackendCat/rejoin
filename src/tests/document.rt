@@ -7,7 +7,7 @@ use std::vec::Vec;
 use super::values;
 use crate::{
     Document, Dot, EditError, Entry, GCounter, List, LwwMap, LwwRegister, OrSet, PnCounter,
-    Recovery, Save, Scope, Stored,
+    OpenError, Recovery, Refused, Replica, Save, Scope, Stored,
 };
 
 const NOTES: Scope = Scope { document: 33, generation: 1, schema: 2 };
@@ -366,4 +366,96 @@ fn a_failed_replacement_cannot_leak_into_the_next_save() {
     let b = saved(reopened.set(2, 9, 12));
     let a = saved(Map::new(NOTES, 3).1.saved().receive(&b.packet()));
     assert!(a.view().get(&1).is_none() && a.view().get(&2) == Some(&9));
+}
+
+#[test]
+fn a_refusal_says_what_to_do_next() {
+    type Counter = Document<GCounter>;
+    let (file, pending) = Counter::new(NOTES, 1);
+    let doc = pending.saved();
+    let packet = doc.packet();
+    let why = |scope: Scope, fresh: u64, file: &[u8]| Counter::open(scope, fresh, file, Recovery::Latest).err();
+    // The file is good. Only the program is older or newer, or took another document's folder.
+    assert!(why(SIGNED, 2, &file) == Some(OpenError::File(Refused::Scope(NOTES))));
+    assert!(why(NEXT, 2, &file) == Some(OpenError::File(Refused::Scope(NOTES))));
+    // Another id will do.
+    assert!(why(NOTES, 1, &file) == Some(OpenError::UsedWriter));
+    // It never was a file: a packet, a bare state of 0.3, nothing.
+    for other in [&packet[..], &GCounter::new().to_bytes()[..], &[][..]] {
+        assert!(why(NOTES, 2, other) == Some(OpenError::File(Refused::Kind)));
+    }
+    // Now it is time for the backup.
+    for n in 1..file.len() {
+        assert!(why(NOTES, 2, &file[..n]) == Some(OpenError::File(Refused::Damaged)));
+    }
+    // The file is good, and the packet is not.
+    let repair = Counter::open(NOTES, 2, &file, Recovery::Covering(&packet[..9])).err();
+    assert!(repair == Some(OpenError::Repair(Refused::Damaged)));
+    let (_, old) = Counter::new(NEXT, 3);
+    let Err((_, why)) = old.saved().receive(&packet) else { panic!() };
+    assert!(why == Refused::Scope(NOTES));
+}
+
+#[test]
+fn devices_go_over_from_0_3_one_after_the_other() {
+    let mut phone = Replica::claim(1, LwwMap::<u8, u8>::new());
+    let mut laptop = Replica::claim(2, LwwMap::<u8, u8>::new());
+    assert!(phone.set(1, 10, 100).is_ok() && laptop.set(2, 20, 101).is_ok());
+    laptop.merge(phone.state());
+    let (phone_file, laptop_file) = (phone.state().to_bytes(), laptop.state().to_bytes());
+
+    // The phone has the new program. Its old file doesn't open, and says why.
+    let refusal = Map::open(NOTES, 3, &phone_file, Recovery::Latest).err();
+    assert!(refusal == Some(OpenError::File(Refused::Kind)));
+    let phone = Map::adopt(NOTES, 3, LwwMap::from_bytes(&phone_file).unwrap()).1.saved();
+    let phone = phone.remove(1, 102).ok().unwrap().1.saved();
+    // Until the laptop has it too, neither takes anything from the other, and neither loses anything.
+    assert!(LwwMap::<u8, u8>::from_bytes(&phone.packet()).is_none());
+    let phone = refused(phone, &laptop_file);
+    assert!(laptop.set(3, 30, 103).is_ok());
+
+    let laptop = Map::adopt(NOTES, 4, LwwMap::from_bytes(&laptop.state().to_bytes()).unwrap()).1.saved();
+    let phone = saved(phone.receive(&laptop.packet()));
+    let laptop = saved(laptop.receive(&phone.packet()));
+    assert!(phone.view() == laptop.view());
+    assert!(phone.view().get(&1).is_none() && phone.view().get(&2) == Some(&20) && phone.view().get(&3) == Some(&30));
+}
+
+#[test]
+fn one_device_rebuilds_for_a_new_schema() {
+    // Version 1 of a program kept numbers. Version 2 keeps texts.
+    type New = Document<LwwMap<u8, String>>;
+    const TEXTS: Scope = Scope { document: 33, generation: 2, schema: 9 };
+    let old = saved(Map::new(NOTES, 1).1.saved().set(1, 8, 10));
+    let Ok((file, pending)) = saved(old.set(2, 9, 11)).remove(2, 12) else { panic!() };
+    let late = pending.saved().packet();
+    let refusal = New::open(TEXTS, 2, &file, Recovery::Latest).err();
+    assert!(refusal == Some(OpenError::File(Refused::Scope(NOTES))));
+
+    let old = Map::open(NOTES, 2, &file, Recovery::Latest).ok().unwrap().1.saved();
+    let mut one = New::new(TEXTS, 3).1.saved();
+    for key in old.view().entries().keys() {
+        if let Some(value) = old.view().get(key) {
+            one = saved(one.set(*key, format!("{value}"), 20));
+        }
+    }
+    // The second device takes the new document over. It doesn't make its own.
+    let two = saved(New::new(TEXTS, 4).1.saved().receive(&one.packet()));
+    assert!(two.view() == one.view() && two.view().entries().len() == 1);
+    let Err((two, why)) = two.receive(&late) else { panic!() };
+    assert!(why == Refused::Scope(NOTES) && two.view() == one.view());
+}
+
+#[test]
+fn an_uncovered_restore_loses_what_nobody_else_had() {
+    let (backup, a) = Document::<GCounter>::new(NOTES, 1);
+    let b = saved(Document::<GCounter>::new(NOTES, 2).1.saved().increment(100));
+    let a = saved(a.saved().increment(5));
+    let b = saved(b.receive(&a.packet()));
+    drop(saved(a.increment(2)));
+    // The disk with the 2 is lost. The 5 comes back, and so does everything that others did.
+    let back = Document::<GCounter>::open(NOTES, 3, &backup, Recovery::Covering(&b.packet())).ok().unwrap().1.saved();
+    let back = saved(back.increment(10));
+    let b = saved(b.receive(&back.packet()));
+    assert!(b.view().value() == 115 && back.view() == b.view());
 }

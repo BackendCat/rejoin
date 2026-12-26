@@ -1,0 +1,290 @@
+//! Random lives of devices that each keep a file, beside a model that knows what each copy has seen. Devices crash on both
+//! sides of a save, come back from an old copy with a packet that need not cover it, and some start with 0.3's bare files.
+
+use std::collections::BTreeSet;
+use std::vec::Vec;
+
+use super::model::{Random, Seen};
+use crate::{Document, GCounter, List, OpenError, Recovery, Refused, Replica, Save, Scope, Stored};
+
+const HERE: Scope = Scope { document: 5, generation: 1, schema: 1 };
+
+#[derive(Drop)]
+enum Event {
+    Count(u64),
+    Insert(u64),
+    Remove(u64),
+}
+
+trait Kept: Stored + PartialEq + Drop {
+    fn edit(doc: Document<Self>, serial: u64, random: &mut Random) -> (Save<Self>, Event);
+    fn edit_bare(site: &mut Replica<Self>, serial: u64) -> Event;
+    fn agrees(&self, log: &Vec<Event>, seen: &Seen) -> bool;
+}
+
+impl Kept for GCounter {
+    fn edit(doc: Document<GCounter>, serial: u64, random: &mut Random) -> (Save<GCounter>, Event) {
+        let by = random.below(9);
+        let Ok(pair) = doc.increment(by) else { panic!() };
+        (pair, Event::Count(by))
+    }
+
+    fn edit_bare(site: &mut Replica<GCounter>, serial: u64) -> Event {
+        assert!(site.increment(serial).is_ok());
+        Event::Count(serial)
+    }
+
+    fn agrees(&self, log: &Vec<Event>, seen: &Seen) -> bool {
+        let mut sum = 0u128;
+        for at in seen.iter() {
+            if let Event::Count(by) = &log[*at] {
+                sum += *by as u128;
+            }
+        }
+        self.value() == sum
+    }
+}
+
+impl Kept for List<u64> {
+    fn edit(doc: Document<List<u64>>, serial: u64, random: &mut Random) -> (Save<List<u64>>, Event) {
+        let len = doc.view().len();
+        if len > 0 && random.below(3) == 0 {
+            let at = random.below(len as u64) as usize;
+            let gone = *doc.view().get(at).unwrap();
+            let Ok(pair) = doc.remove(at) else { panic!() };
+            return (pair, Event::Remove(gone));
+        }
+        let at = random.below(len as u64 + 1) as usize;
+        let Ok(pair) = doc.insert(at, serial) else { panic!() };
+        (pair, Event::Insert(serial))
+    }
+
+    fn edit_bare(site: &mut Replica<List<u64>>, serial: u64) -> Event {
+        assert!(site.insert(0, serial).is_ok());
+        Event::Insert(serial)
+    }
+
+    fn agrees(&self, log: &Vec<Event>, seen: &Seen) -> bool {
+        let mut due: BTreeSet<u64> = BTreeSet::new();
+        for at in seen.iter() {
+            if let Event::Insert(value) = &log[*at] {
+                due.insert(*value);
+            }
+        }
+        for at in seen.iter() {
+            if let Event::Remove(value) = &log[*at] {
+                due.remove(value);
+            }
+        }
+        let mut shown: BTreeSet<u64> = BTreeSet::new();
+        for item in self.items() {
+            assert!(shown.insert(*item.value));
+        }
+        shown == due
+    }
+}
+
+#[derive(Drop, Clone)]
+struct Copy {
+    bytes: Vec<u8>,
+    seen: Seen,
+}
+
+#[derive(Drop)]
+struct Device<S: Drop> {
+    /// None while the device still runs 0.3.
+    doc: Option<Document<S>>,
+    bare: Option<Replica<S>>,
+    file: Copy,
+    backup: Copy,
+}
+
+fn both(one: &Seen, other: &Seen) -> Seen {
+    let mut all = one.clone();
+    for at in other.iter() {
+        all.insert(*at);
+    }
+    all
+}
+
+/// A save that a crash can hit from either side. What comes back is a document, from memory or from the file.
+fn keep<S: Kept>(device: &mut Device<S>, pair: Save<S>, seen: Seen, fresh: &mut u64, random: &mut Random) {
+    let (bytes, pending) = pair;
+    let luck = random.below(12);
+    if luck != 0 {
+        device.file = Copy { bytes, seen };
+    }
+    if luck > 1 {
+        device.doc = Some(pending.saved());
+        return;
+    }
+    drop(pending);
+    *fresh += 1;
+    let Ok((bytes, pending)) = Document::<S>::open(HERE, *fresh, &device.file.bytes, Recovery::Latest) else { panic!() };
+    device.file.bytes = bytes;
+    device.doc = Some(pending.saved());
+}
+
+fn live<S: Kept>(seed: u64, steps: u64) {
+    let mut random = Random(seed);
+    let mut fresh = 0;
+    let mut log: Vec<Event> = Vec::new();
+    let mut sent: Vec<Copy> = Vec::new();
+    let mut devices: Vec<Device<S>> = Vec::new();
+    for old in [false, false, true, true] {
+        fresh += 1;
+        let (bytes, pending) = Document::<S>::adopt(HERE, fresh, S::from_bytes(&empty::<S>()).unwrap());
+        let mut device =
+            Device { doc: Some(pending.saved()), bare: None, file: Copy { bytes, seen: BTreeSet::new() }, backup: Copy { bytes: Vec::new(), seen: BTreeSet::new() } };
+        if old {
+            device.doc = None;
+            device.bare = Some(Replica::claim(fresh, S::from_bytes(&empty::<S>()).unwrap()));
+            device.file.bytes = empty::<S>();
+        }
+        device.backup = device.file.clone();
+        devices.push(device);
+    }
+    for step in 0..steps {
+        let at = random.below(4) as usize;
+        let device = &mut devices[at];
+        if let Some(mut site) = device.bare.take() {
+            // This device has no update yet. It talks to others of 0.3 alone, and one day goes over with its last file.
+            match random.below(12) {
+                0 => {
+                    fresh += 1;
+                    let state = S::from_bytes(&device.file.bytes).unwrap();
+                    let pair = Document::<S>::adopt(HERE, fresh, state);
+                    let seen = device.file.seen.clone();
+                    device.file = Copy { bytes: pair.0.clone(), seen: seen.clone() };
+                    device.backup = device.file.clone();
+                    keep(device, pair, seen, &mut fresh, &mut random);
+                    continue;
+                }
+                1 | 2 | 3 | 4 => {
+                    log.push(S::edit_bare(&mut site, 1000000 + step));
+                    device.file.seen.insert(log.len() - 1);
+                }
+                5 | 6 => sent.push(Copy { bytes: site.state().to_bytes(), seen: device.file.seen.clone() }),
+                _ if !sent.is_empty() => {
+                    let packet = &sent[random.below(sent.len() as u64) as usize];
+                    match S::from_bytes(&packet.bytes) {
+                        Some(state) => {
+                            site.merge(&state);
+                            device.file.seen = both(&device.file.seen, &packet.seen);
+                        }
+                        None => assert!(packet.bytes[0] == 8),
+                    }
+                }
+                _ => {}
+            }
+            device.file.bytes = site.state().to_bytes();
+            assert!(site.state().agrees(&log, &device.file.seen));
+            device.bare = Some(site);
+            continue;
+        }
+        let doc = device.doc.take().unwrap();
+        match random.below(16) {
+            0 | 1 | 2 | 3 | 4 => {
+                let (pair, event) = S::edit(doc, step, &mut random);
+                log.push(event);
+                let mut seen = device.file.seen.clone();
+                seen.insert(log.len() - 1);
+                keep(device, pair, seen, &mut fresh, &mut random);
+            }
+            5 | 6 | 7 => {
+                sent.push(Copy { bytes: doc.packet(), seen: device.file.seen.clone() });
+                device.doc = Some(doc);
+            }
+            8 => {
+                device.backup = device.file.clone();
+                device.doc = Some(doc);
+            }
+            9 if !sent.is_empty() => {
+                // The disk is lost. Nobody knows whether the packet covers what was on it.
+                drop(doc);
+                let packet = &sent[random.below(sent.len() as u64) as usize];
+                fresh += 1;
+                match Document::<S>::open(HERE, fresh, &device.backup.bytes, Recovery::Covering(&packet.bytes)) {
+                    Ok(pair) => {
+                        let seen = both(&device.backup.seen, &packet.seen);
+                        device.file = device.backup.clone();
+                        keep(device, pair, seen, &mut fresh, &mut random);
+                    }
+                    Err(why) => {
+                        assert!(why == OpenError::Repair(Refused::Kind) && packet.bytes[0] < 7);
+                        let Ok((bytes, pending)) =
+                            Document::<S>::open(HERE, fresh, &device.file.bytes, Recovery::Latest) else { panic!() };
+                        device.file.bytes = bytes;
+                        device.doc = Some(pending.saved());
+                    }
+                }
+            }
+            _ if !sent.is_empty() => {
+                let packet = &sent[random.below(sent.len() as u64) as usize];
+                match doc.receive(&packet.bytes) {
+                    Ok(pair) => {
+                        let seen = both(&device.file.seen, &packet.seen);
+                        keep(device, pair, seen, &mut fresh, &mut random);
+                    }
+                    Err((same, why)) => {
+                        assert!(why == Refused::Kind && packet.bytes[0] < 7);
+                        device.doc = Some(same);
+                    }
+                }
+            }
+            _ => device.doc = Some(doc),
+        }
+        let Some(doc) = &device.doc else { panic!() };
+        assert!(doc.view().agrees(&log, &device.file.seen));
+    }
+    // In the end everybody has the update and hears from all: the same state, with all that some copy still had.
+    let mut all: Seen = BTreeSet::new();
+    let mut packets: Vec<Vec<u8>> = Vec::new();
+    for device in &mut devices {
+        if device.bare.is_some() {
+            fresh += 1;
+            let (bytes, pending) = Document::<S>::adopt(HERE, fresh, S::from_bytes(&device.file.bytes).unwrap());
+            device.file.bytes = bytes;
+            device.doc = Some(pending.saved());
+        }
+        all = both(&all, &device.file.seen);
+        packets.push(device.doc.as_ref().unwrap().packet());
+    }
+    let mut first: Option<S> = None;
+    for device in &mut devices {
+        let mut doc = device.doc.take().unwrap();
+        for packet in &packets {
+            let Ok((_, pending)) = doc.receive(packet) else { panic!() };
+            doc = pending.saved();
+        }
+        assert!(doc.view().agrees(&log, &all));
+        let state = S::from_bytes(&doc.packet()[33..]).unwrap();
+        match &first {
+            Some(same) => assert!(*same == state),
+            None => first = Some(state),
+        }
+    }
+}
+
+fn empty<S: Kept>() -> Vec<u8> {
+    // The six types start empty as their number and zeros: one count for a counter, three for a list.
+    let mut bytes = GCounter::new().to_bytes();
+    if S::from_bytes(&bytes).is_none() {
+        bytes = List::<u64>::new().to_bytes();
+    }
+    bytes
+}
+
+#[test]
+fn random_years_of_a_counter() {
+    for seed in 0..200 {
+        live::<GCounter>(seed, 200);
+    }
+}
+
+#[test]
+fn random_years_of_a_list() {
+    for seed in 0..100 {
+        live::<List<u64>>(seed, 200);
+    }
+}
