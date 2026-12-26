@@ -55,7 +55,7 @@ fn save_before_send_and_resume_once() {
     // A new id by itself cannot repair a rollback.
     let stale = Document::<GCounter>::open(NOTES, 4, &backup, Recovery::Latest).ok().unwrap().1.saved();
     assert!(stale.view().value() == 0);
-    let back = Document::<GCounter>::open(NOTES, 5, &backup, Recovery::Covering(&packet)).ok().unwrap().1.saved();
+    let back = Document::<GCounter>::open(NOTES, 5, &backup, Recovery::OldCopy(&packet)).ok().unwrap().1.saved();
     assert!(back.view().value() == 7);
 }
 
@@ -115,7 +115,7 @@ fn save_even_an_invisible_receive() {
     // Passing off the backup as current can still resurrect the key.
     let stale = Map::open(NOTES, 5, &backup, Recovery::Latest).ok().unwrap().1.saved();
     assert!(saved(stale.receive(&late)).view().get(&1) == Some(&8));
-    let repair = Map::open(NOTES, 4, &backup, Recovery::Covering(&a.packet())).ok().unwrap().1.saved();
+    let repair = Map::open(NOTES, 4, &backup, Recovery::OldCopy(&a.packet())).ok().unwrap().1.saved();
     assert!(saved(repair.receive(&late)).view().get(&1).is_none());
 }
 
@@ -150,7 +150,7 @@ fn refusal_and_an_unknown_save_need_different_retries() {
         assert!(values(b.view()) == "b");
         assert!(saved(b.remove(0)).view().len() == 0);
     }
-    assert!(Page::open(NOTES, 5, &before, Recovery::Covering(&packet[..4])).is_err());
+    assert!(Page::open(NOTES, 5, &before, Recovery::OldCopy(&packet[..4])).is_err());
 }
 
 #[test]
@@ -200,7 +200,7 @@ fn another_document_generation_or_schema_changes_nothing() {
         let Ok((there, b)) = Map::new(scope, 2).1.saved().set(1, 9, 11) else { panic!() };
         let packet = b.saved().packet();
         assert!(Map::open(NOTES, 3, &there, Recovery::Latest).is_err());
-        assert!(Map::open(NOTES, 3, &here, Recovery::Covering(&packet)).is_err());
+        assert!(Map::open(NOTES, 3, &here, Recovery::OldCopy(&packet)).is_err());
         let a = refused(refused(a.saved(), &there), &packet);
         assert!(a.view().get(&1) == Some(&8));
     }
@@ -213,8 +213,8 @@ fn the_file_alone_remembers_unsent_edits() {
     drop(pending.saved());
     let a = Page::open(NOTES, 2, &disk, Recovery::Latest).ok().unwrap().1.saved();
     assert!(values(a.view()) == "ab");
-    assert!(Page::open(NOTES, 3, &archive, Recovery::Covering(&[])).is_err());
-    let repaired = Page::open(NOTES, 3, &archive, Recovery::Covering(&a.packet())).ok().unwrap().1.saved();
+    assert!(Page::open(NOTES, 3, &archive, Recovery::OldCopy(&[])).is_err());
+    let repaired = Page::open(NOTES, 3, &archive, Recovery::OldCopy(&a.packet())).ok().unwrap().1.saved();
     assert!(repaired.view() == a.view());
 }
 
@@ -389,8 +389,11 @@ fn a_refusal_says_what_to_do_next() {
         assert!(why(NOTES, 2, &file[..n]) == Some(OpenError::File(Refused::Damaged)));
     }
     // The file is good, and the packet is not.
-    let repair = Counter::open(NOTES, 2, &file, Recovery::Covering(&packet[..9])).err();
+    let repair = Counter::open(NOTES, 2, &file, Recovery::OldCopy(&packet[..9])).err();
     assert!(repair == Some(OpenError::Repair(Refused::Damaged)));
+    // A look changes nothing, and refuses for the same reasons.
+    assert!(doc.peek(&packet).ok().unwrap().value() == 0);
+    assert!(doc.peek(&file).err() == Some(Refused::Kind));
     let (_, old) = Counter::new(NEXT, 3);
     let Err((_, why)) = old.saved().receive(&packet) else { panic!() };
     assert!(why == Refused::Scope(NOTES));
@@ -454,7 +457,7 @@ fn an_uncovered_restore_loses_what_nobody_else_had() {
     let b = saved(b.receive(&a.packet()));
     drop(saved(a.increment(2)));
     // The disk with the 2 is lost. The 5 comes back, and so does everything that others did.
-    let back = Document::<GCounter>::open(NOTES, 3, &backup, Recovery::Covering(&b.packet())).ok().unwrap().1.saved();
+    let back = Document::<GCounter>::open(NOTES, 3, &backup, Recovery::OldCopy(&b.packet())).ok().unwrap().1.saved();
     let back = saved(back.increment(10));
     let b = saved(b.receive(&back.packet()));
     assert!(b.view().value() == 115 && back.view() == b.view());

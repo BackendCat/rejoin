@@ -2,7 +2,7 @@
 
 #![targets("x86_64-linux")]
 
-use rejoin::{GCounter, List, LwwMap, LwwRegister, OrSet, PnCounter, Replica, Stored};
+use rejoin::{Document, GCounter, List, LwwMap, LwwRegister, OrSet, PnCounter, Replica, Scope, Stored};
 
 #[unconfined]
 fn show(name: &str, bytes: &[u8]) {
@@ -62,4 +62,19 @@ fn main() {
     let _ = phone.set(1, String::from("rye bread"));
     phone.merge(laptop.state());
     show("LIST", &phone.state().to_bytes());
+
+    let scope = Scope { document: 0xfedc_ba98_7654_3210, generation: 2, schema: 3 };
+    let (_, pending) = Document::<OrSet<u64>>::adopt(scope, 0x0123_4567_89ab_cdef, one_kept_and_one_gone());
+    if let Ok((file, pending)) = pending.saved().add(10) {
+        show("DOCUMENT_FILE", &file);
+        show("DOCUMENT_PACKET", &pending.saved().packet());
+    }
+}
+
+fn one_kept_and_one_gone() -> OrSet<u64> {
+    let mut phone = Replica::claim(1, OrSet::new());
+    let _ = phone.add(7u64);
+    let _ = phone.add(8);
+    phone.remove(&8);
+    phone.state().clone()
 }

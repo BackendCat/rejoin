@@ -204,7 +204,7 @@ fn live<S: Kept>(seed: u64, steps: u64) {
                 drop(doc);
                 let packet = &sent[random.below(sent.len() as u64) as usize];
                 fresh += 1;
-                match Document::<S>::open(HERE, fresh, &device.backup.bytes, Recovery::Covering(&packet.bytes)) {
+                match Document::<S>::open(HERE, fresh, &device.backup.bytes, Recovery::OldCopy(&packet.bytes)) {
                     Ok(pair) => {
                         let seen = both(&device.backup.seen, &packet.seen);
                         device.file = device.backup.clone();

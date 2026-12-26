@@ -193,7 +193,23 @@ impl<S: Stored + Drop> Document<S> {
         frame(8, self.scope, self.site.id(), self.site.state())
     }
 
-    /// On refusal you get the unchanged document back. Save even a join
+    /// The state in a packet, without merging it. A merge has no way back, so look first at what a peer that you don't
+    /// fully trust has sent.
+    pub fn peek(&self, packet: &[u8]) -> Result<S, Refused>
+        ensures {
+            elim result [
+                | Ok state ↦ (writer : ℕ) × specs.document.Input S-Stored.fits S-Stored.bytes 8 self.now.scope packet.now writer state
+                | Err why ↦ specs.document.Why 8 self.now.scope packet.now why
+            ]
+        }
+    {
+        match read::<S>(8, self.scope, packet) {
+            Ok((writer, state)) => Ok(state),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// On refusal you get the unchanged document back, and why. Save even a join
     /// that shows no visible change before acknowledging the receipt.
     pub fn receive(mut self, packet: &[u8]) -> Result<Save<S>, (Document<S>, Refused)>
         ensures outcome {
@@ -230,18 +246,21 @@ impl<S: Stored + Drop> Document<S> {
     }
 }
 
-/// The program knows the file is current, or has a packet that
-/// together with this backup covers every committed edit and receipt.
+/// What you know of the file that you open. The file itself can't tell that it is an old copy.
 #[derive(Drop)]
 pub enum Recovery<'a> {
+    /// It is what this device saved last.
     Latest,
-    Covering(&'a [u8]),
+    /// It may be older: from a backup, a disk image, a synced folder or another device. The packet is a whole state of
+    /// another device. If that one had received all that this device saved, nothing is lost. If not, what only the lost
+    /// file held is gone, and nothing else is.
+    OldCopy(&'a [u8]),
 }
 
 impl<'a> Model for Recovery<'a> {
     ghost Value = { Option (List ℕ) };
     ghost Latest = { None };
-    ghost Covering = { λ packet. Some packet.now };
+    ghost OldCopy = { λ packet. Some packet.now };
 }
 
 impl<S: Stored + Drop> Document<S> {
@@ -254,8 +273,8 @@ impl<S: Stored + Drop> Document<S> {
         Document { scope, site: Replica::claim(fresh, state) }.stage()
     }
 
-    /// Lock before reading. Supply an id never used for this document.
-    /// We can check only the last writer recorded in the file.
+    /// Lock the file before you read it, so that a second start of the program can't open it too. `fresh` is an id that
+    /// nobody used for this document, such as 64 random bits from the system. We can check only the last writer in the file.
     pub fn open(scope: Scope, fresh: u64, file: &[u8], recovery: Recovery<'_>) -> Result<Save<S>, OpenError>
         ensures outcome {
             elim result [
@@ -318,7 +337,7 @@ impl<S: Stored + Drop> Document<S> {
         let doc = Document { scope, site: Replica::claim(fresh, state) };
         match recovery {
             Recovery::Latest => Ok(doc.stage()),
-            Recovery::Covering(packet) => match doc.receive(packet) {
+            Recovery::OldCopy(packet) => match doc.receive(packet) {
                 Ok(pair) => Ok(pair),
                 Err((_, why)) => Err(OpenError::Repair(why)),
             },

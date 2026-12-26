@@ -3,7 +3,7 @@ Refused: goal returns-clause-joins
 
 --- a/src/document.rt
 +++ b/src/document.rt
-@@ -226,5 +226,5 @@
+@@ -242,5 +242,5 @@
              Err(why) => return Err((self, why)),
          };
 -        self.site.merge(&state);

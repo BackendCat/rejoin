@@ -3,7 +3,7 @@ Refused: goal returns-in-Err-clause-why
 
 --- a/src/document.rt
 +++ b/src/document.rt
-@@ -311,5 +311,5 @@
+@@ -330,5 +330,5 @@
          let (writer, state) = match read::<S>(7, scope, file) {
              Ok(parts) => parts,
 -            Err(why) => return Err(OpenError::File(why)),

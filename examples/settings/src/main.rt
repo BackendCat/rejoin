@@ -1,7 +1,7 @@
 #![targets("x86_64-linux")]
 
 //! A phone and a laptop share settings. The laptop returns first from
-//! its latest file, then from a backup and the phone's covering packet.
+//! its latest file, then from a backup and a packet of the phone.
 
 use std::env;
 use std::fs::{self, File};
@@ -9,7 +9,7 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::process::{self, ExitCode};
 use std::string::String;
 
-use rejoin::{Document, LwwMap, Recovery, Save, Scope};
+use rejoin::{Document, LwwMap, OpenError, Recovery, Refused, Save, Scope};
 
 type Settings = LwwMap<String, String>;
 const SCOPE: Scope = Scope { document: 42, generation: 1, schema: 1 };
@@ -17,7 +17,7 @@ const SCOPE: Scope = Scope { document: 42, generation: 1, schema: 1 };
 #[derive(Drop)]
 enum Trouble {
     File(io::Error),
-    CannotOpen,
+    CannotOpen(OpenError),
     Refused,
     NoLaterTime,
 }
@@ -89,10 +89,10 @@ impl Device {
         let store = Store::lock(folder, "laptop")?;
         let source = match &recovery {
             Recovery::Latest => "laptop",
-            Recovery::Covering(_) => "backup",
+            Recovery::OldCopy(_) => "backup",
         };
         let file = fs::read(format!("{folder}/{source}"))?;
-        let pair = Document::<Settings>::open(SCOPE, new_id()?, &file, recovery).ok_or(Trouble::CannotOpen)?;
+        let pair = Document::<Settings>::open(SCOPE, new_id()?, &file, recovery).map_err(|why| Trouble::CannotOpen(why))?;
         store.save(pair)
     }
 
@@ -165,15 +165,26 @@ fn share_settings(folder: &str) -> Result<(), Trouble> {
     laptop.print_all();
     drop(laptop);
 
-    // The phone just saved everything the laptop had. Without that
-    // evidence a fresh writer alone could still lose the font.
+    // The phone had heard of the font, so it comes back. What the laptop
+    // had saved and never sent would be gone.
     println!("the laptop lost its file, and an old backup takes its place:");
-    let laptop = Device::laptop(folder, Recovery::Covering(&phone.doc.packet()))?;
+    let laptop = Device::laptop(folder, Recovery::OldCopy(&phone.doc.packet()))?;
     laptop.print_all();
     println!("the phone hears what the laptop writes next:");
     let laptop = laptop.set("theme", "light", 200)?;
     phone.receive(&laptop.doc.packet())?;
     Ok(())
+}
+
+/// What to tell the person. Only a damaged file is a reason to look for the backup.
+fn advice(why: OpenError) -> &'static str {
+    match why {
+        OpenError::File(Refused::Damaged) => "the file is damaged: take the backup",
+        OpenError::File(Refused::Scope(_)) => "the file is good, but of another document, or of another version of this program",
+        OpenError::File(Refused::Kind) => "this is no file of a document",
+        OpenError::UsedWriter => "this id was used before: start again",
+        OpenError::Repair(_) => "the file is good, but the packet that should repair it is not",
+    }
 }
 
 /// Works in a new folder, named by the first argument, so it can't write over a file that was there.
@@ -193,7 +204,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(Trouble::File(error)) => eprintln!("{folder}: {error}"),
-        Err(Trouble::CannotOpen) => eprintln!("check the file, scope, writer id and recovery packet"),
+        Err(Trouble::CannotOpen(why)) => eprintln!("{}", advice(why)),
         Err(Trouble::Refused) => eprintln!("a packet was refused"),
         Err(Trouble::NoLaterTime) => eprintln!("no later time is left"),
     }

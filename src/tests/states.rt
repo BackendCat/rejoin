@@ -5,11 +5,12 @@ mod v0_2_0;
 mod v0_3_0;
 mod v0_3_1;
 mod v0_3_2;
+mod v0_4_0;
 
 use std::string::String;
 use std::vec::Vec;
 
-use crate::{GCounter, List, LwwMap, LwwRegister, OrSet, PnCounter, Replica, Stored};
+use crate::{Document, GCounter, List, LwwMap, LwwRegister, OrSet, PnCounter, Recovery, Replica, Scope, Stored};
 
 fn from_hex(text: &str) -> Vec<u8> {
     let digits = text.as_bytes();
@@ -110,4 +111,25 @@ fn states_that_0_3_2_saved_are_read() {
     maps_are_read(v0_3_2::LWW_MAP);
     sets_are_read(v0_3_2::OR_SET);
     lists_are_read(v0_3_2::LIST);
+}
+
+#[test]
+fn states_that_0_4_0_saved_are_read() {
+    counters_are_read(v0_4_0::G_COUNTER, v0_4_0::PN_COUNTER);
+    registers_are_read(v0_4_0::LWW_REGISTER_UNWRITTEN, v0_4_0::LWW_REGISTER);
+    maps_are_read(v0_4_0::LWW_MAP);
+    sets_are_read(v0_4_0::OR_SET);
+    lists_are_read(v0_4_0::LIST);
+}
+
+#[test]
+fn a_file_and_a_packet_that_0_4_0_wrote_are_read() {
+    let scope = Scope { document: 0xfedc_ba98_7654_3210, generation: 2, schema: 3 };
+    let (file, packet) = (from_hex(v0_4_0::DOCUMENT_FILE), from_hex(v0_4_0::DOCUMENT_PACKET));
+    let Ok((_, pending)) = Document::<OrSet<u64>>::open(scope, 5, &file, Recovery::Latest) else { panic!() };
+    let here = pending.saved();
+    assert!(here.view().values() == [&7, &10]);
+    let there = Document::<OrSet<u64>>::new(scope, 6).1.saved();
+    let Ok((_, pending)) = there.receive(&packet) else { panic!() };
+    assert!(pending.saved().view() == here.view());
 }

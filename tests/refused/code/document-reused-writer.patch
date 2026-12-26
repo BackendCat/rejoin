@@ -3,7 +3,7 @@ Refused: goal returns-clause-reuse
 
 --- a/src/document.rt
 +++ b/src/document.rt
-@@ -313,5 +313,5 @@
+@@ -332,5 +332,5 @@
              Err(why) => return Err(OpenError::File(why)),
          };
 -        if fresh == writer {
