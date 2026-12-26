@@ -15,6 +15,8 @@ pub mod List
 pub mod Seats
 pub mod Stored
 pub mod Pair
+pub mod Journal
+pub use Rattle.rejoin.specs.Journal as journal
 pub use Rattle.rejoin.specs.Pair as pair
 pub mod Examples
 pub mod Lemmas

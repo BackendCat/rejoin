@@ -1,0 +1,81 @@
+-- A cut anywhere in the next frame leaves the same complete payloads, in order, and the exact trailing bytes.
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.rejoin.specs.Stored use all_bytes
+from Rattle.std.specs.Collections.BTree use Each
+from native.Decide use dec_lt
+from native.List use length, length-append, length-take_of_le, take, take-append, take_of_length-le
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub fits : Bytes → Type 0
+fits body = length body < 2 ^ 64
+
+abbrev pub header : ℕ → Bytes
+header n = little_endian 8 n ++ little_endian 8 n
+
+abbrev pub frame : Bytes → Bytes
+frame body = header (length body) ++ body
+
+-- none means a bad header. A short frame has no body and is distinct from a bad one.
+abbrev Step : Type 0
+Step = Option (Option (Bytes × Bytes))
+
+pub record Reader : Type 0 where
+  pub read : Bytes → Step
+  pub back : (body rest : Bytes) → fits body → read (frame body ++ rest) ≡ some (some (body, rest))
+  pub tiny : (raw : Bytes) → length raw < 16 → read raw ≡ some none
+  pub short : (n : ℕ) (rest : Bytes) → n < 2 ^ 64 → length rest < n → read (header n ++ rest) ≡ some none
+
+pub torn : (r : Reader) (body : Bytes) → fits body → (cut : ℕ) → cut < length (frame body) →
+    r.read (take cut (frame body)) ≡ some none
+torn r body ok cut less =
+    let h = header (length body) in
+    let size : length h ≡ 16 = refl in
+    elim (dec_lt cut 16) [
+      | yes small ↦ r.tiny _ (omega (length-take_of_le cut (frame body) (omega less), small))
+      | no enough ↦
+          let rest = take (cut - length h) body in
+          let bound : cut - length h < length body = omega (length-append h body, less, size, enough) in
+          ap r.read (take-append cut h body ∙ ap (λ it. it ++ rest) (take_of_length-le h (omega (size, enough))))
+          ∙ r.short _ rest ok (omega (bound, length-take_of_le (cut - length h) body (omega bound)))
+    ]
+
+abbrev Result : Type 0
+Result = Option (List Bytes × Bytes)
+
+abbrev prepend : Bytes → Result → Result
+prepend x none = none
+prepend x (some (xs, rest)) = some (x ∷ xs, rest)
+
+abbrev pub scan : Reader → ℕ → Bytes → Result
+scan r zero raw = none
+scan r (suc fuel) raw = elim (r.read raw) [
+    | none ↦ none
+    | some it ↦ elim it [ none ↦ some ([], raw) | some pair ↦ prepend pair.0 (scan r fuel pair.1) ]
+  ]
+
+pub prefix : (r : Reader) (past : List Bytes) → Each fits past →
+    (body : Bytes) → fits body → (cut : ℕ) → cut < length (frame body) →
+    (fuel : ℕ) → length past < fuel →
+    let tail = take cut (frame body) in
+    scan r fuel (all_bytes frame past ++ tail) ≡ some (past, tail)
+prefix r _ _ _ _ _ _ zero enough = absurd (omega enough)
+prefix r [] _ body ok cut less (suc fuel) _ =
+    ap (λ step. elim step [
+      | none ↦ none
+      | some it ↦ elim it [ none ↦ some ([], take cut (frame body)) | some pair ↦ prepend pair.0 (scan r fuel pair.1) ]
+    ]) (torn r body ok cut less)
+prefix r (x ∷ xs) each body ok cut less (suc fuel) enough =
+    let tail = take cut (frame body) in
+    let rest = all_bytes frame xs ++ tail in
+    ap (scan r (suc fuel)) (append_assoc (frame x) (all_bytes frame xs) tail)
+    ∙ ap (λ step. elim step [
+        | none ↦ none
+        | some it ↦ elim it [ none ↦ some ([], frame x ++ rest) | some pair ↦ prepend pair.0 (scan r fuel pair.1) ]
+      ]) (r.back x rest each.0)
+    ∙ ap (prepend x) (prefix r xs each.1 body ok cut less fuel (omega enough))
