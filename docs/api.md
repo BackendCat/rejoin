@@ -383,10 +383,9 @@ returns the change, a small list that any site may merge.
 - `move_to(i, i)` changes nothing and gives an empty change, so a drag that ends where it began doesn't undo another site's move. `set` to the value that is there already is an edit,
   and can win over another site's new value: skip it if you don't mean that.
 - A removal is final. It wins over every move and value that other sites give the item at the same time, and a later `insert` of the same value makes a new item.
-- A move wins a place, and not an index or a neighbour. So after a merge the item can stand at another index than the one that the move gave it, and two sites that show the same list can show
-  another one once they merge. From A B C D, site 1 calls `move_to(0, 1)` and `move_to(2, 3)`, and site 2 `move_to(3, 2)` and `move_to(1, 0)`. Both show B A D C, and merged it is B D A C: A and
-  D both went before the old place of C, and C has gone from there. Two moves that belong together, such as a swap, are two edits, and one of them can lose. So merge also if the two lists read
-  the same, and compare again afterwards.
+- A move wins a place. After a merge an item can land at a different index. Places depend on how the list grew.
+  Have site 0 append A, B, C and D in order to an empty list. Give sites 1 and 2 that state. Site 1 calls `move_to(0, 1)` and `move_to(2, 3)`, site 2 `move_to(3, 2)` and `move_to(1, 0)`.
+  Both show B A D C. After merging they show B D A C because A and D went before the old place of C. One half of a swap can lose. Merge even equal lists and compare again.
 - What several sites insert or move into one gap all stays, and what two of them put there doesn't mix: all of the one comes before all of the other, in whatever order each works. That holds if
   both start with the same two places around the gap (the start or the end of the list may be one), and each puts every item next to those two or to what it put there itself. For a move, count
   the neighbours after the item is taken out.
