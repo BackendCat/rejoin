@@ -3,9 +3,9 @@ use std::vec::Vec;
 use crate::journal::{Error, Journal};
 use super::model::Random;
 
-fn reject(raw: &[u8], error: Error) {
-    let Err(why) = Journal::open(raw) else { panic!() };
-    assert_eq!(why, error);
+/// The bytes are refused as damaged, and what could be read before that is still there.
+fn damaged(raw: &[u8], last: &[u8]) {
+    assert!(Journal::latest(raw) == Err(Error::Damaged(last.to_vec())));
 }
 
 #[test]
@@ -16,24 +16,24 @@ fn damaged_middle_is_never_a_clean_end() {
     let start = log.len();
     let mut lost = log.clone();
     lost.extend_from_copies(&end);
-    reject(&lost, Error::Damaged(start));
+    damaged(&lost, &[1, 2, 3]);
     log.extend_from_copies(&middle);
     log.extend_from_copies(&end);
     for at in start..start + middle.len() {
         for bit in 0..8 {
             let mut bad = log.clone();
             bad[at] ^= 1 << bit;
-            reject(&bad, Error::Damaged(start));
+            damaged(&bad, &[1, 2, 3]);
         }
     }
     let mut last = log.clone();
     last[start + middle.len() + 16] ^= 1;
-    reject(&last, Error::Damaged(start + middle.len()));
+    damaged(&last, &[2, 3, 4]);
 
-    // Two damaged lengths can look like a crash. Recovery still has to ask the caller.
+    // Two lengths that are damaged alike look like an append that was cut off.
     log[start + 2] ^= 1;
     log[start + 10] ^= 1;
-    reject(&log, Error::Incomplete(start));
+    assert!(Journal::latest(&log) == Err(Error::Cut(vec![1, 2, 3])));
 }
 
 #[test]
@@ -41,9 +41,8 @@ fn cannot_splice_histories_at_the_same_offset() {
     let (mut log, _) = Journal::start(vec![1, 2, 3]);
     let (_, other) = Journal::start(vec![1, 2, 4]);
     let (next, _) = other.append(vec![2, 3, 4]);
-    let offset = log.len();
     log.extend_from_copies(&next);
-    reject(&log, Error::Damaged(offset));
+    damaged(&log, &[1, 2, 3]);
 }
 
 #[test]
@@ -66,13 +65,41 @@ fn shifts_gaps_and_compaction() {
         assert!(append.len() < 200);
         raw.extend_from_copies(&append);
         base = next;
-        let recovered = Journal::open(&raw).unwrap();
-        assert!(recovered.file() == file.as_slice());
+        assert!(Journal::latest(&raw).unwrap() == file);
         if i % 30 == 0 {
             (raw, base) = Journal::start(file.clone());
         }
     }
     let (clear, _) = base.append(Vec::new());
     raw.extend_from_copies(&clear);
-    assert!(Journal::open(&raw).unwrap().file().is_empty());
+    assert!(Journal::latest(&raw).unwrap().is_empty());
+}
+
+/// Few different bytes and short texts, so that runs repeat, overlap and end anywhere.
+#[test]
+fn any_file_follows_any_other() {
+    let mut random = Random(5);
+    for round in 0..20000 {
+        let (mut raw, mut base) = Journal::start(Vec::new());
+        let mut file = Vec::new();
+        for _ in 0..4 {
+            let mut next: Vec<u8> = Vec::new();
+            for _ in 0..random.below(4) {
+                if random.below(3) == 0 || file.is_empty() {
+                    for _ in 0..random.below(50) {
+                        next.push(random.below(1 + round % 3) as u8);
+                    }
+                } else {
+                    let from = random.below(file.len() as u64) as usize;
+                    let to = from + random.below((file.len() - from) as u64 + 1) as usize;
+                    next.extend_from_copies(&file[from..to]);
+                }
+            }
+            let (packet, after) = base.append(next.clone());
+            raw.extend_from_copies(&packet);
+            assert!(Journal::latest(&raw) == Ok(next.clone()));
+            base = after;
+            file = next;
+        }
+    }
 }

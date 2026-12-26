@@ -21,6 +21,7 @@ struct Message {
 #[derive(Drop)]
 struct Device {
     disk: Vec<u8>,
+    base: Option<Journal>,
     sent: Message,
 }
 
@@ -46,42 +47,48 @@ fn check(notes: &Notes, stars: Option<&OrSet<u64>>, seen: &Events) {
     }
 }
 
-/// Fork a crash at every byte. The error identifies an exact prefix that we already reopened and compared.
-/// At cut zero the old file stands. At the far end the entire Save must be there.
-fn write(disk: &mut Vec<u8>, file: Vec<u8>, keep: bool) {
-    let before = disk.len();
-    let (packet, after) = if before == 0 {
-        Journal::start(file)
-    } else {
-        Journal::open(disk).unwrap().append(file)
-    };
-    disk.extend_from_copies(&packet);
-    for cut in before..disk.len() {
-        if cut == before && before != 0 {
-            assert!(Journal::open(&disk[..cut]).is_ok());
-        } else {
-            let Err(why) = Journal::open(&disk[..cut]) else { panic!() };
-            assert_eq!(why, Error::Incomplete(before));
+/// A crash at every byte of an append leaves the file before it. A new journal takes the place of the old one as a whole.
+fn write(device: &mut Device, file: Vec<u8>, keep: bool) {
+    let Some(base) = device.base.take() else {
+        if keep {
+            let (journal, base) = Journal::start(file);
+            device.disk = journal;
+            device.base = Some(base);
         }
+        return;
+    };
+    let disk = &mut device.disk;
+    let before = disk.len();
+    let old = Journal::latest(disk).unwrap();
+    let (packet, base) = base.append(file.clone());
+    disk.extend_from_copies(&packet);
+    for cut in before + 1..disk.len() {
+        assert!(Journal::latest(&disk[..cut]) == Err(Error::Cut(old.clone())));
     }
-    assert!(Journal::open(disk).unwrap().file() == after.file());
-    if !keep {
-        disk.truncate(before);
+    assert!(Journal::latest(disk).unwrap() == file);
+    if keep {
+        device.base = Some(base);
+    } else {
+        disk.truncate(before + packet.len() * (before % 7) / 7);
     }
 }
 
 fn start(id: u64) -> Device {
     let (file, pending) = Document::adopt(OLD, id, blank());
-    let mut disk = Vec::new();
-    write(&mut disk, file, true);
     let sent = Message { scope: OLD, seen: Events::new(), packet: pending.saved().packet() };
-    Device { disk, sent }
+    let mut device = Device { disk: Vec::new(), base: None, sent };
+    write(&mut device, file, true);
+    device
 }
 
 fn reopen<S: Stored + Drop>(device: &mut Device, fresh: u64) -> Document<S> {
-    let base = Journal::open(&device.disk).unwrap();
-    let (file, pending) = Document::<S>::open(device.sent.scope, fresh, base.file(), Recovery::Latest).unwrap();
-    write(&mut device.disk, file, true);
+    let last = match Journal::latest(&device.disk) {
+        Ok(file) | Err(Error::Cut(file)) => file,
+        Err(Error::Damaged(_)) => panic!(),
+    };
+    let (file, pending) = Document::<S>::open(device.sent.scope, fresh, &last, Recovery::Latest).unwrap();
+    device.base = None;
+    write(device, file, true);
     let doc = pending.saved();
     assert!(doc.view().to_bytes() == doc.peek(&device.sent.packet).unwrap().to_bytes());
     doc
@@ -89,7 +96,7 @@ fn reopen<S: Stored + Drop>(device: &mut Device, fresh: u64) -> Document<S> {
 
 fn save<S: Stored + Drop>(device: &mut Device, scope: Scope, change: Save<S>, seen: Events, keep: bool) {
     let (file, pending) = change;
-    write(&mut device.disk, file, keep);
+    write(device, file, keep);
     if keep {
         device.sent = Message { scope, seen, packet: pending.saved().packet() };
     }

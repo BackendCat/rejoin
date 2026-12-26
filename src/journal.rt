@@ -73,7 +73,8 @@ fn frames(raw: &[u8]) -> (Vec<&[u8]>, Option<&[u8]>)
     }
 }
 
-/// The base of the next append. Keep it with the file it came from.
+/// The end of a journal that this run of the program started. Only `start` gives the first one, so a program can't append
+/// to a file that it found: the bytes there can be torn, or not on the disk yet.
 #[derive(Drop)]
 pub struct Journal {
     file: Vec<u8>,
@@ -81,16 +82,17 @@ pub struct Journal {
     chain: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Why the bytes were not read to their end. Both hold the last file that could be read.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// No complete checkpoint, or a short append. The number is the length of the complete prefix.
-    Incomplete(usize),
-    /// A bad frame, checksum, position or change. The number is where that frame started.
-    Damaged(usize),
+    /// The last append was cut off, so its save was never finished. The file is the one before it.
+    Cut(Vec<u8>),
+    /// Something else is wrong, and saves behind it can be lost. The file is an old copy, or empty if there is none.
+    Damaged(Vec<u8>),
 }
 
 impl Journal {
-    /// Replace the journal with these bytes. Do the same to compact, passing the current file.
+    /// The bytes of a new journal that holds this file. They replace the old file or journal as a whole.
     pub fn start(file: Vec<u8>) -> (Vec<u8>, Self) {
         Self::empty().append(file)
     }
@@ -99,7 +101,7 @@ impl Journal {
         Self { file: Vec::new(), bytes: 0, chain: 0 }
     }
 
-    /// Append the bytes and sync before keeping the returned base and acknowledging the Save.
+    /// The bytes to append for this file. If writing or syncing them fails, start again from what is on the disk.
     pub fn append(self, file: Vec<u8>) -> (Vec<u8>, Self) {
         let mut body = Vec::new();
         body.push(10);
@@ -112,29 +114,24 @@ impl Journal {
         (raw, Self { file, bytes, chain })
     }
 
-    /// The entire local file for Document::open.
-    pub fn file(&self) -> &[u8] {
-        &self.file
-    }
-
-    /// Inspect every frame. Never accept an incomplete suffix as a clean end.
-    pub fn open(raw: &[u8]) -> Result<Self, Error> {
+    /// The file that was saved last, for `Document::open`.
+    pub fn latest(raw: &[u8]) -> Result<Vec<u8>, Error> {
         let (bodies, suffix) = frames(raw);
         let mut here = Self::empty();
         for body in bodies.iter() {
-            let at = here.bytes as usize;
-            let Some(next) = here.apply(body) else { return Err(Error::Damaged(at)) };
-            here = next;
+            match here.apply(body) {
+                Some(next) => here = next,
+                None => return Err(Error::Damaged(here.file)),
+            }
         }
-        let at = here.bytes as usize;
         match suffix {
-            None => Err(Error::Damaged(at)),
-            Some(rest) if raw.is_empty() || !rest.is_empty() => Err(Error::Incomplete(at)),
-            Some(_) => Ok(here),
+            Some(rest) if rest.is_empty() && !bodies.is_empty() => Ok(here.file),
+            Some(_) if !bodies.is_empty() => Err(Error::Cut(here.file)),
+            _ => Err(Error::Damaged(here.file)),
         }
     }
 
-    fn apply(self, body: &[u8]) -> Option<Self> {
+    fn apply(&self, body: &[u8]) -> Option<Self> {
         let (data, end) = body.split_at_checked(body.len().checked_sub(8)?)?;
         let (chain, _) = u64::unpack(end)?;
         if checksum(self.chain, data) != chain {

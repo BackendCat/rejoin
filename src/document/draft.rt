@@ -41,6 +41,15 @@ impl<A, B> Document<(A, B)> {
     }
 }
 
+impl<S, P> Draft<S, P> {
+    /// This part as it is now, with the edits of this draft, such as to find the index of a line. It isn't saved yet.
+    pub fn view(&self) -> &S
+        ensures { result.now ≡ self.now.0.state }
+    {
+        self.site.state()
+    }
+}
+
 impl<A, B, P> Draft<(A, B), P> {
     pub fn left(self) -> Draft<A, Left<B, P>>
         ensures { result ≡ (record { id = self.0.id; state = self.0.state.0 }, (self.0.state.1, self.1)) }
