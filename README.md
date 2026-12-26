@@ -100,7 +100,7 @@ Then set up [a program of your own](docs/api.md#a-program-of-your-own): six shor
 
 One file, and one save for edits that belong together ([`examples/notes`](examples/notes/src/main.rt)):
 
-<!-- example: examples/notes/src/main.rt 152-157 -->
+<!-- example: examples/notes/src/main.rt 153-158 -->
 ```rust
         let Ok(draft) = self.note.draft().left().write(String::from(title), now()) else { return Err(Trouble::Edit) };
         let lines = draft.up().right().left();
@@ -115,7 +115,7 @@ One file, and one save for edits that belong together ([`examples/notes`](exampl
 
 `finish()` gives the bytes of the new file, and a `Pending`. Replace the file, sync it, and call `saved()`: only that gives the document back. Then send `packet()`; the others `receive` it, and save too.
 
-If the journal reports damage, `notes FOLDER repair [PACKET]` saves the original as `note.damaged`. Move a previous copy aside first. Keep notes and packets private. If there is no note to repair, use `receive FILE` to start from a packet. Set `umask 077` before going back to 0.5.1 or earlier. Repair in 0.5.0 overwrites the copy.
+If the journal reports damage, `notes FOLDER repair [PACKET]` saves the original as `note.damaged`. Move a previous copy aside first. Keep notes and packets private. Send to a separate file outside the note folder. The command replaces its contents. If there is no note to repair, use `receive FILE` to start from a packet. Set `umask 077` before going back to 0.5.1 or earlier. Repair in 0.5.0 overwrites the copy.
 
 For long notes, a [journal](docs/api.md#appending-saves) appends 300 bytes for a new line among 5,000, in place of 675 KB.
 

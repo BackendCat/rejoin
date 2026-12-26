@@ -51,6 +51,19 @@ with tempfile.TemporaryDirectory() as folder:
     assert b"first" in run("repair")
     assert copy.read_bytes() == damaged
     assert copy.stat().st_mode & 0o077 == 0
+    run("send", note, ok=False)
+    run("send", root / "lock", ok=False)
+    alias = root / "alias"
+    alias.hardlink_to(copy)
+    run("send", alias, ok=False)
+    assert copy.read_bytes() == damaged
+    alias.unlink()
+    alias.symlink_to(note)
+    run("send", alias, ok=False)
+    assert b"second" in run("show")
+    packet.write_bytes(bytes(4096))
+    run("send", packet)
+    assert b"second" in run("receive", packet)
     before = note.read_bytes() + bytes(17)
     note.write_bytes(before)
     run("repair", ok=False)

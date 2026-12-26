@@ -198,7 +198,7 @@ A save writes the whole file. If that is too much for each edit, a `rejoin::jour
 
 From `examples/notes`, with the lock, the order of the calls, and a new journal once the old one is twice as long as the file:
 
-<!-- example: examples/notes/src/main.rt 76-108 -->
+<!-- example: examples/notes/src/main.rt 77-109 -->
 ```rust
     /// A new journal, in place of the one that is there.
     #[unconfined]
@@ -237,7 +237,7 @@ From `examples/notes`, with the lock, the order of the calls, and a new journal 
 
 And at the start of the program:
 
-<!-- example: examples/notes/src/main.rt 124-146 -->
+<!-- example: examples/notes/src/main.rt 125-147 -->
 ```rust
         let bytes = fs::read(&path)?;
         let file = match Journal::latest(&bytes) {
@@ -271,7 +271,7 @@ And at the start of the program:
   The notes example creates and syncs `note.damaged` and syncs the folder before replacing `note`.
   If that name is taken, repair stops. Keep both files. Move the earlier copy aside before retrying.
   After a failed write the copy may be short. Before going back to 0.5.0 move it aside. Its repair command overwrites that name.
-  Keep packets outside the journal folder. Use a private folder. Even a read replaces the note. The example requests mode `0600` for the new note, repair copy and new packets.
+  Keep packets outside the journal folder. Send replaces its destination. It refuses an open file that is the current note, lock or recovery copy, even under another name. Use a private folder. Even a read replaces the note. The example requests mode `0600` for the new note, repair copy and new packets.
   An existing packet keeps its permissions. Before going back to 0.5.1 or earlier set `umask 077` or even a read can make a private note readable by others. If the note is missing, repair stops. Use `receive FILE` to start from a packet. Other commands start with an empty note.
 - **If a write fails**, drop everything and start again. The edit may be there or not.
 - **One program at a time.** Hold a lock on a file of its own while you use the journal. Two programs that append to one journal damage it.

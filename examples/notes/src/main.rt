@@ -6,7 +6,7 @@
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::process::ExitCode;
 use std::string::String;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -23,6 +23,7 @@ enum Trouble {
     File(io::Error),
     Damaged,
     Missing,
+    StoreFile,
     CannotOpen(OpenError),
     Packet(Refused),
     Edit,
@@ -202,7 +203,21 @@ fn run(args: &[String]) -> Result<(), Trouble> {
         ("show", None, _, _) => device.print(),
         ("add", Some(title), Some(line), Some(tag)) => device.add(title, line, tag)?.print(),
         ("send", Some(packet), None, _) => {
-            let mut out = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(packet)?;
+            // Compare the open file under the store lock. Another name may reach the same file.
+            let mut out = OpenOptions::new().write(true).create(true).mode(0o600).open(packet)?;
+            let target = out.metadata()?;
+            if target.is_file() {
+                for name in ["note", "note.damaged", "lock"] {
+                    let path = format!("{folder}/{name}");
+                    if fs::exists(&path)? {
+                        let saved = fs::metadata(&path)?;
+                        if target.dev() == saved.dev() && target.ino() == saved.ino() {
+                            return Err(Trouble::StoreFile);
+                        }
+                    }
+                }
+                std::fs::logged::Logged::set_len(&mut out, 0)?;
+            }
             out.write_all(&device.note.packet())?;
         }
         ("receive", Some(packet), None, _) => device.receive(&fs::read(packet)?)?.print(),
@@ -220,6 +235,7 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => return ExitCode::SUCCESS,
         Err(Trouble::File(why)) => eprintln!("{why}"),
+        Err(Trouble::StoreFile) => eprintln!("send to a separate packet file outside the note folder"),
         Err(Trouble::Missing) => eprintln!("no note to repair. Use receive FILE to start from a packet"),
         Err(Trouble::Damaged) => eprintln!("the note is damaged: repair it, with a packet of another device if there is one"),
         Err(Trouble::CannotOpen(why)) => eprintln!("this is no note that this version can open: {why:?}"),
