@@ -6,6 +6,21 @@
 The contracts say what each call gives, also when it has to give an error, so a library that refuses everything does not keep them.
 What they say nothing about is time and memory. A *site* is one copy with an id of its own.
 
+## From a saved file to a returning device
+
+| Step | Check |
+|---|---|
+| Complete journal frames to file | Proved by `Journal::latest`. For a valid prefix followed by a complete tag-10 body with a wrong offset or checksum, `damaged` gives the prior file and an error. `cut` handles a short append. |
+| File to state | Proved by `Document::open` (`accepts`, `why`, `latest`). With the same scope and a fresh writer, reopening a saved file gives the same state. The writer in the next file changes. |
+| Offline state plus peer packet to new file | Proved by `repaired`, `outcome` and [returned](../specs/Lemmas/Return.antt). For any two reachable histories in this scope, joining any contribution from either into the result leaves it unchanged. |
+| Bytes on disk and eventual delivery | Trust the store to save before acknowledging, keep a current copy and never reuse an id. Test cases include 4096 intervening edits and duplicate delivery. |
+
+A change can turn one legal file into another. The test
+`a_valid_change_needs_a_separate_record_to_detect_it` changes a five to a four.
+A checksum can also match by accident. No time limit on a merge can
+restore the only lost copy of an edit. Deletions and later assignments
+can still hide earlier values.
+
 ## Promises
 
 **Come together**

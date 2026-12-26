@@ -474,3 +474,34 @@ fn several_edits_with_one_save() {
         assert!(values(Page::open(NOTES, 2, &disk, Recovery::Latest).ok().unwrap().1.saved().view()) == text);
     }
 }
+
+#[test]
+fn a_valid_change_needs_a_separate_record_to_detect_it() {
+    let scope = Scope { document: 1, generation: 2, schema: 3 };
+    let start = Document::<GCounter>::new(scope, 4).1.saved();
+    let Ok((mut bytes, _)) = start.increment(5) else { panic!() };
+    // The low byte of this writer's count. Both 4 and 5 are legal.
+    assert!(bytes.len() == 58 && bytes[50] == 5);
+    bytes[50] ^= 1;
+    let opened = Document::<GCounter>::open(scope, 5, &bytes, Recovery::Latest);
+    assert!(opened.ok().unwrap().1.saved().view().value() == 4);
+    bytes.pop();
+    assert!(Document::<GCounter>::open(scope, 6, &bytes, Recovery::Latest).is_err());
+}
+
+#[test]
+fn offline_save_meets_a_later_history() {
+    let old = Document::<GCounter>::new(NOTES, 4).1.saved();
+    let Ok((bytes, pending)) = old.increment(17) else { panic!() };
+    let late = pending.saved().packet();
+    let mut peer = Document::<GCounter>::new(NOTES, 5).1.saved();
+    for _ in 0..4096 {
+        peer = saved(peer.increment(1));
+    }
+    let packet = peer.packet();
+    let Ok((again, pending)) = Document::<GCounter>::open(NOTES, 6, &bytes, Recovery::OldCopy(&packet)) else { panic!() };
+    assert!(pending.saved().view().value() == 4113);
+    let back = saved(Document::<GCounter>::open(NOTES, 7, &again, Recovery::Latest));
+    let peer = saved(saved(peer.receive(&late)).receive(&late));
+    assert!(peer.view().value() == 4113 && back.view().value() == 4113);
+}

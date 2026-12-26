@@ -1,0 +1,39 @@
+-- A saved state and a packet can have histories of any finite length.
+-- This uses the two success clauses of Document::open. The new file
+-- contains the joined state under the new writer, ready to open again.
+from Prim.Native.Nat use ℕ
+from Rattle.rejoin.specs.Document use Document, Input, Output, Staged
+from Rattle.rejoin.specs.Lemmas.Convergence use seen-below
+from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice, Reached, merges
+from std.List use List, ◌++◌
+from std.Logic use ◌≢◌
+from std.Path use subst, sym, ◌≡◌
+
+mod _ {A : Type 0} (fits : A → Type 0) (bytes : A → List ℕ) where
+  abbrev Save : Type 0
+  Save = List ℕ × Document A
+
+  pub again : (file : Save) → Staged fits bytes file →
+      Input fits bytes 7 file.1.scope file.0 file.1.site.id file.1.site.state
+  again file staged = staged
+
+  mod _ {valid : A → Type 0} {join : A → A → A} (laws : IsSemilattice valid join) where
+    pub returned : (file : Save) (peer : Document A) (raw : List ℕ) (next : Save)
+        → Staged fits bytes file → Output fits bytes 8 peer raw → peer.scope ≡ file.1.scope
+        → next.1.site.id ≢ file.1.site.id
+        → Staged fits bytes next → next.1.scope ≡ file.1.scope
+        → ((writer : ℕ) (state : A) → Input fits bytes 7 file.1.scope file.0 writer state →
+            (sender : ℕ) (other : A) → Input fits bytes 8 file.1.scope raw sender other →
+            next.1.site.id ≢ writer → next.1.site.state ≡ join state other)
+        → (local remote : List A)
+        → Reached valid join local file.1.site.state → Reached valid join remote peer.site.state
+        → let both = join file.1.site.state peer.site.state in
+          Input fits bytes 7 file.1.scope next.0 next.1.site.id both
+          × ((x : A) → Among x (local ++ remote) → join x next.1.site.state ≡ next.1.site.state)
+    returned file peer raw next staged packet same fresh written scope repaired local remote one two =
+        let incoming = subst (λ s. Input fits bytes 8 s raw peer.site.id peer.site.state) same packet in
+        let eq = repaired _ _ (again file staged) _ _ incoming fresh in
+        let saved = subst (λ s. Input fits bytes 7 s next.0 next.1.site.id next.1.site.state) scope (again next written) in
+        let reached = subst (Reached valid join (local ++ remote)) (sym eq) (merges one two) in
+        (subst (Input fits bytes 7 file.1.scope next.0 next.1.site.id) eq saved,
+          λ x is. (seen-below laws reached x is).1)
