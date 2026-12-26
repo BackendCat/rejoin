@@ -54,7 +54,7 @@ A state is a plain value: `GCounter`, `PnCounter`, `LwwRegister<T>`, `LwwMap<K, 
 through a [`Document`](#document), which keeps a file for it, or through a `Replica`, which pairs a state with
 the id of its site, so `OrSet::new().add(5)` finds no method `add`. `merge` also works on a bare state, through the trait `Merge`.
 
-| Type | Make | Edit (on a `Replica`; on a `Document`, [the same names](#edit-a-document)) | Read |
+| Type | Make | Edit ([`Document`](#edit-a-document) sends a whole packet. Only `Replica` has `change()`) | Read |
 |---|---|---|---|
 | `GCounter` | `new()`, `from_counts(BTreeMap<u64, u64>) -> GCounter` | `increment(by: u64) -> Result<(), Overflow>`, `change() -> GCounter` | `value() -> u128`, `counts() -> &BTreeMap<u64, u64>` |
 | `PnCounter` | `new()`, `from_parts(added: GCounter, taken: GCounter) -> PnCounter` | `increment(by)`, `decrement(by)`, both `Result<(), Overflow>`, `change() -> PnCounter` | `value() -> i128`, `added() -> &GCounter`, `taken() -> &GCounter` |
@@ -70,7 +70,7 @@ type also needs `Pack`. An `Option` is `Pack` but no `Element`, so it can be a p
 None has `Debug` or `Display`: print what you read. The proof of `==` is `same_sets` and its siblings in
 [`examples/restore`](../examples/restore/src/lib.rt).
 
-- The getters lend, and `from_counts`, `from_parts` and `from_written` take ownership. To rebuild from what you read, `.clone()` it. `from_bytes` only
+- Getters returning references lend. Counter values are copied. `from_counts`, `from_parts` and `from_written` take ownership. `from_bytes` only
   borrows its slice.
 - A function that prints or uses files is `#[unconfined]`, as `main` in [`examples/hello`](../examples/hello/src/main.rt) is, unless you prove what it writes,
   as [`examples/sites`](../examples/sites/src/main.rt) does.
