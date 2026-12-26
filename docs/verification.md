@@ -150,6 +150,48 @@ what the library does then, and why `docs/guarantees.md` asks a program to avoid
 `src/tests/states/` holds what each version since 0.2.0 saved, written by the program `tests/states` when built with that version. This version has to read it, go on from it and
 save it as the same bytes.
 
+## Document histories
+
+The [handle](../src/document.rt) owns one Replica. Its successful edits
+consume it. A Pending has no send, view or edit method. Its only call
+`saved` returns the exact next Document. Both the old handle and the
+pending one are used up. This is how the type checker enforces the
+order. The application tells the truth about durable replacement.
+
+[Calls](../specs/Sessions.antt) describes one scope at commit boundaries.
+A save counts at replacement, even when the process dies before reporting
+success. A refused call, a read or a private candidate lost before
+replacement leaves the same history. A crash can occur after any prefix.
+The proofs use one slot per writer and keep retired slots for reasoning.
+The program needs only its own latest file and a fresh id on restart.
+
+- [Document](../specs/Lemmas/Document.antt) connects the contracts to the
+  history. `Ready` identifies the file and returned handle with the
+  same disk state. `sent` identifies the bytes that `receive` reads.
+  [Effects](../specs/Lemmas/Effects.antt) gives each successful edit a
+  valid contribution that joins to the new state. The handle sends
+  only whole states.
+- [Sessions](../specs/Lemmas/Sessions.antt) proves `once`, `unused`
+  and `retired`. Given fresh allocations, each new writer starts with
+  an untouched slot. The previous writer cannot edit again. `history`
+  maps every prefix to a Run. A restart counts as a private transfer
+  of the last file to the new writer. This extra logical packet needs
+  no network send. A covered repair gives exactly what receiving
+  before the crash and opening the latest file would give.
+- `source` finds a current writer for each saved contribution.
+  `settled` constructs the final exchange from sends and receives,
+  in any order and with repeats. `merged-all` says the result covers
+  every saved edit. `after-exchange` and `both-after-exchange` in
+  [SavedCounts](../specs/Lemmas/SavedCounts.antt) sum gains over the
+  edit log for the unsigned counter and both sides of the signed one.
+  [Restart](../specs/Lemmas/Restart.antt) checks five, crash before
+  sending, two more under a fresh writer, duplicate delivery and seven.
+- `body` checks the role and all three scope fields before decoding
+  the state. `receive.foreign` returns the exact old handle on mismatch,
+  even for an arbitrary payload. `open` checks file and repair separately.
+  The [tests](../src/tests/document.rt) repeat the histories in lifetime
+  and include wrong roles, forged messages, collisions and truncation.
+
 ## Outside the proofs
 
 - Authenticity and corruption. A hostile peer can send a valid state that covers every add and so
@@ -159,15 +201,17 @@ save it as the same bytes.
   writes of sites that have not seen its write, until their clocks pass it; a site that has seen it writes a later time at
   once: the later of its clock and one past the last write. At equal times the higher site id wins. A write with the largest time
   makes every later one return `Overflow`. In a map all this holds for each key by itself, and the other keys go on.
-- Unique ids. Convergence does not need them; meaning does (lost increments, lost adds). `Replica::claim` says in its
-  comment that no other site may use the id.
-- Restarts. A site restored from an old backup that keeps its id reuses counts and dots. Its new updates can be
-  lost, and so can older adds that other sites already hold. No call can notice that, since an old state is a valid one. [What a program has to do](api.md#after-a-restart-or-a-restore)
-  is to save the whole state after each edit and each merge, and to come back under a new id if its file may be an old copy. A change alone is not a backup: it lacks
-  all else that the site knew, and an older write that arrives late then stays (`a_site_restored_from_its_last_change_forgets_a_removal`).
+- Allocation of fresh ids. Document refuses the last writer in the
+  file. It cannot see independent allocations on other devices.
+- Storage and transport. The program locks, saves, acknowledges and
+  retries. It has to know when a file is the latest or when a repair
+  covers missing work. A fresh id does not establish either fact.
+  [Recovery](api.md#after-a-restart-or-a-restore) applies to Replica too.
 - Growth. Each id stays in a counter and in a set's context for ever, and each key in a map. Entries of a set go when they are removed. A list keeps a mark
   for each removed item.
-- What the bytes mean. They carry no checksum, no signature and no name of the element type. That `docs/format.md` says in words what
+- What the bytes mean. A Document checks the agreed schema number.
+  It cannot check that your program chose the right number. Bare
+  states carry no type name. Neither format has a checksum or signature. That `docs/format.md` says in words what
   `specs/Stored.antt` says in AnTT is checked by tests of fixed bytes, not proved. The proofs hold for any format in which each state has bytes of its own,
   so they would not notice a change of the format: those tests and the closed cases in `specs/Examples.antt` do.
 - `Pack` for a type of your own: its proof is part of your build, not of this one. What an `unpack` of yours reserves or how long it takes is not
@@ -177,6 +221,8 @@ save it as the same bytes.
 
 ## Scope and costs
 
+- Each successful Document edit, receive or open serializes the whole
+  new state. Each packet and file adds 33 bytes to that state.
 - State-based. A merge takes a state, whole or the small one that an edit of a map or a list and `change()` of a counter give. Registers and
   sets have only their whole state, and there are no operations to replay.
 - The costs count comparisons and copies of keys and values. One of a `String` takes time in its length.
@@ -213,8 +259,12 @@ whose imports or whole declarations differ from upstream's. The proved build doe
 
 ## Planted bugs
 
-Planted bugs in the code and in the definitions are refused, each where its patch says (`tests/refused/`). The
-examples are proved: `sites` has a verdict about what a set and a counter hold after late and repeated deliveries, and
+Each patch in `tests/refused/` names the failure that the check expects.
+The eight `code/document-*.patch` files drop a document or generation
+check, save a packet as a file, reuse a writer, skip a repair or a
+receipt, lose an increment or change a write time.
+
+Some examples also have proofs. `sites` has a verdict about what a set and a counter hold after late and repeated deliveries, and
 `restore` shows that a caller gets the validity of a rebuilt set and the meaning of `==` (its proofs take upstream's rule set
 `with_lists`).
 
