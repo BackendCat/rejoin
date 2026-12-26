@@ -6,7 +6,7 @@ the laptop is back from its file, and hears changes late, twice and in the wrong
   beta is gone
   theme is now dark
 a message that lost its last byte:
-  refused 50 bytes
+  refused 164 bytes
 the phone hears of the font in the laptop's whole state:
   font is now large
 phone:
@@ -16,8 +16,8 @@ laptop:
   font = large
   theme = dark
 the laptop lost its file, and an old backup takes its place:
-  beta is gone
-  font is now large
-  theme is now dark
+laptop:
+  font = large
+  theme = dark
 the phone hears what the laptop writes next:
   theme is now light

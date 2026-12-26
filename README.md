@@ -120,33 +120,43 @@ Each edit but `remove` of a set returns a `Result`. If a number no longer fits o
 
 ## Settings on two devices
 
-With `use rejoin::Stored`, every type has `to_bytes()` and `from_bytes(&[u8]) -> Option<Self>`.
+If each device has a file, [Document](docs/api.md#document) can keep the
+file and the packets apart. Agree on a document number, generation and
+schema. Give each start a fresh writer id. An edit or a receipt consumes
+the document. You get bytes for the whole file and a Pending. Save the
+bytes durably before calling `saved()`. Only then can you see, edit or
+send the new state.
 
-- **Save** the whole state, `site.state().to_bytes()`, after each edit and each merge. After a restart, a device goes on from it.
-- **Send** the change that an edit of a map or a list returns: a small state with that one edit. `change()` on the replica of a counter gives this site's own counts.
+From [settings](examples/settings/src/main.rt), under the device's lock:
 
-Follow the [commit and recovery rule](docs/guarantees.md#commit-and-recovery). Save first, then send. From [`examples/settings`](examples/settings/src/main.rt):
-
-<!-- example: examples/settings/src/main.rt 100-106 -->
+<!-- example: examples/settings/src/main.rt 64-74 -->
 ```rust
-    /// Saves everything, and then gives the bytes to send, which hold this one write.
     #[unconfined]
-    fn set(&mut self, key: &str, value: &str, now: u64) -> Result<Vec<u8>, Trouble> {
-        let change = self.site.set(String::from(key), String::from(value), now)?;
-        self.save()?;
-        Ok(change.to_bytes())
+    fn save(self, pair: Save<Settings>) -> Result<Device, Trouble> {
+        let (bytes, pending) = pair;
+        let (folder, name) = (&self.folder, self.name);
+        let mut file = File::create(format!("{folder}/{name}.new"))?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        fs::rename(format!("{folder}/{name}.new"), format!("{folder}/{name}"))?;
+        File::open(folder)?.sync_all()?;
+        Ok(Device { store: self, doc: pending.saved() })
     }
 ```
 
-A change may arrive late, twice or out of order. It doesn't know the rest, so never restart from one. Send a whole state to a new device, after each start, and now and then: it brings what was in lost changes, if its site has seen them.
+Send `doc.packet()` after saving. The other device calls `doc.receive(&packet)`.
+Save even when no key reads differently. A removal can arrive before
+the old write. After a crash send again. If you have a backup, first
+get a packet known to cover the missing work. Otherwise stop. A fresh
+id cannot recover an edit that existed only on the lost disk.
 
-The other device reads both with `from_bytes`, which gives `None` for a message that was cut short, and merges them. `changed_by` lists the keys that will read differently, so call it before `merge`. Merge and save also if it lists none: a removal can arrive before its write.
+For smaller messages keep using Replica and Stored. Save the whole
+state with `site.state().to_bytes()` and label the bytes yourself. A
+change of a map or list can travel alone. Never restart from one.
+[The same recovery rule applies](docs/guarantees.md#commit-and-recovery).
 
-Don't `set` a default, or a field that nobody changed: the later time wins, so a new device would replace everybody's settings. Show the default where `get` gives `None`.
-
-A file can't tell that it is an old copy. If it comes from a backup, a disk image, a synced folder or another device, claim a new id, and merge another device's whole state before the first edit. Otherwise new edits can vanish. In a map a new id at each start costs nothing, [in other types it does](docs/api.md#after-a-restart-or-a-restore). [What else your program has to do](docs/guarantees.md#your-part).
-
-The bytes have no checksum, aren't encrypted, and don't say what `K` and `V` are: read them as the type that wrote them. The first byte is the number of the [format](docs/format.md), and none changes under its number.
+Show a default when `get` gives `None`. Writing it could replace a
+choice on another device. [What your program has to do](docs/guarantees.md#your-part).
 
 ## A list that two people edit
 

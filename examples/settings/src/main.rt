@@ -1,25 +1,23 @@
 #![targets("x86_64-linux")]
 
-//! A phone and a laptop share settings. The laptop is offline for a while, and starts again from its file. Later that file is
-//! lost, and the laptop comes back from a backup.
+//! A phone and a laptop share settings. The laptop returns first from
+//! its latest file, then from a backup and the phone's covering packet.
 
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
 use std::process::{self, ExitCode};
 use std::string::String;
-use std::vec::Vec;
 
-use rejoin::{LwwMap, Overflow, Replica, Stored};
+use rejoin::{Document, LwwMap, Recovery, Save, Scope};
 
 type Settings = LwwMap<String, String>;
+const SCOPE: Scope = Scope { document: 42, generation: 1, schema: 1 };
 
 #[derive(Drop)]
 enum Trouble {
     File(io::Error),
-    /// The file isn't one that `save` wrote.
-    Damaged,
-    /// A message that isn't a whole `Settings`. Nothing of it is taken, so its sender has to send it again.
+    CannotOpen,
     Refused,
     NoLaterTime,
 }
@@ -30,168 +28,147 @@ impl From<io::Error> for Trouble {
     }
 }
 
-impl From<Overflow> for Trouble {
-    fn from(_: Overflow) -> Trouble {
-        Trouble::NoLaterTime
-    }
-}
-
-/// 64 random bits. Each start takes a new id, so none is kept, and an old or copied file can't bring one back that is in use.
-/// In a map that costs nothing. A counter or a set keeps 16 bytes for each id that edited it.
-#[unconfined] // allows files and printing
+/// Draw again on every start. A random id can collide. A service that
+/// needs certainty assigns ids and remembers which it gave out.
+#[unconfined]
 fn new_id() -> io::Result<u64> {
     let mut id = [0; 8];
     File::open("/dev/urandom")?.read_exact(&mut id)?;
     Ok(u64::from_le_bytes(id))
 }
 
-/// Fails if another program has the file open: each would write over what the other saved. The lock ends with the `Device`.
-#[unconfined]
-fn lock(folder: &str, name: &str) -> io::Result<File> {
-    let lock = File::create(format!("{folder}/{name}.lock"))?;
-    lock.try_lock()?;
-    Ok(lock)
-}
-
 #[derive(Drop)]
-struct Device {
-    site: Replica<Settings>,
+struct Store {
     folder: String,
     name: &'static str,
     lock: File,
 }
 
+#[derive(Drop)]
+struct Device {
+    store: Store,
+    doc: Document<Settings>,
+}
+
+impl Store {
+    /// Keep the lock from before the read until the device closes.
+    #[unconfined]
+    fn lock(folder: &str, name: &'static str) -> io::Result<Store> {
+        let lock = File::create(format!("{folder}/{name}.lock"))?;
+        lock.try_lock()?;
+        Ok(Store { folder: String::from(folder), name, lock })
+    }
+
+    /// A failed save leaves no handle to edit or send from. Reopen the
+    /// latest file. A crash can leave either version on disk.
+    #[unconfined]
+    fn save(self, pair: Save<Settings>) -> Result<Device, Trouble> {
+        let (bytes, pending) = pair;
+        let (folder, name) = (&self.folder, self.name);
+        let mut file = File::create(format!("{folder}/{name}.new"))?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        fs::rename(format!("{folder}/{name}.new"), format!("{folder}/{name}"))?;
+        File::open(folder)?.sync_all()?;
+        Ok(Device { store: self, doc: pending.saved() })
+    }
+}
+
 impl Device {
-    /// For the first start only. It fails if there is a file already: a device that began again from nothing would lose
-    /// what it wrote and never sent.
     #[unconfined]
     fn create(folder: &str, name: &'static str) -> Result<Device, Trouble> {
-        let lock = lock(folder, name)?;
+        let store = Store::lock(folder, name)?;
         if fs::exists(format!("{folder}/{name}"))? {
             return Err(Trouble::File(io::Error::from(ErrorKind::AlreadyExists)));
         }
-        let device = Device { site: Replica::claim(new_id()?, Settings::new()), folder: String::from(folder), name, lock };
-        device.save()?;
-        Ok(device)
-    }
-
-    /// For every later start. The file can't tell that it is an old copy: see `come_back_from_a_backup`.
-    #[unconfined]
-    fn reopen(folder: &str, name: &'static str) -> Result<Device, Trouble> {
-        let lock = lock(folder, name)?;
-        let bytes = fs::read(format!("{folder}/{name}"))?;
-        let settings = Settings::from_bytes(&bytes).ok_or(Trouble::Damaged)?;
-        Ok(Device { site: Replica::claim(new_id()?, settings), folder: String::from(folder), name, lock })
-    }
-
-    /// Under another name first, so a crash leaves the old file or the new one. The syncs put the file and then its
-    /// name on the disk before anything is sent or shown. After an error, start again from the file. This was not tried
-    /// with a real power cut.
-    #[unconfined]
-    fn save(&self) -> io::Result<()> {
-        let (folder, name) = (&self.folder, self.name);
-        let mut file = File::create(format!("{folder}/{name}.new"))?;
-        file.write_all(&self.site.state().to_bytes())?;
-        file.sync_all()?;
-        fs::rename(format!("{folder}/{name}.new"), format!("{folder}/{name}"))?;
-        File::open(folder)?.sync_all()
-    }
-
-    /// Saves everything, and then gives the bytes to send, which hold this one write.
-    #[unconfined]
-    fn set(&mut self, key: &str, value: &str, now: u64) -> Result<Vec<u8>, Trouble> {
-        let change = self.site.set(String::from(key), String::from(value), now)?;
-        self.save()?;
-        Ok(change.to_bytes())
+        store.save(Document::<Settings>::new(SCOPE, new_id()?))
     }
 
     #[unconfined]
-    fn remove(&mut self, key: &str, now: u64) -> Result<Vec<u8>, Trouble> {
-        let change = self.site.remove(String::from(key), now)?;
-        self.save()?;
-        Ok(change.to_bytes())
+    fn laptop(folder: &str, recovery: Recovery<'_>) -> Result<Device, Trouble> {
+        let store = Store::lock(folder, "laptop")?;
+        let source = match &recovery {
+            Recovery::Latest => "laptop",
+            Recovery::Covering(_) => "backup",
+        };
+        let file = fs::read(format!("{folder}/{source}"))?;
+        let pair = Document::<Settings>::open(SCOPE, new_id()?, &file, recovery).ok_or(Trouble::CannotOpen)?;
+        store.save(pair)
     }
 
-    /// Takes a change or a whole state: both are a `Settings`. `Ok` means that it is saved, so that the sender may forget it.
     #[unconfined]
-    fn receive(&mut self, bytes: &[u8]) -> Result<(), Trouble> {
-        let other = Settings::from_bytes(bytes).ok_or(Trouble::Refused)?;
-        // A clock that is far ahead would win over every later write of the others, so a real program checks
-        // `other.newest_time()` against its own clock here.
-        let changed = self.site.state().changed_by(&other);
-        // Merge and save also if no key reads differently: a removal of a key that isn't here yet stops an older write
-        // of it that is still on its way.
-        self.site.merge(&other);
-        self.save()?;
-        for key in changed {
-            match other.get(key) {
+    fn update(self, key: &str, value: Option<&str>, now: u64) -> Result<Device, Trouble> {
+        let value = value.map(|v| String::from(v));
+        let Ok(pair) = self.doc.update(String::from(key), value, now) else { return Err(Trouble::NoLaterTime) };
+        self.store.save(pair)
+    }
+
+    #[unconfined]
+    fn receive(self, packet: &[u8]) -> Result<Device, Trouble> {
+        let before = self.doc.view().clone();
+        let Ok(pair) = self.doc.receive(packet) else { return Err(Trouble::Refused) };
+        let saved = self.store.save(pair)?;
+        let after = saved.doc.view();
+        for key in before.changed_by(after) {
+            match after.get(key) {
                 Some(value) => println!("  {key} is now {value}"),
                 None => println!("  {key} is gone"),
             }
         }
-        Ok(())
+        Ok(saved)
     }
 
     #[unconfined]
     fn print_all(&self) {
-        println!("{}:", self.name);
-        for key in self.site.state().entries().keys() {
-            if let Some(value) = self.site.state().get(key) {
+        println!("{}:", self.store.name);
+        for key in self.doc.view().entries().keys() {
+            if let Some(value) = self.doc.view().get(key) {
                 println!("  {key} = {value}");
             }
         }
     }
 }
 
-/// Times are given here as numbers. A program takes them from its clock.
 #[unconfined]
 fn share_settings(folder: &str) -> Result<(), Trouble> {
-    let mut phone = Device::create(folder, "phone")?;
-    phone.set("beta", "on", 100)?;
-    phone.set("font", "small", 100)?;
-    phone.set("theme", "light", 100)?;
+    let phone = Device::create(folder, "phone")?
+        .update("beta", Some("on"), 100)?
+        .update("font", Some("small"), 100)?
+        .update("theme", Some("light"), 100)?;
 
     println!("the laptop is new, so it gets the phone's whole state:");
-    let mut laptop = Device::create(folder, "laptop")?;
-    laptop.receive(&phone.site.state().to_bytes())?;
+    let laptop = Device::create(folder, "laptop")?.receive(&phone.doc.packet())?;
     fs::write(format!("{folder}/backup"), fs::read(format!("{folder}/laptop"))?)?;
-    laptop.set("font", "large", 150)?;
-    drop(laptop);
+    drop(laptop.update("font", Some("large"), 150)?);
 
-    let dark = phone.set("theme", "dark", 160)?;
-    let no_beta = phone.remove("beta", 170)?;
+    let phone = phone.update("theme", Some("dark"), 160)?;
+    let dark = phone.doc.packet();
+    let phone = phone.update("beta", None, 170)?;
 
     println!("the laptop is back from its file, and hears changes late, twice and in the wrong order:");
-    let mut laptop = Device::reopen(folder, "laptop")?;
-    laptop.receive(&no_beta)?;
-    laptop.receive(&dark)?;
-    laptop.receive(&dark)?;
+    let laptop = Device::laptop(folder, Recovery::Latest)?
+        .receive(&phone.doc.packet())?.receive(&dark)?.receive(&dark)?;
     println!("a message that lost its last byte:");
-    if let Some((_, cut)) = dark.split_last() {
-        match laptop.receive(cut) {
-            Err(Trouble::Refused) => println!("  refused {} bytes", cut.len()),
-            other => other?,
-        }
-    }
+    let Some((_, cut)) = dark.split_last() else { return Err(Trouble::Refused) };
+    let Err(doc) = laptop.doc.receive(cut) else { return Err(Trouble::Refused) };
+    println!("  refused {} bytes", cut.len());
+    let laptop = Device { store: laptop.store, doc };
 
     println!("the phone hears of the font in the laptop's whole state:");
-    phone.receive(&laptop.site.state().to_bytes())?;
+    let phone = phone.receive(&laptop.doc.packet())?;
     phone.print_all();
     laptop.print_all();
     drop(laptop);
-    come_back_from_a_backup(folder, &mut phone)
-}
 
-/// The file doesn't know the last writes, so a new one could get an earlier time than they have, and lose. So before it edits, the
-/// laptop gets back from the phone what it had sent. What it never sent is lost.
-#[unconfined]
-fn come_back_from_a_backup(folder: &str, phone: &mut Device) -> Result<(), Trouble> {
+    // The phone just saved everything the laptop had. Without that
+    // evidence a fresh writer alone could still lose the font.
     println!("the laptop lost its file, and an old backup takes its place:");
-    fs::rename(format!("{folder}/backup"), format!("{folder}/laptop"))?;
-    let mut laptop = Device::reopen(folder, "laptop")?;
-    laptop.receive(&phone.site.state().to_bytes())?;
+    let laptop = Device::laptop(folder, Recovery::Covering(&phone.doc.packet()))?;
+    laptop.print_all();
     println!("the phone hears what the laptop writes next:");
-    phone.receive(&laptop.set("theme", "light", 200)?)
+    let laptop = laptop.update("theme", Some("light"), 200)?;
+    phone.receive(&laptop.doc.packet())?;
+    Ok(())
 }
 
 /// Works in a new folder, named by the first argument, so it can't write over a file that was there.
@@ -211,8 +188,8 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(Trouble::File(error)) => eprintln!("{folder}: {error}"),
-        Err(Trouble::Damaged) => eprintln!("a file in {folder} is damaged"),
-        Err(Trouble::Refused) => eprintln!("a message was cut short or is of another type"),
+        Err(Trouble::CannotOpen) => eprintln!("check the file, scope, writer id and recovery packet"),
+        Err(Trouble::Refused) => eprintln!("a packet was refused"),
         Err(Trouble::NoLaterTime) => eprintln!("no later time is left"),
     }
     ExitCode::FAILURE
