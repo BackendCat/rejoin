@@ -1,0 +1,10 @@
+Call damage an append that was cut off, so that a program goes on without the saves behind it.
+Refused: damaged_middle_is_never_a_clean_end
+
+--- a/src/journal.rt
++++ b/src/journal.rt
+@@ -159,3 +159,3 @@
+                 Some(next) => here = next,
+-                None => return Err(Error::Damaged(here.file)),
++                None => return Err(Error::Cut(here.file)),
+             }

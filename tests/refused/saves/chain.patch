@@ -1,9 +1,0 @@
-Reset the checksum before each append and read.
-Refused: FAILED  rejoin::tests::journal::cannot_splice_histories_at_the_same_offset: panicked
-
---- a/src/journal.rt
-+++ b/src/journal.rt
-@@ -155,2 +155,3 @@
- fn checksum(mut value: u64, bytes: &[u8]) -> u64 {
-+    value = 0;
-     for byte in bytes.iter() {

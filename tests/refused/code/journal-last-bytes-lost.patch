@@ -1,0 +1,10 @@
+Leave out what follows the last copy.
+Refused: proofs/Journal.antt
+
+--- a/src/journal/changes.rt
++++ b/src/journal/changes.rt
+@@ -78,3 +78,3 @@
+     }
+-    literal(&new[start..], out);
++    literal(&new[start..start], out);
+ }

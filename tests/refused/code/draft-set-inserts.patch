@@ -1,0 +1,10 @@
+Insert a line where one should be set.
+Refused: document-draft-impl-Draft-List-T-P-set
+
+--- a/src/document/draft.rt
++++ b/src/document/draft.rt
+@@ -246,3 +246,3 @@
+     {
+-        match self.site.set(index, value) {
++        match self.site.insert(index, value) {
+             Ok(change) => Ok(self),

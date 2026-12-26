@@ -1,6 +1,10 @@
-"""crashes.py PROGRAM HISTORIES SEED: runs examples/notes as two devices, each save cut at every byte by a file size limit (the kernel writes the bytes before it,
-then kills the program, or refuses the rest as a full disk does). After each cut a new start must show every edit that was
-acknowledged, and nothing but those and the one that was cut."""
+#!/usr/bin/env python3
+"""crashes.py PROGRAM HISTORIES SEED: runs `examples/notes` on two devices, and stops it at every byte of each save.
+
+A limit on the file size makes the kernel write the bytes before it, and then kill the program or refuse the rest, as a
+full disk does. After each stop, a new start has to show every edit that was acknowledged, and besides those at most the
+one that was stopped, never by half.
+"""
 import os, random, resource, shutil, signal, subprocess, sys, tempfile
 
 program, count, seed = os.path.abspath(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
@@ -14,7 +18,7 @@ def run(limit, full, *args):
             signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
         else:
             signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
-        resource.setrlimit(resource.RLIMIT_CORE, (1, 1))  # 0 still starts a dump program, 1 does not
+        resource.setrlimit(resource.RLIMIT_CORE, (1, 1))  # With 0, a program that handles dumps would still be started.
         if limit is not None:
             resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
     done = subprocess.run([program, *args], capture_output=True, text=True, preexec_fn=pre)
@@ -47,7 +51,7 @@ def step(folder, acked, tried, args, rng, root):
         if code == 0:
             break
         kills += 1
-        if rng.random() < .2:       # the start after the cut is cut as well
+        if rng.random() < .2:  # The start that recovers is stopped as well.
             run(rng.randrange(cut + 200), rng.random() < .5, trial)
         check(trial, acked, tried, (args, cut, err))
         cut += 1

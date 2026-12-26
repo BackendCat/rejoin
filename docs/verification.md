@@ -233,24 +233,18 @@ All the generic crash, restart and old-copy theorems above apply with those pair
 on the durability and exchange assumptions above. `upgrade` proves that adjoining the same valid
 initial state to each old state preserves the old join. It does not convert a wire message.
 
-[Journal](../specs/Journal.antt) defines `Stream raw bodies tail`. `complete` covers any sequence
-of whole encoded frames. `prefix` adds any proper byte prefix of another frame, including zero bytes.
-`torn` splits on whether the 16-byte header is present. The exact `frame` writer and `read` contracts
-are checked on [the implementation](../src/journal.rt). The scan loop maintains `Progress`. A successful
-step removes exactly one body, and `done` proves that a short read leaves exactly the suffix.
-`frames` returns all the complete bodies in order and that suffix. Its bad-header case excludes
-every such stream. No claim assumes that the last write reached the disk in full.
+The journal is proved from the calls that a program makes. [Journal](../specs/Journal.antt) says what bytes are: `Written raw end` holds if `raw` is any number of frames, each with changes that build the
+next file from the one before, and `end` has the last file, the length and the checksum.
 
-The proof ends at those slices. Tests cover the checksum, construction and application of copy and literal
-commands, public error offsets, and the filesystem example. Durability depends on the storage system.
-The crash model preserves the prior bytes and adds a prefix of one pending append. An overwrite of
-earlier bytes, a reordered write, loss of a whole suffix and a dishonest call to `saved()` are outside it.
+- `start` and `append` keep `Written`, and `end` has the file that you gave them.
+- `latest` gives that file for all bytes that are `Written`. If the last frame is cut at any byte, it gives `Cut` with the file before.
+- [`after_a_crash`](../examples/restore/src/lib.rt) puts them together without a word about frames: whatever part of an append is on the disk, a program reads the new file, the old one, or `Cut` with the old one.
 
-[Random histories](../src/tests/pair/crashes.rt) run 1,000 seeds on two devices and 1,000 on three.
-Each starts with both schemas in use. Each write forks a crash at every byte. The model checks
-which whole edit numbers must appear in each field. After upgrades and exchange it checks equal state
-bytes too. [Damage tests](../src/tests/journal.rt) include every single bit in a middle frame, a missing
-frame and a splice between two files of equal length.
+Not proved: that `latest` finds damage. What it says about bytes that no journal wrote rests on tests, of every single bit in a middle frame, a missing frame, blocks of zeros, and frames of another journal.
+The proofs take a crash as a cut: what was synced stays, and of the last append some first part is there. If a disk writes the end of an append before its beginning, the checksum has to notice.
+
+[`tests/crashes.py`](../tests/crashes.py) runs [`examples/notes`](../examples/notes/src/main.rt) on two devices with real files, and stops it at every byte of each write, also while it recovers. It ran 200 histories with
+448,000 stops before the release; no acknowledged edit was missing, and none was there by half. [Random histories](../src/tests/pair/crashes.rt) do the same in memory for two and three devices, with an upgrade in between, in each run of the tests.
 
 ## Outside the proofs
 
@@ -283,8 +277,8 @@ frame and a splice between two files of equal length.
 
 - Each successful Document edit, receive or open serializes the whole
   new state. Each packet and file adds 33 bytes to that state. Each pair adds 9 bytes to its components.
-  Journal append still takes time linear in the file sizes. Replay reconstructs the whole image per frame.
-  Its time grows with the sum of those sizes and it stores a slice per frame. Bound both input and frame count.
+  An append reads the old file and the new one once. `latest` builds the file of each frame anew, so its time grows
+  with the number of frames times the size of the file: 50 ms for 3,500 appends to a note of 5,000 lines.
 - State-based. A merge takes a state, whole or the small one that an edit of a map or a list and `change()` of a counter give. Registers and
   sets have only their whole state, and there are no operations to replay.
 - The costs count comparisons and copies of keys and values. One of a `String` takes time in its length.
@@ -322,11 +316,10 @@ whose imports or whole declarations differ from upstream's. The proved build doe
 ## Planted bugs
 
 Each patch in `tests/refused/` names the failure that the check expects.
-The four `code/pair-*.patch` files and `code/journal-boundary.patch` exercise the merge, length, tag,
-writer and frame boundary proofs. For each patch under `saves/`, apply it to a fresh copy with
-`patch -p1`, run the library test target with all output, and check for the named failure.
-They break the checksum, chaining, literal run, displaced run and handling of a torn tail.
-Run the clean copy as a control.
+Those under `code/` have to be refused by the proved build. Those under `tests/` change what no proof can see,
+such as a checksum that nobody compares, and have to fail a test.
+The four `code/pair-*.patch` files break the merge, the length, the tag and the writer of a pair. The `code/journal-*.patch`
+files lose the last bytes of a change, copy too much, start the checksum anew, or take a cut for the end.
 The twelve `code/document-*.patch` files drop a document or generation
 check, save a packet as a file, reuse a writer, skip a repair or a
 receipt, lose an increment, change a write time, count down as up, take
@@ -372,7 +365,8 @@ tests/refused/specs.sh         # broken definitions, which the check has to refu
 bazel build //:rejoin //examples/...   # the proofs
 bazel run //examples/settings:settings -- /tmp/new-folder   # an example that prints; also hello, shopping and sites
 bazel test //:test             # the tests, which are not proved themselves
-tests/refused/code.sh          # broken code, which the proved build has to refuse
+tests/refused/code.sh          # broken code, which the proved build or the tests have to refuse
+tests/crashes.py PROGRAM 20 1  # examples/notes, stopped at every byte that it writes: 20 histories from seed 1
 ```
 
 To see what is proved, read the clauses in `src/*.rt`, `specs/Semilattice.antt` and the definitions in

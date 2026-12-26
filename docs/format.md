@@ -161,28 +161,23 @@ legal message, including one with a different scope.
 
 ## Journal
 
-This optional local file wraps saves. It is separate from the bare state, document file and packet formats.
-Select it explicitly. All integers here are unsigned 64-bit little endian. Every frame is as follows.
+A file of its own kind, which holds the files of successive saves. States, files and packets of a Document don't change by it. Integers are unsigned, 64 bits, little endian. The journal is a run of frames, one for each save:
 
 | Field | Bytes |
 |---|---|
-| Length twice | Size of the body in bytes, repeated immediately |
-| Body | Tag 10 (one byte), offset of this frame from byte zero, zero or more commands, checksum |
+| length of the body | 8 |
+| the same length again | 8 |
+| body: tag 10 | 1 |
+| body: where this frame begins, counted from the start of the journal | 8 |
+| body: commands | any number |
+| body: checksum | 8 |
 
-Begin with an empty file image and checksum zero. The opening frame gives a checkpoint. Append one frame per
-save. Concatenate the outputs of its commands to make the next image. All copies read the preceding image.
-Each command starts with a source and a positive count.
+The commands build the new file from the one before it, which is empty for the first frame. Each has a source and a count that isn't zero, 8 bytes each:
 
-- Source `2^64 - 1` means the next count bytes of the command stream are literal. Emit them.
-- Any other source is an offset. Emit count bytes from there. Copy ranges must fit, ascend and never overlap.
+- Source `2^64 - 1`: the next `count` bytes of the frame go into the new file.
+- Any other source: `count` bytes of the file before, from that place. These places ascend, and never overlap.
 
-For every byte of the body before its checksum, XOR it into the low byte of the running checksum, then multiply
-by 1099511628211 modulo 2^64. Store the result and carry it to the next frame. Check both lengths, the tag,
-offset, checksum and every command. A missing interior frame changes the next offset. Reordering or splicing
-also disrupts the checksum chain. Collisions are possible. This is no defence against forgery.
+Checksum: begin with that of the frame before, or 0. For each byte of the body up to here, XOR it into the lowest byte, then multiply by 1099511628211 modulo 2^64.
 
-A cut in a header or body is an explicit incomplete tail. Disagreement between lengths or any invalid complete
-body stops recovery with a damage error. Never resynchronize by looking for a plausible next tag. Duplicating
-the length catches a single damaged length before trusting it. Damage to both can look like a cut. Loss of
-whole frames at the end is indistinguishable from an older file. Keep a separate record or another copy
-if you must detect rollback. [How to recover](api.md#appending-saves).
+A reader checks both lengths, the tag, the place, the commands and the checksum. If the bytes end before a header or a body does, and all before it is good, the last append was cut. Anything else is damage, and a reader
+must not look for a later frame that seems good. Both lengths changed in the same way can look like a cut. Lost frames at the end can't be seen. [What to do then](api.md#appending-saves).

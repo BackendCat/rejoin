@@ -1,0 +1,10 @@
+Take an append that was cut off for the end.
+Refused: proofs/Journal.antt
+
+--- a/src/journal.rt
++++ b/src/journal.rt
+@@ -168,3 +168,3 @@
+         } else {
+-            Err(Error::Cut(here.file))
++            Ok(here.file)
+         }

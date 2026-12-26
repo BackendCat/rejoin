@@ -1,0 +1,10 @@
+Don't compare the checksum.
+Refused: damaged_middle_is_never_a_clean_end
+
+--- a/src/journal.rt
++++ b/src/journal.rt
+@@ -176,3 +176,3 @@
+         let (data, offset, changes, chain) = parts(body)?;
+-        if offset != self.bytes || checksum(self.chain, data) != chain {
++        if offset != self.bytes {
+             return None;

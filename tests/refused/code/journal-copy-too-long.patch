@@ -1,0 +1,10 @@
+Say that a copy took one byte more than it did.
+Refused: proofs/Journal.antt
+
+--- a/src/journal/changes.rt
++++ b/src/journal/changes.rt
+@@ -72,3 +72,3 @@
+             copied = at + count;
+-            i += count;
++            i += count + 1;
+             start = i;

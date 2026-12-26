@@ -1,0 +1,10 @@
+Look for a run at the same place only, so that a line in the middle writes the rest of the file again.
+Refused: shifts_gaps_and_compaction
+
+--- a/src/journal/changes.rt
++++ b/src/journal/changes.rt
+@@ -44,3 +44,3 @@
+ {
+-    let shifted = old.len().saturating_sub(rest.len());
++    let shifted = index;
+     let previous = copied.saturating_add(index.saturating_sub(start));

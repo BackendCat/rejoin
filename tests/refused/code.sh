@@ -1,11 +1,14 @@
 #!/bin/bash
-# Applies each patch of `code/` to a copy of the crate, and passes only if the proved build refuses it with every
-# text that the patch names. The copy as it is has to build, or a refusal would say nothing.
-# RATTLE_BUILD is the command that builds a label, and MODULE goes before the label if another workspace builds it.
+# Applies each patch of `code/` and `tests/` to a copy of the crate. The proved build has to refuse those of `code/`, and
+# the tests have to fail for those of `tests/`, which no proof can see. Each time with every text that the patch names.
+# The copy as it is has to pass both, or a refusal would say nothing.
+# code.sh [PATCH...]: only these patches.
+# RATTLE_BUILD and RATTLE_TEST are the commands for a label, and MODULE goes before the label if another workspace builds it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 build=${RATTLE_BUILD:-bazel build --noshow_progress}
+test_command=${RATTLE_TEST:-bazel test}
 work=tests/refused/work
 log=$(mktemp)
 
@@ -21,16 +24,24 @@ copy() {
   cp -r src specs proofs BUILD.bazel "$work"
 }
 
-builds() { $build "${MODULE:-}//$work:rejoin" > "$log" 2>&1; }
+passes() { # passes code|tests
+  case $1 in
+    code) $build "${MODULE:-}//$work:rejoin" > "$log" 2>&1 ;;
+    tests) $test_command --test_output=errors "${MODULE:-}//$work:test" > "$log" 2>&1 ;;
+  esac
+}
 
 copy
-builds || { cat "$log" >&2; echo "the crate doesn't build without a patch" >&2; exit 1; }
+for kind in code tests; do
+  passes $kind || { cat "$log" >&2; echo "the crate doesn't pass without a patch" >&2; exit 1; }
+done
 
+[ $# != 0 ] || set -- tests/refused/code/*.patch tests/refused/tests/*.patch
 failed=0
-for patch in tests/refused/code/*.patch; do
+for patch; do
   copy
   patch --quiet -d "$work" -p1 < "$patch"
-  if builds; then
+  if passes "$(basename "$(dirname "$patch")")"; then
     echo "accepted: $patch" >&2
     failed=1
     continue

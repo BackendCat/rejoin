@@ -1,0 +1,9 @@
+Begin each checksum anew, so that frames of two journals mix.
+Refused: journal-checksum
+
+--- a/src/journal.rt
++++ b/src/journal.rt
+@@ -207,2 +207,3 @@
+ {
++    value = 14695981039346656037;
+     for byte in bytes.iter() {

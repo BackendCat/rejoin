@@ -1,29 +1,18 @@
 # rejoin
 
-Counters, last-writer-wins registers and maps, sets, and lists that several people reorder, for [Rattle](https://github.com/anthropics/rattle) programs, where each site edits its own copy and merges the others. Sites that start alike and see the same updates are proved to hold the same state, and a state that you save is proved to read back.
+State that several devices edit offline and merge later: counters, registers, maps, sets, and lists that people reorder. For [Rattle](https://github.com/anthropics/rattle) programs.<br>
+Proved: devices that have seen the same edits hold the same state, and what a device saved survives a crash.
 
 [![proved build](https://github.com/BackendCat/rejoin/actions/workflows/proved.yml/badge.svg)](https://github.com/BackendCat/rejoin/actions/workflows/proved.yml)
 [![Rattle at commit 3237c14](https://img.shields.io/badge/Rattle-3237c14-5cc8b8)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
 [![platform: x86-64 Linux](https://img.shields.io/badge/platform-x86--64%20Linux-e9a93c)](#limits)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Rattle is a Rust-like language whose compiler checks proofs about the code. It is a research preview.
-
-## Which one you need
-
-| Your program | Use |
-|---|---|
-| keeps a file on each device, and can send its whole state | [`Document<S>`](#settings-on-two-devices). It makes you save before you send, and refuses what belongs elsewhere |
-| sends small changes, or stores the bytes in its own way | `Replica<S>`. [Seven rules](docs/guarantees.md#your-part) are then yours |
-| only reads or merges | the state `S`, such as `LwwMap<K, V>` |
-
-In doubt, take `Document`. For a title map, a list of lines and a set of tags in one file,
-[nest pairs and edit one draft](docs/api.md#several-parts). To reduce bytes written per save,
-[append to a local journal](docs/api.md#appending-saves).
+Rattle is a Rust-like language whose compiler checks proofs. It is a research preview.
 
 ## Example
 
-Without files, so with `Replica`. Hearing something twice counts once, and an add survives a removal that didn't know of it:
+A phone and a laptop count, and one of them removes a 7 that the other adds again:
 
 <!-- example: examples/hello/src/main.rt 1-38 -->
 ```rust
@@ -67,8 +56,6 @@ fn main() {
 }
 ```
 
-It prints:
-
 <!-- example: examples/hello/expected.txt 1-2 -->
 ```text
 steps: 12 and 12
@@ -77,16 +64,18 @@ steps: 12 and 12
 
 ## Install
 
-You need Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, an x86-64-v3 processor, and [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`. [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) has that Rattle already built, unofficially. [Building it yourself](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) takes hours.
+You need an x86-64-v3 processor, [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, and Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`: [already built](https://github.com/BackendCat/rattle-prebuilt), unofficially, or [built by you](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) in some hours.
 
-Make a folder with six files. `.bazelversion` and `.bazelrc` are copies of this repository's, and `src/main.rt` is the example above. `proofs/Lib.antt` has [three lines](#prove-your-own-function), without which the build refuses even `x + 1`. `MODULE.bazel`:
+Make a folder with six files: `.bazelversion` and `.bazelrc` from this repository, the example as `src/main.rt`, and these three.
+
+`MODULE.bazel`:
 
 ```starlark
 bazel_dep(name = "rejoin")
 git_override(
     module_name = "rejoin",
     remote = "https://github.com/BackendCat/rejoin.git",
-    tag = "v0.4.0",
+    tag = "v0.5.0",
 )
 
 bazel_dep(name = "rattle")
@@ -111,74 +100,7 @@ rattle_binary(
 )
 ```
 
-`bazel run //:program` proves, compiles and runs it. The first run also checks Rattle's library: minutes, up to 14 GiB.
-
-## Library
-
-A merge keeps the larger count of each site (`GCounter`, `PnCounter`), the later write (`LwwRegister<T>`, and for each key `LwwMap<K, V>`), each add that the other side has not seen (`OrSet<T>`), or each item, in the place where it was put last (`List<T>`).
-
-`T`, `K` and `V` are `u8` to `u64`, `i64`, `bool`, `char`, `String`, pairs of these or a type of your own. `Replica::claim(id, state)` has these edits, and `merge(&other_state)`, `state()` and `id()`:
-
-| Type | Edit | Read |
-|---|---|---|
-| `GCounter` | `increment(u64)` | `value() -> u128` |
-| `PnCounter` | `increment(u64)`, `decrement(u64)` | `value() -> i128` |
-| `LwwRegister<T>` | `write(T, now: u64)` | `value() -> Option<&T>` |
-| `LwwMap<K, V>` | `set(K, V, now: u64)`, `remove(K, now: u64)` | `get(&K) -> Option<&V>`, `entries()`, `newest_time()` |
-| `OrSet<T>` | `add(T)`, `remove(&T) -> bool` | `contains(&T)`, `values() -> Vec<&T>` |
-| `List<T>` | `insert(usize, T)`, `set(usize, T)`, `move_to(usize, usize)`, `remove(usize)` | `items()`, `get(usize)`, `len()`, `id_at(usize)`, `index_of(Dot)`, `newest()` |
-
-Each edit but `remove` of a set returns a `Result`. A `Document` has [the same edits](docs/api.md#edit-a-document). If a number no longer fits or an index is out of range, nothing changes. The getters lend, so `.clone()` what you keep.
-
-## Settings on two devices
-
-All devices agree on three numbers for a [`Document`](docs/api.md#document): document, generation and schema. Each start draws a new id. An edit or a received packet uses the document up, and gives the bytes of the new file and a `Pending`. Once they are saved, `saved()` gives the document back:
-
-<!-- example: examples/settings/src/main.rt 64-74 -->
-```rust
-    #[unconfined]
-    fn save(self, pair: Save<Settings>) -> Result<Device, Trouble> {
-        let (bytes, pending) = pair;
-        let (folder, name) = (&self.folder, self.name);
-        let mut file = File::create(format!("{folder}/{name}.new"))?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        fs::rename(format!("{folder}/{name}.new"), format!("{folder}/{name}"))?;
-        File::open(folder)?.sync_all()?;
-        Ok(Device { store: self, doc: pending.saved() })
-    }
-```
-
-Then send `doc.packet()`, and the others call `doc.receive(&packet)`. They save too, also if nothing seems changed. After a crash, open the file and send again ([`examples/settings`](examples/settings/src/main.rt)).
-
-The library does no IO, so `saved()` takes your word. Nor can it tell that a file is an old copy. After a restore, [say so when you open it](docs/api.md#an-old-copy-of-the-file): what others had heard comes back, the rest is gone.
-
-A file of 0.3 [goes over](docs/api.md#from-a-file-of-03) with `Document::adopt`, on one device after the other.
-
-Show a default when `get` gives `None`: writing it could replace a choice on another device. [Your part](docs/guarantees.md#your-part).
-
-## A list that two people edit
-
-Both have apples, milk and bread. One of them is in the shop without a signal ([`examples/shopping`](examples/shopping/src/main.rt)):
-
-<!-- example: examples/shopping/src/main.rt 42-50 -->
-```rust
-    let from_home = [
-        home.insert(2, String::from("eggs"))?,
-        home.move_to(0, 3)?,
-    ];
-    let from_shop = [
-        shop.move_to(0, 1)?,
-        shop.remove(0)?,
-        shop.set(1, String::from("rye bread"))?,
-    ];
-```
-
-Merged, both hold eggs, rye bread and apples, once each. Save the state and the waiting changes before you send. [Times and sizes](docs/api.md#how-large-a-list-can-be).
-
-## Prove your own function
-
-The `proofs/Lib.antt` of your program:
+`proofs/Lib.antt`, without which the build refuses even `x + 1`:
 
 ```antt
 from RattleGenerated.Prelude use ThisTarget
@@ -186,42 +108,75 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub from Rattle.rejoin.specs.Lemmas.Auto use with_states as default_tactic
 ```
 
-The build then proves that a function that merges both ways leaves equal states ([`examples/agree`](examples/agree/src/lib.rt)).
+`bazel run //:program` proves, compiles and runs it. The first run also checks Rattle's library: minutes, up to 14 GiB.
+
+## Which one you need
+
+| Your program | Use |
+|---|---|
+| keeps a file on each device and can send its whole state | `Document<S>`. It makes you save before you send, and refuses what belongs elsewhere |
+| sends small changes, or stores bytes in its own way | `Replica<S>`, as above. [Seven rules](docs/guarantees.md#your-part) are then yours |
+
+`S` is one of these, or a pair such as `(LwwRegister<String>, List<String>)`:
+
+| State | Of two edits at once |
+|---|---|
+| `GCounter`, `PnCounter` | both count |
+| `LwwRegister<T>`, `LwwMap<K, V>` | the later write stays, for each key. The other one is gone, and nobody is told |
+| `OrSet<T>` | an add beats a removal that didn't know of it |
+| `List<T>` | both lines stay, a moved one stands once, a removal is final |
+
+## A note with a title, lines and tags
+
+One file, and one save for edits that belong together ([`examples/notes`](examples/notes/src/main.rt)):
+
+<!-- example: examples/notes/src/main.rt 138-143 -->
+```rust
+        let Ok(draft) = self.note.draft().left().write(String::from(title), now()) else { return Err(Trouble::Edit) };
+        let lines = draft.up().right().left();
+        let end = lines.view().len();
+        let Ok(lines) = lines.insert(end, String::from(line)) else { return Err(Trouble::Edit) };
+        let Ok(tags) = lines.up().right().add(String::from(tag)) else { return Err(Trouble::Edit) };
+        self.store.append(self.journal, tags.up().up().finish())
+```
+
+> [!WARNING]
+> Each part merges by its own rule. If two people rewrite the note at once, it ends with one title and the lines of both. Put what must win together into one value: `LwwRegister<(String, String)>`.
+
+`finish()` gives the bytes of the new file, and a `Pending`. Replace the file, sync it, and call `saved()`: only that gives the document back. Then send `packet()`; the others `receive` it, and save too.
+
+For long notes, a [journal](docs/api.md#appending-saves) appends 300 bytes for a new line among 5,000, in place of 675 KB.
 
 ## Guarantees
 
-The compiler proves the following in every proved build:
+Proved in every build, for any number of devices, orders, repeats and crashes:
 
-- Sites that started alike and have seen the same updates hold equal states, whatever the order, the repeats and the route.
-- Whoever takes in the packets of all devices has every edit that was saved, also after crashes. If a device is lost, only what no other had heard is missing. That needs an id for each start, and files that were saved.
-- A `Document` changes nothing for a packet or file whose label names another document, generation or schema, and says which.
-- Counters that start empty count each increment and decrement once. What a register, map, set or list shows comes from somebody's edit.
-- If each site has its own id, an add that the removing site had not seen survives the merge. A state that it had already merged cannot bring the value back.
-- `from_bytes` gives back the state that `to_bytes` was given. It accepts nothing but the exact bytes of the state that it returns, and that state is valid to merge.
-- An item of a list is shown once, whoever moved it. One whose removal has arrived never comes back. The places that two sites give out in one gap don't mix, [if neither builds on what others put there](docs/api.md#lists).
-- Every call returns, and none panics, as long as the code of your own types does the same.
+- Devices that have seen the same edits are equal.
+- Whoever takes in the packets of all devices has every edit that was saved.
+- A `Document` changes nothing for a packet of another document or version, and says which.
+- What was written reads back. A journal that is cut in its last append gives the file before it.
+- Every call returns, and none panics, if your own types do the same.
 
-**[All promises](docs/guarantees.md)**, what holds each, and what we do not promise.
+[All promises, and what holds each](docs/guarantees.md)
 
 ## Limits
 
-- Every site needs an id of its own: 64 random bits from the system, not the time. Sites that share one lose increments, adds and items without an error.
-- Of two writes at once the one with the greater time stays, and nothing tells of the other. `now` needs one unit on all sites and in all versions of your program: milliseconds win over seconds for good. A `Document` doesn't notice, unless you [change the schema number](docs/api.md#a-new-version-of-your-program) with the unit.
-- States are not signed, nor is the label of a `Document`: whoever can write a packet can give it yours. A hostile peer, or one flipped bit, can raise a count, empty your set, map or list, make coming edits of others vanish, or end yours for good, and it spreads. [Compare before you merge](docs/api.md#before-you-merge-what-somebody-sent).
-- A list keeps a mark for each removed item, and can grow by moves alone: three items took 330 KB after 10,000 moves, and so did the next change. Don't rebuild it from its items: [a late message can delete a new one](docs/api.md#starting-afresh).
-- A map keeps an entry for each key ever used.
-- Registers and sets have only their whole state to send. Counters and sets keep every site's id for ever.
-- There is no text type.
-- Only x86-64 Linux, no phones.
-- Running out of memory aborts the program.
-- The Rattle compiler is not itself verified; its [threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md) lists what you trust.
+- Each start of a program needs a new id: 64 random bits, not the time. Devices that share one lose edits without an error.
+- The library does no IO, so `saved()` takes your word. Nor can it tell that a file is an [old copy](docs/api.md#an-old-copy-of-the-file).
+- Packets are not signed. Take them only from devices that you trust.
+- `now` needs one unit everywhere: milliseconds always beat seconds.
+- Removed lines, used keys and old ids leave marks for ever. [Sizes](docs/api.md#how-large-a-list-can-be).
+- No text type for typing together: take Yjs, Automerge or Loro for that.
+- Only x86-64 Linux. Out of memory aborts.
+- Rattle's compiler is [not verified](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md).
 
 ## Documentation
 
-- [`docs/api.md`](docs/api.md): every call, saving, your own types
-- [`docs/verification.md`](docs/verification.md): every theorem, trusted base, checks
+- [`docs/api.md`](docs/api.md): every call, saving, upgrading, your own types
+- [`docs/guarantees.md`](docs/guarantees.md): promises, and your part
+- [`docs/verification.md`](docs/verification.md): theorems and checks
 - [CHANGELOG](CHANGELOG.md), [CONTRIBUTING](CONTRIBUTING.md), [SECURITY](SECURITY.md)
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The files under `check/src/core` and `check/src/std` come from Rattle under Apache-2.0: [`check/LICENSE-rattle`](check/LICENSE-rattle).
+MIT, see [LICENSE](LICENSE). `check/src/core` and `check/src/std` come from Rattle under Apache-2.0: [`check/LICENSE-rattle`](check/LICENSE-rattle).

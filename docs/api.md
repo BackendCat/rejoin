@@ -114,76 +114,111 @@ On error discard the entire batch and reopen.
 
 ### Several parts
 
-A pair `(A, B)` of states implements `Merge` and `Stored` when its parts do. Nest pairs for more parts.
-Start with `Document::adopt(scope, fresh, empty)`, with the complete initial value for `empty`.
-Use `Document::<Notes>::open` to restart. Keep one lock, one scope and one writer id.
+A pair `(A, B)` of states is a state too, and a part can be a pair again. Begin with `Document::adopt(scope, fresh, empty)`, where `empty` holds the `new()` of each part. The
+[README](../README.md#a-note-with-a-title-lines-and-tags) has an example, and [`examples/notes`](../examples/notes/src/main.rt) the whole program.
 
-<!-- example: bench/saves/src/notes.rt 1-11 -->
-```rust
-use rejoin::{Document, List, LwwMap, OrSet, Save};
-use std::string::String;
+**Each part merges by its own rule, and nothing ties them together.** One save holds all parts, so a crash never leaves half of your edit. A merge can: if a phone writes the title "Shopping" with a list of food
+while a laptop writes "Packing" with a list of clothes, both end with one of the titles and with the lines of both. No error says so. If two values make sense only together, such as an amount and its currency,
+put them into one value: `LwwRegister<(u64, String)>`. Then one of the two writes wins as a whole. If people should see that both wrote, keep both, in an `OrSet` or a `List`.
 
-type Notes = (LwwMap<u64, String>, (List<String>, OrSet<String>));
+`doc.draft()` begins an edit of several parts.
 
-fn add(doc: Document<Notes>, title: String, text: String, now: u64) -> Option<Save<Notes>> {
-    let draft = doc.draft().left().set(4, title, now).ok()?.up();
-    let body = draft.right().left().insert(0, text).ok()?.up();
-    let tagged = body.right().add(String::from("work")).ok()?.up();
-    Some(tagged.up().finish())
-}
-```
+| Call on a draft | Does |
+|---|---|
+| `left()`, `right()` | goes down to a part |
+| `up()` | goes back to the pair |
+| `view()` | reads the part as it is now, with the edits so far |
+| the [edits](#edit-a-document) of the part | give the new draft, those that can fail in a `Result` |
+| `finish()`, at the top | gives the `Save`: one file and one packet for all edits |
 
-Call `doc.draft()` on a pair. `left()` and `right()` descend one level and `up()` returns to the pair.
-The types in `rejoin::draft` remember the way back. At a leaf use the edits in the table above.
-Each returns the new draft in a `Result`, with `EditError` for a list or `Overflow` for the other types.
-Removing a set member gives the draft directly. Each edit consumes the old draft. On failure stop and
-reopen your last saved file. The example combines errors as `None`. Match the errors to distinguish them.
+A failed edit of a draft drops the draft with its document, unlike an edit of a `Document`, which gives it back. So check first what can fail, such as an index with `view()`. After a failure, open the file
+again: it has none of the draft's edits.
 
-Call `finish()` at the root. Save the result once. From the returned document read all fields together
-with `let (titles, (lines, tags)) = doc.view();`. A draft has no packet or view. A peer receiving your
-packet merges both sides in one step. It can preview the entire incoming state with `peek` before merging.
-Publish the new merged view after saving. Each field still has its own conflict rule.
-
-To **add** a field to an unchanged state, take a new schema number. For example, use
-`type Next = (Notes, OrSet<u64>);`. Open each latest old file with its old label and type. Save the
-open result. Adopt `(old.view().clone(), OrSet::<u64>::new())` with the new label and a fresh id.
-Preserve the generation and all old ids, clocks and removals in the state. Retire the old handle.
-Replace the old file durably before using the new one. Devices on different schemas refuse each other's
-files and packets. Let each device upgrade, then exchange their new packets. This works because every
-old part stays intact and the new part starts alike. [Rebuilding from visible values](#a-new-version-of-your-program)
-has different rules.
+**To add a part** to a program that people use, take a new schema number, and put the old state beside the new part: `type Next = (Note, OrSet<u64>)`. Each device opens its file with the old scope and type,
+saves what `open` gives, and adopts `(doc.view().clone(), OrSet::new())` with the new scope and a new id. Replace the file, and don't go back to the old one after an edit. Devices can go over one after the other. Until the last one has, updated and older devices refuse each
+other's packets with `Scope`, and lose nothing by it. This works because the old part stays as it is, with all its ids and removals, and the new part begins empty everywhere. For other changes, see
+[a new version of your program](#a-new-version-of-your-program).
 
 ### Appending saves
 
-`rejoin::journal::Journal` stores changes between successive local files. It takes the bytes of any
-`Save`, including one for a single state. Network packets stay the same size. Each save still constructs
-the whole file and scans it. Keep the previous file in memory. Use a stable lock beside the data file.
+A save writes the whole file. If that is too much for each edit, a `rejoin::journal::Journal` appends what changed: 300 bytes for a new line in a note of 5,000 lines, in place of 675 KB. It takes the file of any
+`Save`, with one part or several. It saves writing, not computing: your program still builds the whole file for each save, and keeps a copy of the last one. Packets stay as they are.
 
-1. To start, take `(file, pending)` from a save. Call `let (bytes, base) = Journal::start(file);`.
-   Write all bytes to a temporary file in the same directory, sync it, rename over the target and sync
-   the directory. Call `pending.saved()` and keep `base`. Use a distinct path or an explicit format choice
-   for a journal. Open an existing 0.4 file as usual and start a journal with the resulting save.
-2. For each later save call `let (packet, next) = base.append(file);`. Append every byte to the same
-   journal and sync it. Then call `pending.saved()` and use `next` as the new base. On any uncertain
-   write drop the handles and reopen. A complete append may be there even if sync never returned.
-3. On restart call `Journal::open(&bytes)`. On success pass `base.file()` to `Document::open` with the
-   expected scope, a fresh id and the appropriate recovery mode. Save that result too. A journal
-   checks its own layout. The document checks the local file and label.
-4. Compact periodically. For example, when the log reaches twice the size of the current file, use
-   `Journal::start(file)` on the next save and replace as in step 1. Choose a shorter interval to bound
-   startup time. Keep the old journal until the replacement is safe.
+| Call | Gives |
+|---|---|
+| `Journal::start(file) -> (Vec<u8>, Journal)` | a new journal with this one file, to put in place of the old one |
+| `journal.append(file) -> (Vec<u8>, Journal)` | the bytes to append |
+| `Journal::latest(&bytes) -> Result<Vec<u8>, Error>` | the last file in a journal |
 
-Both errors carry a byte offset. Preserve the original on either error.
+From `examples/notes`, with the lock, the order of the calls, and a new journal once the old one is twice as long as the file:
 
-- `Error::Incomplete(n)` reports an unfinished frame after `n` bytes. Zero means no usable checkpoint.
-  For a known interrupted append with an intact prior file, reopen `Journal::open(&bytes[..n])` and
-  replace with a fresh checkpoint. Never append to the damaged file. A torn header and some kinds of
-  corruption can look alike. If the cause is unknown, check against another copy before continuing.
-- `Error::Damaged(n)` reports a bad frame starting at `n`. Stop. Reacquire a good copy. Skipping past
-  the error or silently discarding the rest can lose acknowledged edits.
+<!-- example: examples/notes/src/main.rt 74-101 -->
+```rust
+    /// A new journal, in place of the one that is there.
+    #[unconfined]
+    fn start(self, save: Save<Note>) -> Result<Device, Trouble> {
+        let (file, pending) = save;
+        let (bytes, journal) = Journal::start(file);
+        let folder = &self.folder;
+        let mut out = File::create(format!("{folder}/note.new"))?;
+        out.write_all(&bytes)?;
+        out.sync_all()?;
+        fs::rename(format!("{folder}/note.new"), format!("{folder}/note"))?;
+        File::open(folder)?.sync_all()?;
+        Ok(Device { store: self, journal, note: pending.saved() })
+    }
 
-A clean end cannot reveal the loss of a whole suffix. [Use old-copy recovery](#an-old-copy-of-the-file)
-if that is possible. See the [format](format.md#journal) and [proof boundary](verification.md#pairs-and-journals).
+    /// If this fails, nothing is left to edit or to append with: start the program again.
+    #[unconfined]
+    fn append(self, journal: Journal, save: Save<Note>) -> Result<Device, Trouble> {
+        let path = format!("{}/note", self.folder);
+        if fs::metadata(&path)?.len() > 2 * save.0.len() as u64 {
+            return self.start(save);
+        }
+        let (file, pending) = save;
+        let (bytes, journal) = journal.append(file);
+        let mut out = OpenOptions::new().append(true).open(&path)?;
+        out.write_all(&bytes)?;
+        out.sync_all()?;
+        Ok(Device { store: self, journal, note: pending.saved() })
+    }
+```
+
+And at the start of the program:
+
+<!-- example: examples/notes/src/main.rt 114-132 -->
+```rust
+        let bytes = fs::read(&path)?;
+        let file = match Journal::latest(&bytes) {
+            Ok(file) => file,
+            Err(Error::Cut(file)) => {
+                eprintln!("the last save was cut off, so its edit is not here");
+                file
+            }
+            Err(Error::Damaged(file)) => {
+                if let Recovery::Latest = &recovery {
+                    return Err(Trouble::Damaged);
+                }
+                fs::write(format!("{folder}/note.damaged"), &bytes)?;
+                file
+            }
+        };
+        match Document::<Note>::open(SCOPE, new_id()?, &file, recovery) {
+            Ok(save) => store.start(save),
+            Err(why) => Err(Trouble::CannotOpen(why)),
+        }
+```
+
+- **Begin a new journal at each start.** There is no call that goes on with one from the disk. After a failed `sync`, Linux can show bytes that never reached the disk, and what you append behind them is lost with them.
+- **`Error::Cut(file)`**: the last append ends too early, as after a crash. `file` is the state before it. That save was never acknowledged, unless the disk lost what it had synced.
+- **`Error::Damaged(file)`**: something else is wrong, and saves behind it may be lost. `file` is the last good one. Keep the damaged journal, and open `file` as an [old copy](#an-old-copy-of-the-file), with a
+  packet of another device. If no other device has the document, `Recovery::Latest` opens it. Zeros at the end, as some file systems leave after a power cut, count as damage too. An empty journal and a file of `Document` give `Damaged` with an empty file.
+- **If a write fails**, drop everything and start again. The edit may be there or not.
+- **One program at a time.** Hold a lock on a file of its own while you use the journal. Two programs that append to one journal damage it.
+- A journal that lost whole appends at its end looks like a shorter journal. As with any file, it can't tell that it is an old copy.
+- It keeps what you deleted until the next `start`.
+
+[Its bytes](format.md#journal), and [what is proved](verification.md#pairs-and-journals).
 
 ### An old copy of the file
 
@@ -377,12 +412,12 @@ A change and a whole state have the same type and go through the same two calls,
 
 <!-- example: examples/restore/src/lib.rt 60-65 -->
 ```rattle
+    one == other
+}
+
 /// What was written reads back as the same state, for every type.
 pub fn written_and_read<S: Stored>(state: &S) -> Option<S>
     ensures { result ≡ Some state.now }
-{
-    S::from_bytes(&state.to_bytes())
-}
 ```
 
 - What `from_bytes` accepts is a valid state, and the input is exactly its bytes. For anything else it returns `None`. With the types of this crate it always
@@ -468,10 +503,10 @@ For a format of your own, send what the getters give you, and rebuild with the `
 
 <!-- example: examples/restore/src/lib.rt 19-22 -->
 ```rattle
-/// The parts of a set go out as they are read, and come back through `from_parts`.
-pub fn save_and_load<T: Element + Drop>(set: &OrSet<T>) -> Option<OrSet<T>> {
-    OrSet::from_parts(set.entries().clone(), set.context().clone())
+    OrSet::from_parts(entries, context)
 }
+
+/// The parts of a set go out as they are read, and come back through `from_parts`.
 ```
 
 A state that you read from a peer or a disk may be wrong. `from_counts`, `from_parts` of a counter and `from_written` accept any parts. `OrSet::from_parts`
