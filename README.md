@@ -115,7 +115,7 @@ One file, and one save for edits that belong together ([`examples/notes`](exampl
 
 `finish()` gives the bytes of the new file, and a `Pending`. Replace the file, sync it, and call `saved()`: only that gives the document back. Then send `packet()`; the others `receive` it, and save too.
 
-On damage, `notes FOLDER repair [PACKET]` keeps the original as `note.damaged`. Move a previous copy aside first.
+Use a private folder and `umask 077`. On `Damaged`, `notes FOLDER repair [PACKET]` saves the original as `note.damaged` before replacement. Move a previous copy aside first. The 0.5.0 repair command overwrites it.
 
 For long notes, a [journal](docs/api.md#appending-saves) appends 300 bytes for a new line among 5,000, in place of 675 KB.
 
@@ -152,3 +152,5 @@ Proved in every build, for any number of devices, orders, repeats and crashes:
 ## License
 
 MIT, see [LICENSE](LICENSE). `check/src/core` and `check/src/std` come from Rattle under Apache-2.0: [`check/LICENSE-rattle`](check/LICENSE-rattle).
+
+AI agents (Claude and Codex) wrote the code, the proofs and the texts. [docs/guarantees.md](docs/guarantees.md) says what is proved, what is tested and what is trusted.
