@@ -268,3 +268,20 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
       let here = (safe vb run).local i in
       state-least laws (batch-safe here batch).reached _ (reached-valid laws here.reached)
         λ x is. (seen-below laws here.reached x (batch-included batch x is)).1
+
+  -- Every logged event used the operation relation on an actually
+  -- reached prior state, even if its payload is no longer visible.
+  abbrev pub Issued : World A → Type 0
+  Issued w = (e : ℕ × A × A) → Among e w.made → valid e.1 × edit e.0 e.1 e.2
+
+  issued-step : {u v : World A} → Safe valid join edit base u → Issued u → Step valid join edit u v → Issued v
+  issued-step _ ih (send _ _ _) e is = ih e is
+  issued-step _ ih (deliver _ _ _ _ _ _ _) e is = ih e is
+  issued-step _ ih (restart _ _ _ _ _) e is = ih e is
+  issued-step _ ih (change _ _ _ _) e (inr is) = ih e is
+  issued-step ok _ (change i _ made _) e (inl same) =
+      subst (λ t. valid t.1 × edit t.0 t.1 t.2) (sym same) (reached-valid laws (ok.local i).reached, made)
+
+  pub issued : {w : World A} → valid base → Run valid join edit base w → Issued w
+  issued _ stop = λ _ is. absurd is
+  issued vb (more past step) = issued-step (safe vb past) (issued vb past) step

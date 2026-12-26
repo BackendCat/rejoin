@@ -4,12 +4,12 @@
 from Prim.Native.Nat use max, ℕ, ◌+◌, ◌-◌, ◌≤◌
 from Rattle.rejoin.specs.History use
     Copy, Run, Step, World, change, combined, put, deliver, more, restart, send, single, stop
-from Rattle.rejoin.specs.Lemmas.Convergence use reached-valid
+from Rattle.rejoin.specs.Lemmas.Convergence use reached-valid, seen-below
 from Rattle.rejoin.specs.Lemmas.History use Log, Sound, at-site, from-leaf, grows, safe
-from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice
+from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice, Reached
 from native.Bool use leb
 from std.Bool use cond
-from std.List use [], ◌∷◌
+from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -143,3 +143,33 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
       let books = balance run in
       let ok = safe laws vb run in
       (account books (ok.local j), omega only (books.lower, (account books (ok.local k)).0))
+
+-- Compute a receipt threshold from the contributions alone. In
+-- particular it does not inspect the destination's current counter.
+abbrev pub highest : {A : Type 0} → (A → ℕ) → List A → ℕ
+highest _ [] = 0
+highest read (x ∷ xs) = max (read x) (highest read xs)
+
+mod _ {A : Type 0} (read : A → ℕ) where
+  upper : (xs : List A) → (n : ℕ) → ((x : A) → Among x xs → read x ≤ n)
+      → highest read xs ≤ n
+  upper [] _ _ = omega
+  upper (x ∷ xs) n all =
+      omega only (all x (inl refl), upper xs n λ y is. all y (inr is))
+
+  member : (xs : List A) (x : A) → Among x xs → read x ≤ highest read xs
+  member [] _ is = absurd is
+  member (_ ∷ _) _ (inl is) = omega only (ap read is)
+  member (_ ∷ xs) x (inr is) = omega only (member xs x is)
+
+  pub threshold : {valid : A → Type 0} {join : A → A → A}
+      → (laws : IsSemilattice valid join)
+      → ((x y : A) → valid x → valid y → read (join x y) ≡ max (read x) (read y))
+      → {xs : List A} {s : A} → Reached valid join xs s → highest read xs ≡ read s
+  threshold laws merging {xs} {s} reached =
+      let (d, is, same) = from-leaf {edit = λ _ _ _. Unit {0}} {base = s} laws (λ x. read x ≡ read s)
+            (λ x y vx vy eq. omega only (merging x y vx vy, eq)) reached refl in
+      let bound = upper xs (read s) λ x at.
+            let (vx, below) = seen-below laws reached x at in
+            omega only (ap read below, merging x s vx (reached-valid laws reached)) in
+      omega only (bound, member xs d is, same)
