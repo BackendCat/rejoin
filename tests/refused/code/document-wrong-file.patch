@@ -1,0 +1,12 @@
+Write a packet instead of a checkpoint.
+Refused: goal returns-clause-file
+
+--- a/src/document.rt
++++ b/src/document.rt
+@@ -132,5 +132,5 @@
+         ensures file { specs.document.Staged S-Stored.fits S-Stored.bytes result }
+     {
+-        let file = frame(7, self.scope, self.site.id(), self.site.state());
++        let file = frame(8, self.scope, self.site.id(), self.site.state());
+         (file, Pending { next: self })
+     }

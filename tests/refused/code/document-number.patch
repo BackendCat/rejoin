@@ -1,0 +1,12 @@
+Let a packet of another document in.
+Refused: goal returns-clause-foreign
+
+--- a/src/document.rt
++++ b/src/document.rt
+@@ -62,5 +62,5 @@
+     }
+     let (((document, generation), (schema, writer)), state) = Header::unpack(rest)?;
+-    if document != scope.document || generation != scope.generation || schema != scope.schema {
++    if generation != scope.generation || schema != scope.schema {
+         return None;
+     }

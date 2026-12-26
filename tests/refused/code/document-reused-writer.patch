@@ -1,0 +1,12 @@
+Resume the writer in the file.
+Refused: goal returns-clause-reuse
+
+--- a/src/document.rt
++++ b/src/document.rt
+@@ -231,5 +231,5 @@
+     {
+         let (writer, state) = read::<S>(7, scope, file)?;
+-        if fresh == writer {
++        if fresh != writer {
+             return None;
+         }

@@ -1,0 +1,12 @@
+Use zero as the time of a map write.
+Refused: goal returns-clause-outcome
+
+--- a/src/document/edits.rt
++++ b/src/document/edits.rt
+@@ -177,5 +177,5 @@
+     {
+         let result = match value {
+-            Some(v) => self.site.set(key, v, now),
++            Some(v) => self.site.set(key, v, 0),
+             None => self.site.remove(key, now),
+         };

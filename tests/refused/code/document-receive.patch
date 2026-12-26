@@ -1,0 +1,12 @@
+Save the old state after accepting a packet.
+Refused: goal returns-clause-joins
+
+--- a/src/document.rt
++++ b/src/document.rt
+@@ -178,5 +178,5 @@
+     {
+         let Some((writer, state)) = read::<S>(8, self.scope, packet) else { return Err(self) };
+-        self.site.merge(&state);
++        drop(state);
+         Ok(self.stage())
+     }

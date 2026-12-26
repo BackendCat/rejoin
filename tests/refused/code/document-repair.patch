@@ -1,0 +1,19 @@
+Forget the repair packet when restoring a backup.
+Refused: goal returns-clause-repaired
+
+--- a/src/document.rt
++++ b/src/document.rt
+@@ -237,9 +237,6 @@
+         match recovery {
+             Recovery::Latest => Some(doc.stage()),
+-            Recovery::Covering(packet) => match doc.receive(packet) {
+-                Ok(pair) => Some(pair),
+-                Err(_) => None,
+-            },
+-        }
+-    }
+-}
++            Recovery::Covering(packet) => Some(doc.stage()),
++        }
++    }
++}
