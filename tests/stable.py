@@ -20,6 +20,12 @@ for tag in ["v0.5.0", "v0.5.1"]:
             return subprocess.check_output([notes, *args], timeout=10)
         want = b"# Title\n- Line\n+ Tag\n"
         assert run(a) == want
+        # A journal can exist even when the first receive failed.
+        wrong = Path(work) / "wrong"
+        wrong.write_bytes(b"\x07")
+        failed = subprocess.run([notes, b, "receive", wrong], capture_output=True, timeout=10)
+        assert failed.returncode != 0 and b"Kind" in failed.stderr and b"journal" in failed.stderr
+        assert wrong.read_bytes() == b"\x07"
         assert run(b, "receive", files / "message") == want
         assert run(b, "receive", files / "message") == want
         later = run(a, "add", "Next", "More", "Tag")

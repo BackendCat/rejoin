@@ -251,8 +251,8 @@ fn main() -> ExitCode {
         Err(Trouble::Missing) => eprintln!("no note to repair. Use receive FILE to start from a packet"),
         Err(Trouble::Damaged) => eprintln!("the note is damaged: repair it, with a packet of another device if there is one"),
         Err(Trouble::CannotOpen(why)) => eprintln!("this is no note that this version can open: {why:?}"),
-        Err(Trouble::Packet(why)) => eprintln!("the packet was refused, and nothing changed: {why:?}"),
-        Err(Trouble::Edit) => eprintln!("the edit was refused, and nothing changed"),
+        Err(Trouble::Packet(why)) => eprintln!("packet refused ({why:?}). Opening the note may have created or replaced its journal"),
+        Err(Trouble::Edit) => eprintln!("edit refused. Opening the note may have created or replaced its journal"),
         Err(Trouble::Usage) => eprintln!("notes FOLDER [add TITLE LINE TAG | send FILE | receive FILE | repair [FILE]]"),
     }
     ExitCode::FAILURE

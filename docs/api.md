@@ -269,7 +269,8 @@ And at the start of the program:
   packet of another device. If no other device has the document, `Recovery::Latest` opens it. After a good frame, even one to fifteen zero bytes count as a short header (`Cut`). Sixteen zero bytes give an invalid empty body (`Damaged`). An empty journal and a file of `Document` give `Damaged` with an empty file.
   The notes example creates and syncs `note.damaged` and syncs the folder before replacing `note`.
   If that name is taken, repair stops. Keep both files. Move the earlier copy aside before retrying.
-  After a failed write the copy may be short. Repair refuses a missing note. Use `receive FILE` to start from a packet.
+  After a failed write the copy may be short. Repair refuses a missing note. Use `receive FILE` to start from a packet. Check the exit status.
+  The example opens the note before receiving. Even a refused packet can leave a new empty journal or replace an existing journal with a fresh save.
   All folders in this example use the same scope. Exchange packets only between copies of one note.
   Use a new packet path outside all note folders. `send` refuses its own store files and dangling links. It can still overwrite other files.
   Use a private folder. Even a read replaces the note. New notes, recovery copies and packets request mode `0600`. An existing packet keeps its permissions.
