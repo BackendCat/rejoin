@@ -3,10 +3,7 @@
 State that several devices edit offline and merge later: counters, registers, maps, sets, and lists that people reorder. For [Rattle](https://github.com/anthropics/rattle) programs.<br>
 Devices that have seen the same edits agree. If a crash cuts the next journal append, you can reopen the last complete save as long as the synced bytes survive.
 
-Use the Rattle library with `bazel_dep(name = "rejoin")` and the
-[overrides and caller](docs/first-use.md). Merging the same `PnCounter` twice still leaves two books out.
-In that project, `bazel build //:check && "$PWD/bazel-bin/check"` prints `two books out`.
-Check [what can change](docs/guarantees.md#using-another-release) before updating.
+To use it in your own Rattle project, copy the [complete example](docs/first-use.md) and build it. Before you move to a newer version, read [what can change](docs/guarantees.md#using-another-release).
 
 [![proved build](https://github.com/BackendCat/rejoin/actions/workflows/proved.yml/badge.svg)](https://github.com/BackendCat/rejoin/actions/workflows/proved.yml)
 [![Rattle at commit 3237c14](https://img.shields.io/badge/Rattle-3237c14-5cc8b8)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
