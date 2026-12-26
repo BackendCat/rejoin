@@ -2,6 +2,52 @@
 
 Every call with its types and what the compiler has proved about it. For a stranger who has the README and nothing else.
 
+## A program of your own
+
+Make a folder with six files. `src/main.rt` is your program, such as the [example](../README.md#example), and `.bazelversion` and `.bazelrc` are copies of those in this repository. The other three:
+
+`MODULE.bazel`, with the path of the Rattle that you fetched or built:
+
+```starlark
+bazel_dep(name = "rejoin")
+git_override(
+    module_name = "rejoin",
+    remote = "https://github.com/BackendCat/rejoin.git",
+    tag = "v0.5.0",
+)
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    # the rattle/ folder in the checkout, such as rejoin-0.5.0/.cache/upstream/rattle
+    path = "/path/to/rattle/rattle",
+)
+```
+
+`BUILD.bazel`:
+
+```starlark
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "program",
+    deps = [
+        "@rejoin//:rejoin",
+        "@rattle//library/std",
+    ],
+)
+```
+
+`proofs/Lib.antt`, without which the build refuses even `x + 1`:
+
+```antt
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub from Rattle.rejoin.specs.Lemmas.Auto use with_states as default_tactic
+```
+
+`bazel run //:program` proves, compiles and runs it.
+
 ## Who calls what
 
 A state is a plain value: `GCounter`, `PnCounter`, `LwwRegister<T>`, `LwwMap<K, V>`, `OrSet<T>` or `List<T>`. It has no method that edits: you edit
@@ -102,12 +148,16 @@ The edits are those of a `Replica`, by the same names and arguments. Each uses t
 | `OrSet<T>` | `add(value)`, `remove(&value)` | `Err(doc)`. `remove` can't fail, and gives the `Save` itself |
 | `List<T>` | `insert(index, value)`, `set(index, value)`, `move_to(from, to)`, `remove(index)` | `Err((doc, reason))`, with an `EditError` |
 
-Each edit prepares the whole file, about 0.7 MB for [a list of 5,000 items](#how-large-a-list-can-be).
-To reduce the bytes written, [append a save](#appending-saves). To save related edits together,
-use [one draft](#several-parts) for a pair. For changes as frequent as keystrokes consider a `Replica`.
-For a single state you can still batch saves privately. If you call `saved()` between edits without
-writing, keep every intermediate handle, view and packet private until you durably save the final bytes.
-On error discard the entire batch and reopen.
+Each edit writes the whole file: 0.7 MB for [a list of 5,000 items](#how-large-a-list-can-be), unless you [append what changed](#appending-saves). If you edit as fast as somebody types, use a `Replica`.
+
+If several edits belong together, save them once. `doc.draft()` has the same edits, each gives the draft back, and `finish()` gives the `Save`:
+
+```rust
+let save = doc.draft().insert(0, String::from("eggs"))?.move_to(3, 1)?.finish();
+```
+
+A crash then leaves all of these edits or none. A failed edit of a draft drops it with its document, unlike an edit of the document itself. So check first what can fail, such as an index with `draft.view()`. After a
+failure, open the file again: it has none of the draft's edits.
 
 `doc` is the document as it was. The value that you gave is dropped, so clone it before if you need it again. To keep a document in a struct, let the struct's methods take `self` and give it back, as `Device` in
 [`examples/settings`](../examples/settings/src/main.rt) does: an edit can't move the document out of a `&mut self`.
@@ -121,18 +171,14 @@ A pair `(A, B)` of states is a state too, and a part can be a pair again. Begin 
 while a laptop writes "Packing" with a list of clothes, both end with one of the titles and with the lines of both. No error says so. If two values make sense only together, such as an amount and its currency,
 put them into one value: `LwwRegister<(u64, String)>`. Then one of the two writes wins as a whole. If people should see that both wrote, keep both, in an `OrSet` or a `List`.
 
-`doc.draft()` begins an edit of several parts.
+A [draft](#edit-a-document) edits several parts with one save:
 
 | Call on a draft | Does |
 |---|---|
-| `left()`, `right()` | goes down to a part |
+| `left()`, `right()` | goes down to a part, which then has its own edits |
 | `up()` | goes back to the pair |
 | `view()` | reads the part as it is now, with the edits so far |
-| the [edits](#edit-a-document) of the part | give the new draft, those that can fail in a `Result` |
 | `finish()`, at the top | gives the `Save`: one file and one packet for all edits |
-
-A failed edit of a draft drops the draft with its document, unlike an edit of a `Document`, which gives it back. So check first what can fail, such as an index with `view()`. After a failure, open the file
-again: it has none of the draft's edits.
 
 **To add a part** to a program that people use, take a new schema number, and put the old state beside the new part: `type Next = (Note, OrSet<u64>)`. Each device opens its file with the old scope and type,
 saves what `open` gives, and adopts `(doc.view().clone(), OrSet::new())` with the new scope and a new id. Replace the file, and don't go back to the old one after an edit. Devices can go over one after the other. Until the last one has, updated and older devices refuse each
@@ -196,7 +242,7 @@ And at the start of the program:
                 file
             }
             Err(Error::Damaged(file)) => {
-                if let Recovery::Latest = &recovery {
+                if !repair {
                     return Err(Trouble::Damaged);
                 }
                 fs::write(format!("{folder}/note.damaged"), &bytes)?;

@@ -102,9 +102,9 @@ impl Store {
 }
 
 impl Device {
-    /// `recovery` is an old copy and a packet of another device if the person asks for a repair.
+    /// `repair` goes on from the last good file of a damaged journal, best with a packet of another device in `recovery`.
     #[unconfined]
-    fn open(folder: &str, recovery: Recovery<'_>) -> Result<Device, Trouble> {
+    fn open(folder: &str, recovery: Recovery<'_>, repair: bool) -> Result<Device, Trouble> {
         let store = Store::lock(folder)?;
         let path = format!("{folder}/note");
         if !fs::exists(&path)? {
@@ -119,7 +119,7 @@ impl Device {
                 file
             }
             Err(Error::Damaged(file)) => {
-                if let Recovery::Latest = &recovery {
+                if !repair {
                     return Err(Trouble::Damaged);
                 }
                 fs::write(format!("{folder}/note.damaged"), &bytes)?;
@@ -173,11 +173,14 @@ fn run(args: &[String]) -> Result<(), Trouble> {
         Some(word) => word.as_str(),
         None => "show",
     };
-    if let ("repair", Some(packet)) = (word, args.get(3)) {
-        Device::open(folder, Recovery::OldCopy(&fs::read(packet)?))?.print();
+    if word == "repair" {
+        match args.get(3) {
+            Some(packet) => Device::open(folder, Recovery::OldCopy(&fs::read(packet)?), true)?.print(),
+            None => Device::open(folder, Recovery::Latest, true)?.print(),
+        }
         return Ok(());
     }
-    let device = Device::open(folder, Recovery::Latest)?;
+    let device = Device::open(folder, Recovery::Latest, false)?;
     match (word, args.get(3), args.get(4), args.get(5)) {
         ("show", None, _, _) => device.print(),
         ("add", Some(title), Some(line), Some(tag)) => device.add(title, line, tag)?.print(),
@@ -197,11 +200,11 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => return ExitCode::SUCCESS,
         Err(Trouble::File(why)) => eprintln!("{why}"),
-        Err(Trouble::Damaged) => eprintln!("the note is damaged: repair it with a packet of another device"),
+        Err(Trouble::Damaged) => eprintln!("the note is damaged: repair it, with a packet of another device if there is one"),
         Err(Trouble::CannotOpen(why)) => eprintln!("this is no note that this version can open: {why:?}"),
         Err(Trouble::Packet(why)) => eprintln!("the packet was refused, and nothing changed: {why:?}"),
         Err(Trouble::Edit) => eprintln!("the edit was refused, and nothing changed"),
-        Err(Trouble::Usage) => eprintln!("notes FOLDER [add TITLE LINE TAG | send FILE | receive FILE | repair FILE]"),
+        Err(Trouble::Usage) => eprintln!("notes FOLDER [add TITLE LINE TAG | send FILE | receive FILE | repair [FILE]]"),
     }
     ExitCode::FAILURE
 }

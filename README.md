@@ -12,7 +12,7 @@ Rattle is a Rust-like language whose compiler checks proofs. It is a research pr
 
 ## Example
 
-A phone and a laptop count, and one of them removes a 7 that the other adds again:
+A phone and a laptop count steps while they are apart. If the later file replaced the other, the steps of one would be lost. Merged, both count. And when one removes a 7 that the other has just added again, the 7 stays:
 
 <!-- example: examples/hello/src/main.rt 1-38 -->
 ```rust
@@ -56,6 +56,8 @@ fn main() {
 }
 ```
 
+It prints:
+
 <!-- example: examples/hello/expected.txt 1-2 -->
 ```text
 steps: 12 and 12
@@ -64,51 +66,19 @@ steps: 12 and 12
 
 ## Install
 
-You need an x86-64-v3 processor, [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, and Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`: [already built](https://github.com/BackendCat/rattle-prebuilt), unofficially, or [built by you](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) in some hours.
+You need an x86-64-v3 processor, [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, and Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`. These lines fetch it [already built](https://github.com/BackendCat/rattle-prebuilt), unofficially, and run the example:
 
-Make a folder with six files: `.bazelversion` and `.bazelrc` from this repository, the example as `src/main.rt`, and these three.
-
-`MODULE.bazel`:
-
-```starlark
-bazel_dep(name = "rejoin")
-git_override(
-    module_name = "rejoin",
-    remote = "https://github.com/BackendCat/rejoin.git",
-    tag = "v0.5.0",
-)
-
-bazel_dep(name = "rattle")
-local_path_override(
-    module_name = "rattle",
-    # the rattle/ folder in the checkout
-    path = "/path/to/rattle/rattle",
-)
+```sh
+curl -fL https://github.com/BackendCat/rejoin/archive/refs/tags/v0.5.0.tar.gz | tar -xz &&
+  cd rejoin-0.5.0 && mkdir -p .cache/upstream &&
+  curl -fL https://github.com/BackendCat/rattle-prebuilt/releases/download/rattle-3237c1496/rattle-3237c1496-linux-x86_64.tar.zst |
+  tar --zstd -xC .cache/upstream &&
+  bazel run //examples/hello
 ```
 
-`BUILD.bazel`:
+The first run also checks Rattle's library: 6 minutes in a test, and up to 14 GiB of memory. [Building Rattle yourself](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) takes hours.
 
-```starlark
-load("@rattle//bazel:rules.bzl", "rattle_binary")
-
-rattle_binary(
-    name = "program",
-    deps = [
-        "@rejoin//:rejoin",
-        "@rattle//library/std",
-    ],
-)
-```
-
-`proofs/Lib.antt`, without which the build refuses even `x + 1`:
-
-```antt
-from RattleGenerated.Prelude use ThisTarget
-mod proofs ⦃this_target : ThisTarget⦄ where
-pub from Rattle.rejoin.specs.Lemmas.Auto use with_states as default_tactic
-```
-
-`bazel run //:program` proves, compiles and runs it. The first run also checks Rattle's library: minutes, up to 14 GiB.
+Then set up [a program of your own](docs/api.md#a-program-of-your-own): six short files.
 
 ## Which one you need
 

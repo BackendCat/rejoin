@@ -111,3 +111,16 @@ fn the_whole_merge_can_have_different_winners() {
     assert_eq!(result.view().1.0.get(0), Some(&7));
     assert!(result.view().1.1.contains(&7));
 }
+
+#[test]
+fn one_list_takes_several_edits_in_one_save() {
+    let scope = Scope { document: 1, generation: 1, schema: 1 };
+    let list = Document::<List<u64>>::new(scope, 1).1.saved();
+    let draft = list.draft().insert(0, 5).unwrap().insert(1, 6).unwrap().move_to(1, 0).unwrap();
+    assert!(draft.view().len() == 2);
+    let (file, _) = draft.finish();
+    let Ok((_, pending)) = Document::<List<u64>>::open(scope, 2, &file, Recovery::Latest) else { panic!() };
+    let list = pending.saved();
+    assert!(list.view().get(0) == Some(&6) && list.view().get(1) == Some(&5));
+    assert!(list.draft().remove(0).unwrap().remove(1).is_err());
+}

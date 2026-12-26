@@ -1,5 +1,5 @@
-//! Move down one field and carry its sibling privately. Returning to the root is the way to a Save.
-//! A failed edit consumes the draft, so no partial edit can be saved by handling an error too late.
+//! Several edits with one save. `left` and `right` go down to a part of a pair, `up` goes back, and only the top has `finish`.
+//! A failed edit drops the draft with its document, so nobody can save half of what belongs together.
 
 use std::marker::Model;
 
@@ -33,8 +33,9 @@ impl<A, P> Model for Right<A, P> {
     ghost Right = { λ a p. (a, p) };
 }
 
-impl<A, B> Document<(A, B)> {
-    pub fn draft(self) -> Draft<(A, B), Scope>
+impl<S> Document<S> {
+    /// Begins several edits that are saved together.
+    pub fn draft(self) -> Draft<S, Scope>
         ensures { result ≡ (self.site, self.scope) }
     {
         Draft { site: self.site, parent: self.scope }

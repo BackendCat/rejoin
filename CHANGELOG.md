@@ -10,7 +10,7 @@ All calls of 0.4 stay, and so do the bytes of states, files and packets. You nee
   byte, the file before it. A program begins a new journal at each start.
 - `examples/notes` is a note of three parts with a journal and a lock, and repairs a damaged journal with a packet of another device. `tests/crashes.py` stops it at every byte that it writes.
 - `docs/api.md` says how to add a part to a program that people use. The README is shorter.
-- Sixteen new planted bugs. Four of them are in `tests/refused/tests`, and a test has to find them, since no proof can.
+- Fourteen new planted bugs. Four of them are in `tests/refused/tests`, and a test has to find them, since no proof can.
 
 ## 0.4.0 (2026-12-26)
 
@@ -25,7 +25,7 @@ All calls of 0.3 and the bytes of the six types stay as they are. If you have a 
 - Proved for any number of devices and any history of edits, saves, packets, crashes and restarts: whoever takes in the packets of all devices has every edit that was saved, also if a device crashed before it
   sent. If a device is lost or comes back from an old copy, only what no other copy had seen is missing. Counters count each edit once.
 - `examples/settings` uses a Document. `docs/api.md` says what to do with a file of 0.3, with an old copy, and when a new version of your program changes its types or the unit of its times.
-- Tests play the losses of `src/tests/lifetime.rt` again through a Document, and run devices through random years against a model. Twelve new planted bugs.
+- Tests play the losses of `src/tests/lifetime.rt` again through a Document, and run devices through random years against a model. Fifteen new planted bugs.
 
 ## 0.3.2 (2026-12-26)
 
