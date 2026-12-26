@@ -19,11 +19,27 @@ with tempfile.TemporaryDirectory() as folder:
 
     def run(*args, ok=True, limit=False):
         result = subprocess.run([program, root, *args], capture_output=True, timeout=10,
-                                preexec_fn=small_disk if limit else None)
+                                preexec_fn=small_disk if limit else None, umask=0o022)
         assert (result.returncode == 0) == ok, (args, result)
         return result.stdout
 
+    run("repair", ok=False)
+    assert not note.exists()
     run("add", "title", "first", "tag")
+    assert note.stat().st_mode & 0o077 == 0
+    stale = root / "note.new"
+    stale.write_bytes(b"old unfinished write")
+    stale.chmod(0o644)
+    assert b"first" in run("show")
+    assert note.stat().st_mode & 0o077 == 0
+    run("send", root / "packet")
+    assert (root / "packet").stat().st_mode & 0o077 == 0
+    packet = root / "packet"
+    note.rename(root / "safe")
+    run("repair", packet, ok=False)
+    assert not note.exists()
+    assert b"first" in run("receive", packet)
+    run("repair", packet, "extra", ok=False)
     run("add", "title", "second", "tag")
     damaged = note.read_bytes() + bytes(16)
     note.write_bytes(damaged)
@@ -34,6 +50,7 @@ with tempfile.TemporaryDirectory() as folder:
     copy.rename(root / "short")
     assert b"first" in run("repair")
     assert copy.read_bytes() == damaged
+    assert copy.stat().st_mode & 0o077 == 0
     before = note.read_bytes() + bytes(17)
     note.write_bytes(before)
     run("repair", ok=False)

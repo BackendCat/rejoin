@@ -1,10 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Repair stops if the note is missing. Use `receive FILE` to start from a packet.
+It also refuses extra arguments. A short tail warning describes the bytes seen.
+The notes example requests mode `0600` for new notes, recovery copies and new packets. An existing packet keeps its mode.
+Set `umask 077` before returning to 0.5.1 or earlier. Even showing a note replaces the file.
+New proofs account for all accepted journal bytes and the prior file at a bad offset or checksum in a correctly framed stream.
+
 ## 0.5.1 - 2026-12-26
 
 The notes example stops before replacing a damaged journal if it cannot save a fresh recovery copy.
-It syncs the copy and the directory first. The public API and the file format stay the same.
-The journal proofs now account for every accepted record and the last good bytes on an offset or checksum error.
+It syncs the copy and the directory first. The library and the file format stay the same.
+Move `note.damaged` aside before going back. The 0.5.0 repair command overwrites it.
 
 ## 0.5.0 (2026-12-26)
 

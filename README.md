@@ -1,7 +1,7 @@
 # rejoin
 
 State that several devices edit offline and merge later: counters, registers, maps, sets, and lists that people reorder. For [Rattle](https://github.com/anthropics/rattle) programs.<br>
-Proved: devices that have seen the same edits hold the same state, and what a device saved survives a crash.
+Devices that have seen the same edits agree. If a crash cuts the next journal append, you can reopen the last complete save as long as the synced bytes survive.
 
 [![proved build](https://github.com/BackendCat/rejoin/actions/workflows/proved.yml/badge.svg)](https://github.com/BackendCat/rejoin/actions/workflows/proved.yml)
 [![Rattle at commit 3237c14](https://img.shields.io/badge/Rattle-3237c14-5cc8b8)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
@@ -100,7 +100,7 @@ Then set up [a program of your own](docs/api.md#a-program-of-your-own): six shor
 
 One file, and one save for edits that belong together ([`examples/notes`](examples/notes/src/main.rt)):
 
-<!-- example: examples/notes/src/main.rt 141-146 -->
+<!-- example: examples/notes/src/main.rt 152-157 -->
 ```rust
         let Ok(draft) = self.note.draft().left().write(String::from(title), now()) else { return Err(Trouble::Edit) };
         let lines = draft.up().right().left();
@@ -115,18 +115,18 @@ One file, and one save for edits that belong together ([`examples/notes`](exampl
 
 `finish()` gives the bytes of the new file, and a `Pending`. Replace the file, sync it, and call `saved()`: only that gives the document back. Then send `packet()`; the others `receive` it, and save too.
 
-On damage, `notes FOLDER repair [PACKET]` keeps the original as `note.damaged`. Move a previous copy aside first.
+If the journal reports damage, `notes FOLDER repair [PACKET]` saves the original as `note.damaged`. Move a previous copy aside first. Keep notes and packets private. If there is no note to repair, use `receive FILE` to start from a packet. Set `umask 077` before going back to 0.5.1 or earlier. Repair in 0.5.0 overwrites the copy.
 
 For long notes, a [journal](docs/api.md#appending-saves) appends 300 bytes for a new line among 5,000, in place of 675 KB.
 
 ## Guarantees
 
-Proved in every build, for any number of devices, orders, repeats and crashes:
+Proved under the [storage and delivery assumptions](docs/guarantees.md):
 
 - Devices that have seen the same edits are equal.
-- Whoever takes in the packets of all devices has every edit that was saved.
+- Merging every current device state covers all saved edits. A later edit can still hide an earlier one.
 - A `Document` changes nothing for a packet of another document or version, and says which.
-- What was written reads back. A journal that is cut in its last append gives the file before it.
+- A partial last append returns `Cut` with the previous file. If the entire append is missing there is no warning.
 - Every call returns, and none panics, if your own types do the same.
 
 [All promises, and what holds each](docs/guarantees.md)
@@ -135,7 +135,8 @@ Proved in every build, for any number of devices, orders, repeats and crashes:
 
 - Each start of a program needs a new id: 64 random bits, not the time. Devices that share one lose edits without an error.
 - The library does no IO, so `saved()` takes your word. Nor can it tell that a file is an [old copy](docs/api.md#an-old-copy-of-the-file).
-- Packets are not signed. Take them only from devices that you trust.
+- Sync the file and, after replacement, its folder before showing "saved".
+- A document file or packet has no checksum. One changed bit can turn 5 into 4 and spread to every device. Keep an independent record and a backup. Trust only known senders.
 - `now` needs one unit everywhere: milliseconds always beat seconds.
 - Removed lines, used keys and old ids leave marks for ever. [Sizes](docs/api.md#how-large-a-list-can-be).
 - No text type for typing together: take Yjs, Automerge or Loro for that.
@@ -152,3 +153,5 @@ Proved in every build, for any number of devices, orders, repeats and crashes:
 ## License
 
 MIT, see [LICENSE](LICENSE). `check/src/core` and `check/src/std` come from Rattle under Apache-2.0: [`check/LICENSE-rattle`](check/LICENSE-rattle).
+
+AI agents (Claude and Codex) wrote the code, the proofs and the texts. [docs/guarantees.md](docs/guarantees.md) says what is proved, what is tested and what is trusted.

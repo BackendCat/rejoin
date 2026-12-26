@@ -122,7 +122,7 @@ one, so look before you make the edit again: a second `remove(0)` removes the ne
 |---|---|---|
 | `Scope(found)` | a good file or packet of another document, generation or schema, namely `found` | keep the file. A greater generation or schema in a packet tells that the others have gone on: update, and take over the new document |
 | `Kind` | a packet in place of a file, a file in place of a packet, a bare state, or nothing at all | look which bytes you gave. A device that still runs 0.3 sends such packets |
-| `Damaged` | cut short, changed, or of another type under the same label | a packet: have it sent again. A file: take the backup, [as an old copy](#an-old-copy-of-the-file) |
+| `Damaged` | cannot decode under this label. A one-bit change can also decode as a different valid document without any error | a packet: have it sent again. A file: take the backup, [as an old copy](#an-old-copy-of-the-file) |
 
 `open` gives an `OpenError`: `File(why)`, `Repair(why)` if the file is good and the packet isn't, or `UsedWriter` if the id is that of the last writer in the file. Then draw another one.
 Never answer an error of `open` with `new`: the next save would replace the file by an empty one.
@@ -198,7 +198,7 @@ A save writes the whole file. If that is too much for each edit, a `rejoin::jour
 
 From `examples/notes`, with the lock, the order of the calls, and a new journal once the old one is twice as long as the file:
 
-<!-- example: examples/notes/src/main.rt 74-101 -->
+<!-- example: examples/notes/src/main.rt 76-108 -->
 ```rust
     /// A new journal, in place of the one that is there.
     #[unconfined]
@@ -206,10 +206,15 @@ From `examples/notes`, with the lock, the order of the calls, and a new journal 
         let (file, pending) = save;
         let (bytes, journal) = Journal::start(file);
         let folder = &self.folder;
-        let mut out = File::create(format!("{folder}/note.new"))?;
+        // A crash can leave a staging file created with wider permissions.
+        let stage = format!("{folder}/note.new");
+        if fs::exists(&stage)? {
+            fs::remove_file(&stage)?;
+        }
+        let mut out = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&stage)?;
         out.write_all(&bytes)?;
         out.sync_all()?;
-        fs::rename(format!("{folder}/note.new"), format!("{folder}/note"))?;
+        fs::rename(stage, format!("{folder}/note"))?;
         File::open(folder)?.sync_all()?;
         Ok(Device { store: self, journal, note: pending.saved() })
     }
@@ -232,20 +237,21 @@ From `examples/notes`, with the lock, the order of the calls, and a new journal 
 
 And at the start of the program:
 
-<!-- example: examples/notes/src/main.rt 114-135 -->
+<!-- example: examples/notes/src/main.rt 124-146 -->
 ```rust
         let bytes = fs::read(&path)?;
         let file = match Journal::latest(&bytes) {
             Ok(file) => file,
             Err(Error::Cut(file)) => {
-                eprintln!("the last save was cut off, so its edit is not here");
+                eprintln!("incomplete journal tail, using the preceding save");
                 file
             }
             Err(Error::Damaged(file)) => {
                 if !repair {
                     return Err(Trouble::Damaged);
                 }
-                let mut copy = OpenOptions::new().write(true).create_new(true).open(format!("{folder}/note.damaged"))?;
+                let mut copy = OpenOptions::new().write(true).create_new(true).mode(0o600)
+                    .open(format!("{folder}/note.damaged"))?;
                 copy.write_all(&bytes)?;
                 copy.sync_all()?;
                 File::open(folder)?.sync_all()?;
@@ -261,10 +267,12 @@ And at the start of the program:
 - **Begin a new journal at each start.** There is no call that goes on with one from the disk. After a failed `sync`, Linux can show bytes that never reached the disk, and what you append behind them is lost with them.
 - **`Error::Cut(file)`**: the last append ends too early, as after a crash. `file` is the state before it. That save was never acknowledged, unless the disk lost what it had synced.
 - **`Error::Damaged(file)`**: something else is wrong, and saves behind it may be lost. `file` is the last good one. Keep the damaged journal, and open `file` as an [old copy](#an-old-copy-of-the-file), with a
-  packet of another device. If no other device has the document, `Recovery::Latest` opens it. Zeros at the end, as some file systems leave after a power cut, count as damage too. An empty journal and a file of `Document` give `Damaged` with an empty file.
+  packet of another device. If no other device has the document, `Recovery::Latest` opens it. After a good frame, even one to fifteen zero bytes count as a short header (`Cut`). Sixteen zero bytes give an invalid empty body (`Damaged`). An empty journal and a file of `Document` give `Damaged` with an empty file.
   The notes example creates and syncs `note.damaged` and syncs the folder before replacing `note`.
   If that name is taken, repair stops. Keep both files. Move the earlier copy aside before retrying.
-  After a failed write the copy may be short. Use a private folder and keep packet paths separate from the journal files.
+  After a failed write the copy may be short. Before going back to 0.5.0 move it aside. Its repair command overwrites that name.
+  Keep packets outside the journal folder. Use a private folder. Even a read replaces the note. The example requests mode `0600` for the new note, repair copy and new packets.
+  An existing packet keeps its permissions. Before going back to 0.5.1 or earlier set `umask 077` or even a read can make a private note readable by others. If the note is missing, repair stops. Use `receive FILE` to start from a packet. Other commands start with an empty note.
 - **If a write fails**, drop everything and start again. The edit may be there or not.
 - **One program at a time.** Hold a lock on a file of its own while you use the journal. Two programs that append to one journal damage it.
 - A journal that lost whole appends at its end looks like a shorter journal. As with any file, it can't tell that it is an old copy.

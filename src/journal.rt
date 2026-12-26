@@ -96,7 +96,7 @@ impl Model for Journal {
 /// Why the bytes were not read to their end. Both hold the last file that could be read.
 #[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// The last append was cut off, so its save was never finished. The file is the one before it.
+    /// The tail looks like an incomplete append. The file is the preceding one.
     Cut(Vec<u8>),
     /// Something else is wrong, and saves behind it can be lost. The file is an old copy, or empty if there is none.
     Damaged(Vec<u8>),

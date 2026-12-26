@@ -179,5 +179,5 @@ The commands build the new file from the one before it, which is empty for the f
 
 Checksum: begin with that of the frame before, or 0. For each byte of the body up to here, XOR it into the lowest byte, then multiply by 1099511628211 modulo 2^64.
 
-A reader checks both lengths, the tag, the place, the commands and the checksum. If the bytes end before a header or a body does, and all before it is good, the last append was cut. Anything else is damage, and a reader
+A reader checks both lengths, the tag, the place, the commands and the checksum. After a complete valid frame a partial header or body looks like a cut. This is a report about the bytes, not a diagnosis of how they got there. Anything else is damage, and a reader
 must not look for a later frame that seems good. Both lengths changed in the same way can look like a cut. Lost frames at the end can't be seen. [What to do then](api.md#appending-saves).

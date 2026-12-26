@@ -10,9 +10,9 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 
 | Step | Check |
 |---|---|
-| Complete journal frames to file | Proved by `Journal::latest`. Success requires a nonempty sequence of complete frames with legal patches, offsets and checksums. No extra bytes. For a valid prefix followed by a complete tag-10 body with a wrong offset or checksum, `damaged` gives the prior file and an error. `cut` handles a short append. |
+| Complete journal frames to file | Proved by `Journal::latest`. Success requires a nonempty sequence of complete frames with legal patches, offsets and checksums. No extra bytes. This checks the journal structure. The recovered file still needs `Document::open`. For the first complete tag-10 body with both 8-byte fields and a wrong offset or checksum after valid frames, `damaged` gives the prior file (empty at the start) and an error. This assumes the lengths frame the entire stream, even after the fault, apart from a possible short final header or body. |
 | File to state | Proved by `Document::open` (`accepts`, `why`, `latest`). With the same scope and a fresh writer, reopening a saved file gives the same state. The writer in the next file changes. |
-| Offline state plus peer packet to new file | Proved by `repaired`, `outcome` and [returned](../specs/Lemmas/Return.antt). For any two reachable histories in this scope, joining any contribution from either into the result leaves it unchanged. |
+| Offline state plus peer packet to new file | Proved by `repaired`, `outcome` and [returned](../specs/Lemmas/Return.antt). Given a valid save, a peer packet in the same scope, a fresh writer and a successful open with `OldCopy`, the new file holds the join. For two reachable histories, joining any contribution from either into the result leaves it unchanged. |
 | Bytes on disk and eventual delivery | Trust the store to save before acknowledging, keep a current copy and never reuse an id. Test cases include 4096 intervening edits and duplicate delivery. |
 
 A change can turn one legal file into another. The test
@@ -100,17 +100,17 @@ For a program that uses a [Document](api.md#document):
 | Promise | Held by | Where |
 |---|---|---|
 | What `saved()` gives is what the bytes hold, and an edit does what the same edit of a `Replica` does | proof | `Staged`, `saved`, `outcome` of each edit; `Ready` |
-| Whoever takes in the packets of all devices has every edit that was saved, also if a device crashed before it sent anything | proof | `source`, `settled`, `merged-all` |
+| Merging packets covering all current writers includes every saved edit, even if a device had to reopen its latest save to send it | proof | `source`, `settled`, `merged-all` |
 | A counter then holds each saved increment once | proof | `after-exchange`, `both-after-exchange` |
 | If a device is lost, is off, or comes back from an old copy, only edits that no other copy has seen are missing | proof, tests with random years | `merged-some`, `uncovered`; `random_years_of_a_counter`, `random_years_of_a_list`, `an_uncovered_restore_loses_what_nobody_else_had` |
 | Bytes whose label names another document, generation or schema change nothing, and you hear which one they name | proof, tests | `receive` and `open` (`foreign`, `why`); `a_refusal_says_what_to_do_next` |
 | A good file or packet with your label is never refused, but for the id of the file's last writer | proof | `receive` (`joins`), `open` (`latest`, `repaired`, `reuse`) |
 | A pair of states merges and reads back as its parts do, also a pair of pairs | proof | `Pair.laws`, `Merge` and `Stored` in `src/pair.rt` |
-| The edits of one draft are in one file and one packet: after a crash or an exchange, all of them are there or none | proof, tests | `Pair.together`, `commit`, `covered`; `two_sites`, `three_sites` |
+| The edits of one draft are in one file and one packet: a single save or packet carries them together. Later merges can hide some parts | proof, tests | `Pair.together`, `commit`, `covered`; `two_sites`, `three_sites` |
 | After any number of appends, a journal gives the last file, byte for byte | proof, tests | `Journal::start`, `append`, `latest` (`whole`); `any_file_follows_any_other` |
 | A successful journal read has a frame for every byte, and those frames reconstruct the returned file | proof | `Journal::latest` (`accepts`), `Written`, `Step`, `Patch` and [Replay](../proofs/Replay.antt) |
-| If the last append is cut at any byte, it gives the file before it, and says so | proof, tests | `latest` (`cut`), `after_a_crash` in `examples/restore`; `tests/crashes.py` |
-| A journal with one changed bit or a block of zeros gives an error and the last file before the damage | tests; the checksum has 64 bits and stops no forger | `damaged_middle_is_never_a_clean_end`, `a_block_of_zeros_is_never_a_clean_end` |
+| After at least one complete save, a nonempty proper prefix of the next append gives `Cut` and the preceding file. Zero bytes give that file without warning | proof, tests | `latest` (`cut`), `after_a_crash` in `examples/restore`; `tests/crashes.py` |
+| In the tested journals a bit flip in a middle frame or a block of zeros gives an error and the preceding file | tests; the checksum has 64 bits and stops no forger | `damaged_middle_is_never_a_clean_end`, `a_block_of_zeros_is_never_a_clean_end` |
 
 Rows two to four take for granted that you keep rules 1 to 3 below, and that every packet comes from `packet()`. A label is no signature: a forged packet with yours is
 [taken](api.md#what-the-label-cant-do).

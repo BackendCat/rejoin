@@ -237,15 +237,24 @@ All the generic crash, restart and old-copy theorems above apply with those pair
 on the durability and exchange assumptions above. `upgrade` proves that adjoining the same valid
 initial state to each old state preserves the old join. It does not convert a wire message.
 
-The journal is proved from the calls that a program makes. [Journal](../specs/Journal.antt) says what bytes are: `Written raw end` holds if `raw` is any number of frames, each with changes that build the
+The journal is proved from the calls that a program makes. [Journal](../specs/Journal.antt) says what bytes are: `Written raw end` holds if `raw` is a nonempty sequence of frames, each with changes that build the
 next file from the one before, and `end` has the last file, the length and the checksum.
 
 - `start` and `append` keep `Written`, and `end` has the file that you gave them.
-- `latest` gives that file for all bytes that are `Written`. If the last frame is cut at any byte, it gives `Cut` with the file before.
+- `latest` gives that file for all bytes that are `Written`. After such a sequence, a nonempty proper prefix of another frame gives `Cut` with the file before. Losing an entire append leaves no trace.
 - [`after_a_crash`](../examples/restore/src/lib.rt) puts them together without a word about frames: whatever part of an append is on the disk, a program reads the new file, the old one, or `Cut` with the old one.
 
-Not proved: that `latest` finds damage. What it says about bytes that no journal wrote rests on tests, of every single bit in a middle frame, a missing frame, blocks of zeros, and frames of another journal.
-The proofs take a crash as a cut: what was synced stays, and of the last append some first part is there. If a disk writes the end of an append before its beginning, the checksum has to notice.
+- Conversely, `accepts` requires a `Written` history for every success.
+- `damaged` uses [DamagedAt](../specs/Integrity.antt). After zero or more
+  valid steps, a tag-10 body with an offset and checksum returns the preceding
+  file in `Damaged` if either field is wrong. `Stream` requires matching lengths
+  throughout, including later frames. Only the last header (under 16 bytes)
+  or body may be short. A later mismatched length pair falls outside this result.
+
+The crash model keeps synced bytes intact and allows a prefix of the final append.
+Tests also change individual bits in a middle frame, remove a frame, write zeros
+and splice frames. A checksum can miss changes. A document file or packet has
+no checksum at all.
 
 [`tests/crashes.py`](../tests/crashes.py) runs [`examples/notes`](../examples/notes/src/main.rt) on two devices with real files, and stops it at every byte of each write, also while it recovers. It ran 200 histories with
 448,000 stops before the release; no acknowledged edit was missing, and none was there by half. [Random histories](../src/tests/pair/crashes.rt) do the same in memory for two and three devices, with an upgrade in between, in each run of the tests.
