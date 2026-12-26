@@ -5,7 +5,7 @@ from Rattle.rejoin.specs.History use
     Batch, Copy, Run, Step, Steps, World, change, combined, commit, deliver, initial,
     more, pair, part, put, reboot, receive, restart, send, single, stop, whole
 from Rattle.rejoin.specs.Lemmas.Convergence use
-    antisymmetric, at-most-join, converges, in-back, in-front, reached-valid, seen-below, split
+    antisymmetric, at-most-join, converges, in-back, in-front, reached-valid, seen-below, split, state-least
 from Rattle.rejoin.specs.Lemmas.Recovery use restore-iff
 from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice, Reached, merges, starts, updates
 from native.Decide use ℕ_discrete
@@ -127,3 +127,112 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
     local = λ _. alone base vb (inl refl);
     network = λ _ empty. absurd empty;
   }) run
+
+  pub agree : {u v : World A} → valid base
+      → Run valid join edit base u → Run valid join edit base v → (i j : ℕ)
+      → ((x : A) → Among x (u.disk i).seen → Among x (v.disk j).seen)
+      → ((x : A) → Among x (v.disk j).seen → Among x (u.disk i).seen)
+      → (u.disk i).state ≡ (v.disk j).state
+  agree vb one two i j =
+      converges laws ((safe vb one).local i).reached ((safe vb two).local j).reached
+
+  pub same-view : {B : Type 0} (view : A → B) {u v : World A} → valid base
+      → Run valid join edit base u → Run valid join edit base v → (i j : ℕ)
+      → ((x : A) → Among x (u.disk i).seen → Among x (v.disk j).seen)
+      → ((x : A) → Among x (v.disk j).seen → Among x (u.disk i).seen)
+      → view (u.disk i).state ≡ view (v.disk j).state
+  same-view view vb one two i j to from = ap view (agree vb one two i j to from)
+
+  -- No added material, even for views computed from many contributions.
+  pub least : {w : World A} → valid base → Run valid join edit base w → (i : ℕ)
+      → (bound : A) → valid bound
+      → ((x : A) → Among x (w.disk i).seen → Origin edit base w.made x → join x bound ≡ bound)
+      → join (w.disk i).state bound ≡ bound
+  least vb run i bound good above =
+      let site = (safe vb run).local i in
+      state-least laws site.reached bound good λ x is. above x is (site.source x is)
+
+  -- A witness for any fact a join can only take from one of its inputs.
+  -- For a list this applies separately to an item's seat and value.
+  from-leaf : (P : A → Type 0)
+      → ((x y : A) → valid x → valid y → P (join x y) → P x ⊎ P y)
+      → {seen : List A} {state : A} → Reached valid join seen state → P state
+      → (x : A) × Among x seen × P x
+  from-leaf _ _ (starts _) holds = (_, inl refl, holds)
+  from-leaf _ _ (updates x _ _ _) holds = (x, inl refl, holds)
+  from-leaf P pick (merges {seen = seen} one two) holds =
+      elim (pick _ _ (reached-valid laws one) (reached-valid laws two) holds) [
+        | inl left ↦ let (x, is, fact) = from-leaf P pick one left in
+            (x, in-front laws seen is, fact)
+        | inr right ↦ let (x, is, fact) = from-leaf P pick two right in
+            (x, in-back laws seen is, fact)
+      ]
+
+  pub shown-by : (P : A → Type 0) → (P base → ⊥)
+      → ((x y : A) → valid x → valid y → P (join x y) → P x ⊎ P y)
+      → {w : World A} → valid base → Run valid join edit base w → (j : ℕ)
+      → P (w.disk j).state
+      → (i : ℕ) × (old : A) × (d : A) × Among (i, old, d) w.made × edit i old d
+        × Among d (w.disk j).seen × P d
+  shown-by P empty pick vb run j holds =
+      let here = (safe vb run).local j in
+      let (d, is, fact) = from-leaf P pick here.reached holds in
+      elim (here.source d is) [
+        | inl seed ↦ absurd (empty (subst P seed fact))
+        | inr event ↦ (event.0, event.1, d, event.2, event.3, is, fact)
+      ]
+
+  -- An ordinary receipt is always available, without any hypothesis on
+  -- how much of this device's work the sender has seen.
+  pub online : {w : World A} → valid base → Run valid join edit base w → (i : ℕ)
+      → (p : Copy A) → Among p w.sent
+      → Step valid join edit w (receive join w i (w.disk i).state p)
+  online vb run i p sent =
+      let ok = safe vb run in
+      let vi = reached-valid laws (ok.local i).reached in
+      deliver i _ p sent vi (laws.repeats _ vi)
+        (at-most-join laws _ _ vi (reached-valid laws (ok.network p sent).reached))
+
+  step-keeps : {u v : World A} → Step valid join edit u v → (i : ℕ) (x : A)
+      → Among x (u.disk i).seen → Among x (v.disk i).seen
+  step-keeps {u} (change j d _ _) i x =
+      at-each (λ k c. Among x (u.disk k).seen → Among x c.seen)
+        u.disk j _ (λ _ is. is) (in-front laws (u.disk j).seen) i
+  step-keeps (send _ _ _) _ _ = λ is. is
+  step-keeps {u} (deliver j backup p _ _ _ _) i x =
+      at-each (λ k c. Among x (u.disk k).seen → Among x c.seen)
+        u.disk j _ (λ _ is. is) (in-front laws (u.disk j).seen) i
+  step-keeps {u} (restart j backup _ _ _) i x =
+      at-each (λ k c. Among x (u.disk k).seen → Among x c.seen)
+        u.disk j _ (λ _ is. is) (λ is. is) i
+
+  pub keeps : {u v : World A} → Steps valid join edit u v → (i : ℕ) (x : A)
+      → Among x (u.disk i).seen → Among x (v.disk i).seen
+  keeps stop _ _ is = is
+  keeps (more past step) i x is = step-keeps step i x (keeps past i x is)
+
+  pub retained : {u v : World A} → valid base → Run valid join edit base u
+      → Steps valid join edit u v → (i : ℕ) (x : A) → Among x (u.disk i).seen
+      → join x (v.disk i).state ≡ (v.disk i).state
+  retained vb run later i x is =
+      (seen-below laws ((preserved (safe vb run) later).local i).reached x (keeps later i x is)).1
+
+  pub delivered : {u v : World A} → valid base → Run valid join edit base u
+      → (i : ℕ) (backup : A) (p : Copy A)
+      → Step valid join edit u (receive join u i backup p)
+      → Steps valid join edit (receive join u i backup p) v
+      → (x : A) → Among x p.seen → join x (v.disk i).state ≡ (v.disk i).state
+  delivered {u} vb run i backup p receipt later x is =
+      retained vb (more run receipt) later i x
+        (subst (λ c. Among x c.seen)
+          (sym (at-site u.disk i (record { state = join backup p.state; seen = (u.disk i).seen ++ p.seen })))
+          (in-back laws (u.disk i).seen is))
+
+  pub made-here : {u v : World A} → valid base → Run valid join edit base u
+      → (i : ℕ) (d : A) → edit i (u.disk i).state d → valid d
+      → Steps valid join edit (commit join u i d) v
+      → join d (v.disk i).state ≡ (v.disk i).state
+  made-here {u} vb run i d made vd later =
+      retained vb (more run (change i d made vd)) later i d
+        (subst (λ c. Among d c.seen) (sym (at-site u.disk i (combined join (u.disk i) (single d))))
+          (in-back laws (u.disk i).seen (inl refl)))
