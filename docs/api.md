@@ -13,13 +13,13 @@ bazel_dep(name = "rejoin")
 git_override(
     module_name = "rejoin",
     remote = "https://github.com/BackendCat/rejoin.git",
-    tag = "v0.5.0",
+    tag = "v0.5.1",
 )
 
 bazel_dep(name = "rattle")
 local_path_override(
     module_name = "rattle",
-    # the rattle/ folder in the checkout, such as rejoin-0.5.0/.cache/upstream/rattle
+    # the rattle/ folder in the checkout, such as rejoin-0.5.1/.cache/upstream/rattle
     path = "/path/to/rattle/rattle",
 )
 ```
@@ -232,7 +232,7 @@ From `examples/notes`, with the lock, the order of the calls, and a new journal 
 
 And at the start of the program:
 
-<!-- example: examples/notes/src/main.rt 114-132 -->
+<!-- example: examples/notes/src/main.rt 114-135 -->
 ```rust
         let bytes = fs::read(&path)?;
         let file = match Journal::latest(&bytes) {
@@ -245,7 +245,10 @@ And at the start of the program:
                 if !repair {
                     return Err(Trouble::Damaged);
                 }
-                fs::write(format!("{folder}/note.damaged"), &bytes)?;
+                let mut copy = OpenOptions::new().write(true).create_new(true).open(format!("{folder}/note.damaged"))?;
+                copy.write_all(&bytes)?;
+                copy.sync_all()?;
+                File::open(folder)?.sync_all()?;
                 file
             }
         };
@@ -259,6 +262,9 @@ And at the start of the program:
 - **`Error::Cut(file)`**: the last append ends too early, as after a crash. `file` is the state before it. That save was never acknowledged, unless the disk lost what it had synced.
 - **`Error::Damaged(file)`**: something else is wrong, and saves behind it may be lost. `file` is the last good one. Keep the damaged journal, and open `file` as an [old copy](#an-old-copy-of-the-file), with a
   packet of another device. If no other device has the document, `Recovery::Latest` opens it. Zeros at the end, as some file systems leave after a power cut, count as damage too. An empty journal and a file of `Document` give `Damaged` with an empty file.
+  The notes example creates and syncs `note.damaged` and syncs the folder before replacing `note`.
+  If that name is taken, repair stops. Keep both files. Move the earlier copy aside before retrying.
+  After a failed write the copy may be short. Use a private folder and keep packet paths separate from the journal files.
 - **If a write fails**, drop everything and start again. The edit may be there or not.
 - **One program at a time.** Hold a lock on a file of its own while you use the journal. Two programs that append to one journal damage it.
 - A journal that lost whole appends at its end looks like a shorter journal. As with any file, it can't tell that it is an old copy.
