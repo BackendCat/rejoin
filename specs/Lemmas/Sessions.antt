@@ -1,0 +1,164 @@
+-- Project sessions onto writer histories. The last disk of a retired
+-- writer remains in the model, but the final exchange cannot use it.
+from Prim.Native.Nat use ℕ
+from Rattle.rejoin.specs.History use
+    Copy, Run, World, change, combined, commit, more, publish, put, send as post, single, stop, whole
+from Rattle.rejoin.specs.Lemmas.Convergence use
+    at-most-trans, in-back, in-front, reached-valid, seen-below
+from Rattle.rejoin.specs.Lemmas.History use at-site, grows, keeps, online, safe
+from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice, Reached, merges
+from Rattle.rejoin.specs.Sessions use
+    Active, Calls, Fresh, Writers, begin, crash, create, merge, reopen, save, send, take
+from native.Decide use ℕ_discrete
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub disjoint : (i : ℕ) (r : Writers) → Active i r → Fresh i r → ⊥
+disjoint _ [] live _ = absurd live
+disjoint _ (_ ∷ _) (inl same) fresh = fresh.0 same
+disjoint i (_ ∷ rows) (inr older) fresh = disjoint i rows older.1 fresh.1
+
+abbrev pub Unique : Writers → Type 0
+Unique [] = Unit {0}
+Unique (row ∷ rest) = Fresh row.0 rest × Unique rest
+
+mod _ {A : Type 0} where
+  untouched : (disk : ℕ → Copy A) (i : ℕ) (c : Copy A) (j : ℕ) → i ≢ j → put disk i c j ≡ disk j
+  untouched disk i c j apart = by_test (ℕ_discrete i j)
+    where
+      by_test : (test : Dec (i ≡ j)) → elim test [ yes _ ↦ c | no _ ↦ disk j ] ≡ disk j
+      by_test (yes same) = absurd (apart same)
+      by_test (no _) = refl
+
+mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
+    {edit : ℕ → A → A → Type 0} {base : A} where
+  pub once : {r : Writers} {w : World A} → Calls valid join edit base r w → Unique r
+  once begin = tt
+  once (create past _ fresh) = (fresh, once past)
+  once (save past _ _ _ _ _) = once past
+  once (send past _ _) = once past
+  once (merge past _ _ _ _) = once past
+  once (crash past _ _ _ fresh) = (fresh, once past)
+
+  pub unused : {r : Writers} {w : World A} → Calls valid join edit base r w
+      → (i : ℕ) → Fresh i r → w.disk i ≡ single base
+  unused begin _ _ = refl
+  unused (create past _ _) i fresh = unused past i fresh.1
+  unused (send past _ _) i fresh = unused past i fresh
+  unused (save {w = w} past j live d _ _) i fresh =
+      untouched w.disk j (combined join (w.disk j) (single d)) i
+        (λ eq. disjoint i _ (subst (λ k. Active k _) eq live) fresh)
+      ∙ unused past i fresh
+  unused (merge {w = w} past j live p _) i fresh =
+      untouched w.disk j (combined join (w.disk j) p) i
+        (λ eq. disjoint i _ (subst (λ k. Active k _) eq live) fresh)
+      ∙ unused past i fresh
+  unused (crash {w = w} past old j _ _) i fresh =
+      untouched w.disk j (combined join (w.disk j) (w.disk old)) i (λ eq. fresh.0 (sym eq))
+      ∙ unused past i fresh.1
+
+mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
+    {edit : ℕ → A → A → Type 0} {base : A}
+    (laws : IsSemilattice valid join) (vb : valid base) where
+  pub history : {r : Writers} {w : World A} → Calls valid join edit base r w → Run valid join edit base w
+  history begin = stop
+  history (create past _ _) = history past
+  history (save past i _ d made good) = more (history past) (change i d made good)
+  history (send past i _) = more (history past) (post i _ whole)
+  history (merge past i _ p sent) = more (history past) (online laws vb (history past) i p sent)
+  history (crash {w = w} past old i live _) =
+      let transfer = more (history past) (post old (w.disk old) whole) in
+      more transfer (online laws vb transfer i (w.disk old) (inl refl))
+
+  -- There is no extra join with stale work at the new id.
+  pub restarted : {r : Writers} {w : World A} → Calls valid join edit base r w
+      → (old i : ℕ) → Fresh i r → ((reopen join w old i).disk i).state ≡ (w.disk old).state
+  restarted {w = w} past old i fresh =
+      ap (λ c. c.state) (at-site w.disk i (combined join (w.disk i) (w.disk old)))
+      ∙ ap (λ c. join c.state (w.disk old).state) (unused past i fresh)
+      ∙ grows laws vb stop (history past) old
+
+  -- Replaying a covering packet on a backup has the same effect as
+  -- receiving it before the crash and opening the latest checkpoint.
+  pub repaired : {r : Writers} {w : World A} → Calls valid join edit base r w
+      → (old i : ℕ) → Active old r → Fresh i r
+      → (p : Copy A) → Among p w.sent
+      → (backup : A) → valid backup → join backup (w.disk old).state ≡ (w.disk old).state
+      → join (w.disk old).state p.state ≡ p.state
+      → ((reopen join (take join w old p) old i).disk i).state ≡ join backup p.state
+  repaired {w = w} past old i live fresh p sent backup vbk earlier covers =
+      let ok = safe laws vb (history past) in
+      let vo = reached-valid laws (ok.local old).reached in
+      let vp = reached-valid laws (ok.network p sent).reached in
+      restarted (merge past old live p sent) old i fresh
+      ∙ ap (λ c. c.state) (at-site w.disk old (combined join (w.disk old) p))
+      ∙ covers ∙ sym (at-most-trans laws backup _ _ vbk vo vp earlier covers)
+
+  abbrev Held : Writers → World A → A → Type 0
+  Held r w d = (i : ℕ) × Active i r × Among d (w.disk i).seen
+
+  -- Every saved edit still has a live source. This includes the cut
+  -- immediately after saving the only copy, with no sends at all.
+  pub source : {r : Writers} {w : World A} → Calls valid join edit base r w
+      → (e : ℕ × A × A) → Among e w.made → Held r w e.2
+  source begin _ is = absurd is
+  source (create past _ _) e is =
+      let (i, live, here) = source past e is in
+      (i, inr (λ eq. grind only eq, live), here)
+  source (save {w = w} past i live d made good) e (inl eq) =
+      (i, live, subst (λ c. Among e.2 c.seen)
+        (sym (at-site w.disk i (combined join (w.disk i) (single d))))
+        (in-back laws (w.disk i).seen (inl (ap (λ t. t.2) eq))))
+  source (save {w = w} past j _ d made good) e (inr is) =
+      let (i, live, here) = source past e is in
+      (i, live, keeps {edit = edit} {base = base} laws {u = w} (more stop (change j d made good)) i e.2 here)
+  source (send past _ _) e is = source past e is
+  source (merge past j _ p sent) e is =
+      let (i, live, here) = source past e is in
+      (i, live, keeps {base = base} laws (more stop (online laws vb (history past) j p sent)) i e.2 here)
+  source (crash {r} {w} past old j active fresh) e is =
+      let (i, live, here) = source past e is in
+      which i live here (ℕ_discrete i old)
+    where
+      which : (i : ℕ) → Active i r → Among e.2 (w.disk i).seen
+          → Dec (i ≡ old) → Held ((j, some old) ∷ r) (reopen join w old j) e.2
+      which i _ here (yes same) =
+          (j, inl refl, subst (λ c. Among e.2 c.seen)
+            (sym (at-site w.disk j (combined join (w.disk j) (w.disk old))))
+            (in-back laws (w.disk j).seen (subst (λ k. Among e.2 (w.disk k).seen) same here)))
+      which i live here (no apart) =
+          (i, inr (λ eq. apart (grind only eq), live),
+            subst (λ c. Among e.2 c.seen)
+              (sym (untouched w.disk j (combined join (w.disk j) (w.disk old)) i
+                (λ same. disjoint j r (subst (λ k. Active k r) (sym same) live) fresh))) here)
+
+  -- Fold whole checkpoints in the order received. The seed can be
+  -- any receiver's current state. Repeats and omissions are allowed.
+  abbrev pub exchange : World A → Copy A → List ℕ → Copy A
+  exchange _ local [] = local
+  exchange w local (i ∷ rest) = combined join (exchange w local rest) (w.disk i)
+
+  gathered : {r : Writers} {w : World A} → Calls valid join edit base r w
+      → (j : ℕ) (ids : List ℕ)
+      → let c = exchange w (w.disk j) ids in Reached valid join c.seen c.state
+  gathered past j [] = ((safe laws vb (history past)).local j).reached
+  gathered past j (i ∷ rest) =
+      merges (gathered past j rest) ((safe laws vb (history past)).local i).reached
+
+  received : (w : World A) (local : Copy A) (ids : List ℕ) (i : ℕ)
+      → Among i ids → (d : A) → Among d (w.disk i).seen → Among d (exchange w local ids).seen
+  received _ _ [] _ is _ _ = absurd is
+  received w local (j ∷ rest) i (inl same) d here =
+      in-back laws (exchange w local rest).seen (subst (λ k. Among d (w.disk k).seen) same here)
+  received w local (_ ∷ rest) i (inr later) d here =
+      in-front laws (exchange w local rest).seen (received w local rest i later d here)
+
+  pub merged-all : {r : Writers} {w : World A} → Calls valid join edit base r w
+      → (j : ℕ) (ids : List ℕ) → ((i : ℕ) → Active i r → Among i ids)
+      → (e : ℕ × A × A) → Among e w.made
+      → let end = (exchange w (w.disk j) ids).state in join e.2 end ≡ end
+  merged-all {w = w} past j ids all e is =
+      let (i, live, here) = source past e is in
+      (seen-below laws (gathered past j ids) e.2 (received w (w.disk j) ids i (all i live) e.2 here)).1

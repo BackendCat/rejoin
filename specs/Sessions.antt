@@ -1,0 +1,48 @@
+-- One scope. A row records the newly allocated id and the writer it
+-- replaces, if any. We keep retired rows only for the proof.
+from Prim.Native.Nat use ℕ
+from Rattle.rejoin.specs.History use Copy, World, commit, initial, publish, receive
+from Rattle.rejoin.specs.Semilattice use Among
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub Writers : Type 0
+Writers = List (ℕ × Option ℕ)
+
+abbrev pub Fresh : ℕ → Writers → Type 0
+Fresh _ [] = Unit {0}
+Fresh i (row ∷ rows) = (i ≢ row.0) × Fresh i rows
+
+abbrev pub Active : ℕ → Writers → Type 0
+Active _ [] = ⊥
+Active i (row ∷ rows) = (i ≡ row.0) ⊎ ((some i ≢ row.1) × Active i rows)
+
+-- A checkpoint crossing a crash is a private whole transfer in the
+-- history proof. It does not need to have been sent on the network.
+mod _ {A : Type 0} (join : A → A → A) where
+  abbrev pub take : World A → ℕ → Copy A → World A
+  take w i p = receive join w i (w.disk i).state p
+
+  abbrev pub reopen : World A → ℕ → ℕ → World A
+  reopen w old fresh = take (publish w (w.disk old)) fresh (w.disk old)
+
+-- Boundaries are durable replacements, even if the process dies
+-- before it can report success. A refused call, view, or private
+-- candidate lost before replacement leaves the prefix as it was.
+mod _ {A : Type 0} (valid : A → Type 0) (join : A → A → A)
+    (edit : ℕ → A → A → Type 0) (base : A) where
+  pub data Calls : Writers → World A → Type 0 where
+    begin : Calls [] (initial base)
+    create : {r : Writers} {w : World A} → Calls r w → (i : ℕ) → Fresh i r
+        → Calls ((i, none) ∷ r) w
+    save : {r : Writers} {w : World A} → Calls r w → (i : ℕ) → Active i r
+        → (d : A) → edit i (w.disk i).state d → valid d
+        → Calls r (commit join w i d)
+    send : {r : Writers} {w : World A} → Calls r w → (i : ℕ) → Active i r
+        → Calls r (publish w (w.disk i))
+    merge : {r : Writers} {w : World A} → Calls r w → (i : ℕ) → Active i r
+        → (p : Copy A) → Among p w.sent → Calls r (take join w i p)
+    crash : {r : Writers} {w : World A} → Calls r w → (old i : ℕ)
+        → Active old r → Fresh i r → Calls ((i, some old) ∷ r) (reopen join w old i)
