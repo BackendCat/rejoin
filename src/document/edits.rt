@@ -3,7 +3,7 @@
 
 use std::marker::Model;
 
-use crate::{Document, GCounter, PnCounter, Replica, Save, Scope};
+use crate::{Document, Element, GCounter, LwwMap, LwwRegister, OrSet, Pack, PnCounter, Replica, Save, Scope};
 
 impl Document<GCounter> {
     /// Start empty at a new site with a fresh writer id.
@@ -78,6 +78,109 @@ impl Document<PnCounter> {
         };
         match result {
             Ok(()) => Ok(self.stage()),
+            Err(_) => Err(self),
+        }
+    }
+}
+
+impl<T: Element + Pack + Drop> Document<LwwRegister<T>> {
+    /// Start empty at a new site with a fresh writer id.
+    pub fn new(scope: Scope, fresh: u64) -> Save<LwwRegister<T>>
+        ensures {
+            specs.document.New (specs.stored.lww_register_fits T-Pack.fits)
+                (specs.stored.lww_register_bytes T-Pack.bytes) scope fresh None result
+        }
+    {
+        Document { scope, site: Replica::claim(fresh, LwwRegister::new()) }.stage()
+    }
+
+    /// Use the time unit agreed for this schema. On overflow the value
+    /// is dropped and you get the unchanged document back.
+    pub fn write(mut self, value: T, now: u64) -> Result<Save<LwwRegister<T>>, Document<LwwRegister<T>>>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ specs.document.Change (specs.stored.lww_register_fits T-Pack.fits)
+                    (specs.stored.lww_register_bytes T-Pack.bytes) self it
+                    × (it.1.site.state ≡ Some (specs.register.next self.site.id value now self.site.state))
+                | Err old ↦ (specs.register.is_last self.site.state ≡ true) × (old ≡ self)
+            ]
+        }
+    {
+        match self.site.write(value, now) {
+            Ok(()) => Ok(self.stage()),
+            Err(_) => Err(self),
+        }
+    }
+}
+
+impl<T: Element + Pack + Drop> Document<OrSet<T>> {
+    /// Start empty at a new site with a fresh writer id.
+    pub fn new(scope: Scope, fresh: u64) -> Save<OrSet<T>>
+        ensures {
+            specs.document.New (specs.stored.or_set_fits T-Ord.cmp T-Pack.fits)
+                (specs.stored.or_set_bytes T-Pack.bytes) scope fresh (record { entries = []; context = [] }) result
+        }
+    {
+        Document { scope, site: Replica::claim(fresh, OrSet::new()) }.stage()
+    }
+
+    /// Add if present is true. Otherwise remove every add of this
+    /// value seen here. Only an add can overflow.
+    pub fn membership(mut self, value: T, present: bool) -> Result<Save<OrSet<T>>, Document<OrSet<T>>>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ specs.document.Change (specs.stored.or_set_fits T-Ord.cmp T-Pack.fits)
+                    (specs.stored.or_set_bytes T-Pack.bytes) self it
+                    × (it.1.site.state ≡ elim present [
+                        | true ↦ specs.or_set.added T-Ord.cmp self.site.id value self.site.state
+                        | false ↦ specs.or_set.removed T-Ord.cmp value self.site.state
+                    ])
+                | Err old ↦ (old ≡ self) × (present ≡ true)
+                    × (specs.counts.count_of self.site.id self.site.state.context ≡ 2 ^ 64 - 1)
+            ]
+        }
+    {
+        if present {
+            if let Err(_) = self.site.add(value) {
+                return Err(self);
+            }
+        } else {
+            self.site.remove(&value);
+        }
+        Ok(self.stage())
+    }
+}
+
+impl<K: Element + Pack + Drop, V: Element + Pack + Drop> Document<LwwMap<K, V>> {
+    /// Start empty at a new site with a fresh writer id.
+    pub fn new(scope: Scope, fresh: u64) -> Save<LwwMap<K, V>>
+        ensures {
+            specs.document.New (specs.stored.lww_map_fits K-Ord.cmp K-Pack.fits V-Pack.fits)
+                (specs.stored.lww_map_bytes K-Pack.bytes V-Pack.bytes) scope fresh [] result
+        }
+    {
+        Document { scope, site: Replica::claim(fresh, LwwMap::new()) }.stage()
+    }
+
+    /// None removes the key. Use the agreed time unit. On overflow the
+    /// key and value are dropped and you get the unchanged document back.
+    pub fn update(mut self, key: K, value: Option<V>, now: u64) -> Result<Save<LwwMap<K, V>>, Document<LwwMap<K, V>>>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ specs.document.Change (specs.stored.lww_map_fits K-Ord.cmp K-Pack.fits V-Pack.fits)
+                    (specs.stored.lww_map_bytes K-Pack.bytes V-Pack.bytes) self it
+                    × ((d : specs.lww_map.State K V) × specs.lww_map.Writes K-Ord.cmp V-Ord.cmp key value
+                        self.site.id now self.site.state d it.1.site.state)
+                | Err old ↦ specs.lww_map.IsLast K-Ord.cmp key self.site.state × (old ≡ self)
+            ]
+        }
+    {
+        let result = match value {
+            Some(v) => self.site.set(key, v, now),
+            None => self.site.remove(key, now),
+        };
+        match result {
+            Ok(change) => Ok(self.stage()),
             Err(_) => Err(self),
         }
     }
