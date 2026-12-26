@@ -103,7 +103,7 @@ or if you store and label the bytes yourself, use a `Replica`. Both hold the sam
 
    | You have | Call |
    |---|---|
-   | nothing yet | `Document::<S>::new(scope, id) -> Save<S>` |
+   | nothing yet | `Document::<S>::new(scope, id)` for single states. For pairs, `Document::adopt(scope, id, (A::new(), B::new()))`. Nest pairs likewise |
    | the file of this device | `Document::<S>::open(scope, id, &file, recovery) -> Result<Save<S>, OpenError>` |
    | a bare state, such as [a file of 0.3](#from-a-file-of-03) | `Document::adopt(scope, id, state) -> Save<S>` |
 
@@ -310,7 +310,7 @@ Give `adopt` the state that the device saved last, never a change or a message: 
 For an extra part beside an intact old state, use [the additive upgrade](#several-parts).
 
 If a type, its order, its bytes or the unit of `now` changes, take a new schema number, and [start afresh](#starting-afresh): one device opens the old file with the old scope and type, and writes the values into a
-`Document::new` with the new schema and the next generation. The others start with `new` in the new scope, and receive its packet. `one_device_rebuilds_for_a_new_schema` in
+fresh document under the next schema and generation. Others start empty in that scope and receive its packet. `one_device_rebuilds_for_a_new_schema` in
 [`src/tests/document.rt`](../src/tests/document.rt) does it. Don't let each device convert its own file: a list would then hold each item twice.
 
 ### What the label can't do
