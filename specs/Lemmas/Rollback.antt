@@ -1,0 +1,81 @@
+-- A sender cut after sending but before its save leaves exactly the
+-- same disk as restoring its pre-edit backup after a successful send.
+from Prim.Native.Nat use ℕ
+from Rattle.rejoin.specs.Counts use Counts, Increments, joined, stored, total, valid
+from Rattle.rejoin.specs.History use
+    Copy, Run, World, change, commit, deliver, initial, more, publish, reboot,
+    receive, send, stop, whole
+from Rattle.rejoin.specs.Lemmas.Counts use increments, laws
+from Rattle.rejoin.specs.Lemmas.History use online
+from std.List use []
+from std.Logic use inl, ◌≢◌
+from std.Path use ap, refl, ◌≡◌
+
+abbrev edit : ℕ → Counts → Counts → Type 0
+edit i old d = (by : ℕ) × Increments i by old d
+
+abbrev five : Counts
+five = stored 1 5 []
+
+abbrev writer : World Counts
+writer = commit joined (initial []) 1 five
+
+abbrev packet : Copy Counts
+packet = writer.disk 1
+
+abbrev sent : World Counts
+sent = publish writer packet
+
+abbrev both : World Counts
+both = receive joined sent 2 [] packet
+
+abbrev prefix : Run valid joined edit [] sent
+prefix = more (more stop (change 1 five (5, increments 1 5 [] omega) (tt, tt)))
+    (send 1 packet whole)
+
+pub connected : Run valid joined edit [] both
+unfolding native.Decide.ℕ_discrete
+connected = more prefix (online laws tt prefix 2 packet (inl refl))
+
+-- Both sites have the same set of contributions (the initial [] is
+-- duplicated on the receiver). Roll back just that receiver.
+abbrev lost : World Counts
+lost = reboot both 2 []
+
+pub before-cut : (total (both.disk 1).state ≡ 5) × (total (both.disk 2).state ≡ 5)
+unfolding native.Decide.ℕ_discrete
+before-cut = (refl, refl)
+
+pub lost-receipt :
+    ((lost.disk 2).seen ≡ (both.disk 2).seen)
+    × (total (lost.disk 2).state ≡ 0)
+    × (total (lost.disk 1).state ≡ 5)
+    × (joined five (lost.disk 2).state ≢ (lost.disk 2).state)
+unfolding native.Decide.ℕ_discrete
+lost-receipt = (refl, refl, refl, λ same. absurd (different (ap total same)))
+  where
+    different : (let n : ℕ = 5 in n) ≢ 0
+    different eq = omega
+
+-- With the same backup and a covering message the cut is admissible.
+pub repaired : Run valid joined edit [] (receive joined both 2 [] packet)
+unfolding native.Decide.ℕ_discrete
+repaired = more connected (deliver 2 [] packet (inl refl) tt refl refl)
+
+-- Roll back the writer instead. Reuse its id, increment by two, then
+-- merge the good peer. Both edits succeeded but two units have vanished.
+abbrev stale : Counts
+stale = ((reboot both 1 []).disk 1).state
+
+abbrev two : Counts
+two = stored 1 2 stale
+
+pub fork :
+    Increments 1 5 [] five × Increments 1 2 stale two
+    × (total (joined two (both.disk 2).state) ≡ 5)
+    × (total (joined two (both.disk 2).state) ≢ 7)
+unfolding native.Decide.ℕ_discrete
+fork = (increments 1 5 [] omega, increments 1 2 stale omega, refl, different)
+  where
+    different : (let n : ℕ = 5 in n) ≢ 7
+    different eq = omega
