@@ -75,7 +75,7 @@ None has `Debug` or `Display`: print what you read. The proof of `==` is `same_s
 - A function that prints or uses files is `#[unconfined]`, as `main` in [`examples/hello`](../examples/hello/src/main.rt) is, unless you prove what it writes,
   as [`examples/sites`](../examples/sites/src/main.rt) does.
 - `from_parts` of a set gives an `Option`: `None` if some entry's add is not in the context. That of `PnCounter` gives a value.
-- `values()` gives each value of the set once, ascending, where `entries()` has an entry for each add, so a value that two sites added appears twice.
+- `values()` lists distinct values in order. `entries()` keeps concurrent adds. A new add replaces observed entries for that value.
 - A `List` is not `Send`, since its places share memory by `Rc`. The compiler refuses to give one to another thread: keep it on one, and send its bytes. The other five types can go.
 - `String` compares byte by byte, so a letter that is spelled in two ways in Unicode makes two keys or two values. Normalize texts first.
 - `Overflow` is a unit struct with `Debug`. A list has `EditError` instead. An update whose number no longer fits returns it and changes nothing, so do not drop the
@@ -515,7 +515,7 @@ An id that lies beside the state is restored and copied with it. So a program ca
 | Type | What a new id at each start costs |
 |---|---|
 | `LwwRegister`, `LwwMap` | nothing |
-| `GCounter`, `OrSet` | 16 bytes for ever for each id that edited, and twice that for a `PnCounter` that went up and down. `change()` of a counter has only the counts of the new id, so send the whole state once after a start |
+| `GCounter`, `OrSet` | 16 bytes per contributing id (only adders for sets), and twice that for a `PnCounter` that went up and down. `change()` of a counter has only the counts of the new id, so send the whole state once after a start |
 | `List` | no bytes. But what you put into one gap before and after a start counts as put there by two sites, so items of a third can land between |
 
 [Settings](../examples/settings/src/main.rt) uses a separate lock file. `Device::laptop` shows step 2 with `Recovery::OldCopy`.
