@@ -1,0 +1,203 @@
+//! In each history, even numbers are edits of an old site and odd ones also put a star.
+//! The oracle is a set of edit numbers. It knows nothing about the representation of any part.
+
+use std::collections::BTreeSet;
+use std::vec::Vec;
+
+use super::{NEW, Next, Notes, OLD, add, blank};
+use crate::journal::{Error, Journal};
+use crate::tests::model::Random;
+use crate::{Document, OrSet, Recovery, Refused, Save, Scope, Stored};
+
+type Events = BTreeSet<u64>;
+
+#[derive(Drop, Clone)]
+struct Message {
+    scope: Scope,
+    seen: Events,
+    packet: Vec<u8>,
+}
+
+#[derive(Drop)]
+struct Device {
+    disk: Vec<u8>,
+    sent: Message,
+}
+
+fn check(notes: &Notes, stars: Option<&OrSet<u64>>, seen: &Events) {
+    let mut lines = Events::new();
+    for item in notes.1.0.items() {
+        assert!(lines.insert(*item.value));
+    }
+    assert!(lines == *seen);
+    assert_eq!(notes.0.entries().len(), seen.len());
+    assert_eq!(notes.1.1.values().len(), seen.len());
+    let mut marked = 0;
+    for key in seen.iter() {
+        assert_eq!(notes.0.get(key), Some(key));
+        assert!(notes.1.1.contains(key));
+        if *key % 2 == 1 {
+            assert!(stars.unwrap().contains(key));
+            marked += 1;
+        }
+    }
+    if let Some(stars) = stars {
+        assert_eq!(stars.values().len(), marked);
+    }
+}
+
+/// Fork a crash at every byte. The error identifies an exact prefix that we already reopened and compared.
+/// At cut zero the old file stands. At the far end the entire Save must be there.
+fn write(disk: &mut Vec<u8>, file: Vec<u8>, keep: bool) {
+    let before = disk.len();
+    let (packet, after) = if before == 0 {
+        Journal::start(file)
+    } else {
+        Journal::open(disk).unwrap().append(file)
+    };
+    disk.extend_from_copies(&packet);
+    for cut in before..disk.len() {
+        if cut == before && before != 0 {
+            assert!(Journal::open(&disk[..cut]).is_ok());
+        } else {
+            let Err(why) = Journal::open(&disk[..cut]) else { panic!() };
+            assert_eq!(why, Error::Incomplete(before));
+        }
+    }
+    assert!(Journal::open(disk).unwrap().file() == after.file());
+    if !keep {
+        disk.truncate(before);
+    }
+}
+
+fn start(id: u64) -> Device {
+    let (file, pending) = Document::adopt(OLD, id, blank());
+    let mut disk = Vec::new();
+    write(&mut disk, file, true);
+    let sent = Message { scope: OLD, seen: Events::new(), packet: pending.saved().packet() };
+    Device { disk, sent }
+}
+
+fn reopen<S: Stored + Drop>(device: &mut Device, fresh: u64) -> Document<S> {
+    let base = Journal::open(&device.disk).unwrap();
+    let (file, pending) = Document::<S>::open(device.sent.scope, fresh, base.file(), Recovery::Latest).unwrap();
+    write(&mut device.disk, file, true);
+    let doc = pending.saved();
+    assert!(doc.view().to_bytes() == doc.peek(&device.sent.packet).unwrap().to_bytes());
+    doc
+}
+
+fn save<S: Stored + Drop>(device: &mut Device, scope: Scope, change: Save<S>, seen: Events, keep: bool) {
+    let (file, pending) = change;
+    write(&mut device.disk, file, keep);
+    if keep {
+        device.sent = Message { scope, seen, packet: pending.saved().packet() };
+    }
+}
+
+fn upgrade(device: &mut Device, fresh: u64, keep: bool) {
+    let doc = reopen::<Notes>(device, fresh);
+    check(doc.view(), None, &device.sent.seen);
+    let updated = Document::adopt(NEW, fresh + 1, (doc.view().clone(), OrSet::<u64>::new()));
+    let seen = device.sent.seen.clone();
+    save(device, NEW, updated, seen, keep);
+}
+
+fn edit(device: &mut Device, fresh: u64, keep: bool) {
+    let mut seen = device.sent.seen.clone();
+    if device.sent.scope == OLD {
+        let doc = reopen::<Notes>(device, fresh);
+        check(doc.view(), None, &seen);
+        seen.insert(fresh);
+        save(device, OLD, add(doc, fresh), seen, keep);
+    } else {
+        let doc = reopen::<Next>(device, fresh);
+        check(&doc.view().0, Some(&doc.view().1), &seen);
+        let key = fresh + 1;
+        seen.insert(key);
+        let title = doc.draft().left().left().set(key, key, 1).unwrap().up();
+        let body = title.right().left().insert(0, key).unwrap().up();
+        let tags = body.right().add(key).unwrap().up().up().up();
+        let change = tags.right().add(key).unwrap().up().finish();
+        save(device, NEW, change, seen, keep);
+    }
+}
+
+fn deliver<S: Stored + Drop>(device: &mut Device, fresh: u64, message: &Message, keep: bool) {
+    let doc = reopen::<S>(device, fresh);
+    let scope = device.sent.scope;
+    let incoming = doc.receive(&message.packet);
+    if scope != message.scope {
+        let Err((_, why)) = incoming else { panic!() };
+        assert_eq!(why, Refused::Scope(message.scope));
+        return;
+    }
+    let Ok(change) = incoming else { panic!() };
+    let mut seen = device.sent.seen.clone();
+    for key in message.seen.iter() {
+        seen.insert(*key);
+    }
+    save(device, scope, change, seen, keep);
+}
+
+fn history(seed: u64, count: usize) {
+    let mut random = Random(seed);
+    let mut sites = Vec::new();
+    for i in 0..count {
+        sites.push(start(i as u64));
+    }
+    upgrade(&mut sites[0], 10, true);
+    let old = sites[1].sent.clone();
+    deliver::<Next>(&mut sites[0], 12, &old, true);
+    let new = sites[0].sent.clone();
+    deliver::<Notes>(&mut sites[1], 14, &new, true);
+    for turn in 0..9 {
+        let fresh = 20 + 2 * turn;
+        let at = random.below(count as u64) as usize;
+        let from = random.below(count as u64) as usize;
+        let message = sites[from].sent.clone();
+        let site = &mut sites[at];
+        let keep = random.below(4) != 0;
+        let action = random.below(6);
+        if action < 3 {
+            edit(site, fresh, keep);
+        } else if action == 3 && site.sent.scope == OLD {
+            upgrade(site, fresh, keep);
+        } else if site.sent.scope == NEW {
+            deliver::<Next>(site, fresh, &message, keep);
+        } else {
+            deliver::<Notes>(site, fresh, &message, keep);
+        }
+    }
+
+    for i in 1..count {
+        if sites[i].sent.scope == OLD {
+            upgrade(&mut sites[i], 50 + 2 * i as u64, true);
+        }
+        let latest = sites[i].sent.clone();
+        deliver::<Next>(&mut sites[0], 60 + i as u64, &latest, true);
+    }
+    let all = sites[0].sent.clone();
+    let mut states = Vec::new();
+    for i in 0..count {
+        deliver::<Next>(&mut sites[i], 70 + i as u64, &all, true);
+        let doc = reopen::<Next>(&mut sites[i], 80 + i as u64);
+        check(&doc.view().0, Some(&doc.view().1), &all.seen);
+        states.push(doc.view().to_bytes());
+        assert!(states[i] == states[0]);
+    }
+}
+
+#[test]
+fn two_sites() {
+    for seed in 0..1000 {
+        history(seed, 2);
+    }
+}
+
+#[test]
+fn three_sites() {
+    for seed in 1000..2000 {
+        history(seed, 3);
+    }
+}

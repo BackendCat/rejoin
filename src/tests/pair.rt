@@ -1,3 +1,5 @@
+mod crashes;
+
 use crate::{Document, EditError, List, LwwMap, Merge, OrSet, Recovery, Refused, Save, Scope, Stored};
 
 type Notes = (LwwMap<u64, u64>, (List<u64>, OrSet<u64>));
