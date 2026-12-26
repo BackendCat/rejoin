@@ -290,14 +290,14 @@ They check acknowledged lines as a set and matching tags. Titles, order, duplica
 
 - Each successful Document edit, receive or open serializes the whole
   new state. Each packet and file adds 33 bytes to that state. Each pair adds 9 bytes to its components.
-  An append reads the old file and the new one once. `latest` builds the file of each frame anew, so its time grows
+  An append scans the new file and can compare bytes repeatedly. `latest` rebuilds every frame, so its time grows
   with the number of frames times the size of the file: 50 ms for 3,500 appends to a note of 5,000 lines.
 - State-based. A merge takes a state, whole or the small one that an edit of a map or a list and `change()` of a counter give. Registers and
   sets have only their whole state, and there are no operations to replay.
 - The costs count comparisons and copies of keys and values. One of a `String` takes time in its length.
 - Costs in a map of n keys: `get`, `set` and `remove` take O(log n). `merge` and `changed_by` look up each key of the other map, and `newest_time` reads
   the whole map. `to_bytes` and `from_bytes` take each entry once, and `from_bytes` inserts it into a tree.
-- Costs in a list that knows n items, removed ones too: every reader and every edit sorts the places that are shown, with O(n log n) comparisons at most, and fewer if the order of the
+- Costs in a list that knows n items, removed ones too: display and index queries sort visible places, with O(n log n) comparisons at most, and fewer if the order of the
   ids is nearly that of the list. Each step has a link that jumps far back, so a comparison takes O(log d) steps for places of up to d steps, if what they share is in memory once. For two places
   with equal ways in two copies it takes O(d). So `==`, and a merge of what both lists have, take the sum of the depths of all places if the two lists were read apart, which can grow with the square
   of the size. An edit also reads the way to one neighbour, d steps. `to_bytes` and `from_bytes` take each shared step once, with a look-up in a tree for it. A merge can leave copies

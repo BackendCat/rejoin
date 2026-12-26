@@ -403,7 +403,7 @@ returns the change, a small list that any site may merge.
   out the whole way to its place, and joined ones share it: 1,000 moves of three items made offline are 16.6 MB one by one, and 33 KB joined. Save `waiting` together with the state. Keep what you
   sent until the other side says that it has saved it, and collect later changes in a new list.
 
-Every reader makes the whole list first. So call `items()` once to draw a list, and don't call `get` for each index. A list keeps a mark for each removed item, because an older change could
+Index queries order the list. `newest()` reads the clock directly. Call `items()` once for display. A list marks each removed item because an older change could
 otherwise bring it back. Only the latest place of each item competes. Parts of older ones can remain on the way to other items, also after a removal, so don't take an item's old position for
 erased.
 
