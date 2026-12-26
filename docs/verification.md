@@ -150,8 +150,8 @@ what the library does then, and why `docs/guarantees.md` asks a program to avoid
 `src/tests/years.rt` runs devices with a file each through random years: crashes on both sides of a save, old copies with a packet that need not cover them, and devices that
 start with bare files of 0.3 and go over later. A model knows what each copy has seen, and every view has to agree with it.
 [`tests/years.py`](../tests/years.py) does the same from outside, with a program over documents, journals and bare states, and with devices that run another release for a while.
-Its model knows only which edits each device had seen. 1,152,000 lives with 0.5.0, 0.4.0 and 0.3.0 side by side broke no promise. A life that fails is cut down to the steps that
-it needs. `tests/years/faults.py` plants seven faults that show only over time, and all are found.
+It checks map entries in key order and tries to shorten failures. The earlier test compared dictionaries, which hid duplicates.
+It ran 1,152,000 lives with 0.5.0, 0.4.0 and 0.3.0 together. `tests/years/faults.py` plants seven faults that show only over time, and all are found.
 
 `src/tests/states/` holds what each version since 0.2.0 saved, written by the program `tests/states` when built with that version. This version has to read it, go on from it and
 save it as the same bytes.

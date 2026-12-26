@@ -89,13 +89,13 @@ class Model:
         assert text == wanted, f"the register has {text}, not {wanted}"
 
     def check_map(self, seen, text):
-        shown = dict(tuple(map(int, word.split("="))) for word in text.split()[1:])
+        shown = [tuple(map(int, word.split("="))) for word in text.split()[1:]]
         wanted = {}
         for key in {edit["key"] for edit in self.of("map", seen)}:
             last = max(self.writes(seen, key), key=lambda write: (write["time"], write["writer"]))
             if last["value"] is not None:
                 wanted[key] = last["value"]
-        assert shown == wanted, f"the map has {shown}, not {wanted}"
+        assert shown == sorted(wanted.items()), f"the map has {shown}, not {wanted}"
 
     def check_set(self, seen, text):
         wanted = sorted(set(self.entries(seen).values()))
