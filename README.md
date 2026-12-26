@@ -122,10 +122,10 @@ Each edit but `remove` of a set returns a `Result`. If a number no longer fits o
 
 With `use rejoin::Stored`, every type has `to_bytes()` and `from_bytes(&[u8]) -> Option<Self>`. Use them to:
 
-- **Save** the whole state, `site.state().to_bytes()`, after each edit and each merge. After a restart, a device goes on from it under the same id.
+- **Save** the whole state, `site.state().to_bytes()`, after each edit and each merge. After a restart, a device goes on from it.
 - **Send** the change that an edit of a map or a list returns: a small state with that one edit. `change()` on the replica of a counter gives this site's own counts.
 
-Save first, then send. From [`examples/settings`](examples/settings/src/main.rt), where a phone and a laptop share settings:
+Save first, then send. From [`examples/settings`](examples/settings/src/main.rt):
 
 <!-- example: examples/settings/src/main.rt 100-106 -->
 ```rust
@@ -138,13 +138,15 @@ Save first, then send. From [`examples/settings`](examples/settings/src/main.rt)
     }
 ```
 
-A change may arrive late, twice or out of order. It doesn't know the rest, so never restart from one. A new device gets a whole state first. Send a whole state now and then: it brings what was in lost changes, if its site has seen them.
+A change may arrive late, twice or out of order. It doesn't know the rest, so never restart from one. Send a whole state to a new device, after each start, and now and then: it brings what was in lost changes, if its site has seen them.
 
 The other device reads both with `from_bytes`, which gives `None` for a message that was cut short, and merges them. `changed_by` lists the keys that will read differently, so call it before `merge`. Merge and save also if it lists none: a removal can arrive before its write.
 
-A file can't tell that it is an old copy. If it comes from a backup, a disk image, a synced folder or another device, claim a new id, and merge another device's whole state before the first edit, as the example does at its end. Under the old id, new edits can vanish. [What else your program has to do](docs/guarantees.md#your-part).
+Don't `set` a default, or a field that nobody changed: the later time wins, so a new device would replace everybody's settings. Show the default where `get` gives `None`.
 
-The first byte is the number of the format, and a format never changes under its number: [`docs/format.md`](docs/format.md). The bytes have no checksum, aren't encrypted, and don't say what `K` and `V` are: read them as the type that wrote them.
+A file can't tell that it is an old copy. If it comes from a backup, a disk image, a synced folder or another device, claim a new id, and merge another device's whole state before the first edit. Otherwise new edits can vanish. In a map a new id at each start costs nothing, [in other types it does](docs/api.md#after-a-restart-or-a-restore). [What else your program has to do](docs/guarantees.md#your-part).
+
+The bytes have no checksum, aren't encrypted, and don't say what `K` and `V` are: read them as the type that wrote them. The first byte is the number of the [format](docs/format.md), and none changes under its number.
 
 ## A list that two people edit
 
@@ -163,7 +165,7 @@ Both have apples, milk and bread. One of them is in the shop without a signal ([
     ];
 ```
 
-After merging each other's changes, both hold eggs, rye bread and apples, the apples once. As with settings, save the state and the waiting changes before you send. Join waiting changes with `merge`: together they are smaller. [Times and sizes](docs/api.md#how-large-a-list-can-be).
+After merging each other's changes, both hold eggs, rye bread and apples, the apples once. Save the state and the waiting changes before you send. Join waiting changes with `merge`: together they are smaller. [Times and sizes](docs/api.md#how-large-a-list-can-be).
 
 ## Prove your own function
 
@@ -175,29 +177,28 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub from Rattle.rejoin.specs.Lemmas.Auto use with_states as default_tactic
 ```
 
-Then a function that merges both ways can promise that both states are equal, and the build proves it for each type here, where plain `auto` stops at open goals ([`examples/agree`](examples/agree/src/lib.rt)). Name specs `Rattle.rejoin.specs`, not `specs`.
+The build then proves that a function that merges both ways leaves equal states ([`examples/agree`](examples/agree/src/lib.rt)).
 
 ## Guarantees
 
 The compiler proves the following in every proved build:
 
 - Sites that started alike and have seen the same updates hold equal states, whatever the order, the repeats and the route.
-- Merging commutes, associates and is idempotent.
 - Two sites with different ids that count on from one state lose no increment.
-- After an `add` that returned `Ok`, a set holds that value and what it held before. After `remove`, it holds the rest.
+- An edit that returned `Ok` did what was asked for, and nothing else.
 - If each site has its own id, an add that the removing site had not seen survives the merge. A state that it had already merged cannot bring the value back.
 - `from_bytes` gives back the state that `to_bytes` was given. It accepts nothing but the exact bytes of the state that it returns, and that state is valid to merge.
-- After an edit of a list that returned `Ok`, it reads as the old one with just that edit. An item is shown once, whoever moved it. One whose removal has arrived never comes back. The places that two sites give out in one gap don't mix, [if neither builds on what others put there](docs/api.md#lists).
+- An item of a list is shown once, whoever moved it. One whose removal has arrived never comes back. The places that two sites give out in one gap don't mix, [if neither builds on what others put there](docs/api.md#lists).
 - Every call returns, and none panics, as long as the code of your own types does the same.
 
-Tests compare every type with a log of the updates. **[All promises](docs/guarantees.md)**, what holds each, and what we do not promise.
+**[All promises](docs/guarantees.md)**, what holds each, and what we do not promise.
 
 ## Limits
 
-- Every site needs an id of its own: draw 64 random bits from the system once, and save them beside the state. Sites that share one lose increments, adds and items without an error.
+- Every site needs an id of its own: 64 random bits from the system, saved beside the state or drawn anew at each start. Sites that share one lose increments, adds and items without an error.
 - Of two writes at once the one with the greater time stays, and nothing tells of the other. `now` needs one unit on all sites and in all versions of your program: milliseconds win over seconds for good. A clock far ahead wins until the others pass it.
 - States are not signed. A hostile peer, or one flipped bit, can raise a count, empty your set, map or list, make coming edits of others vanish, or end yours for good, and it spreads. [Compare before you merge](docs/api.md#before-you-merge-what-somebody-sent).
-- A list keeps a mark for each removed item, and can grow by moves alone: three items took 330 KB after 10,000 moves, and so did the next change. 5,000 items took 0.7 MB. Don't rebuild it from its items: [a late message can delete a new one](docs/api.md#starting-afresh).
+- A list keeps a mark for each removed item, and can grow by moves alone: three items took 330 KB after 10,000 moves, and so did the next change. Don't rebuild it from its items: [a late message can delete a new one](docs/api.md#starting-afresh).
 - A map keeps an entry for each key ever used.
 - Registers and sets have only their whole state to send. Counters and sets keep every site's id for ever.
 - There is no text type.
@@ -206,8 +207,7 @@ Tests compare every type with a log of the updates. **[All promises](docs/guaran
 
 ## Documentation
 
-- [`docs/api.md`](docs/api.md): every call, saving and loading, your own element type
-- [`docs/format.md`](docs/format.md): the bytes of each type
+- [`docs/api.md`](docs/api.md): every call, saving, your own types
 - [`docs/verification.md`](docs/verification.md): every theorem, trusted base, checks
 - [CHANGELOG](CHANGELOG.md), [CONTRIBUTING](CONTRIBUTING.md), [SECURITY](SECURITY.md)
 
