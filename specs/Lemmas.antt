@@ -7,6 +7,7 @@ pub mod Origins
 pub mod SetHistory
 pub mod Totals
 pub mod CounterHistory
+pub mod Sums
 pub mod Exact
 pub mod Entries
 pub mod Counts
