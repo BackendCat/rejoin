@@ -4,6 +4,7 @@
 mod v0_2_0;
 mod v0_3_0;
 mod v0_3_1;
+mod v0_3_2;
 
 use std::string::String;
 use std::vec::Vec;
@@ -100,4 +101,13 @@ fn states_that_0_3_1_saved_are_read() {
     maps_are_read(v0_3_1::LWW_MAP);
     sets_are_read(v0_3_1::OR_SET);
     lists_are_read(v0_3_1::LIST);
+}
+
+#[test]
+fn states_that_0_3_2_saved_are_read() {
+    counters_are_read(v0_3_2::G_COUNTER, v0_3_2::PN_COUNTER);
+    registers_are_read(v0_3_2::LWW_REGISTER_UNWRITTEN, v0_3_2::LWW_REGISTER);
+    maps_are_read(v0_3_2::LWW_MAP);
+    sets_are_read(v0_3_2::OR_SET);
+    lists_are_read(v0_3_2::LIST);
 }

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.2 (2026-12-26)
+
+- `docs/guarantees.md` said that you can make a new list from the values once all sites have the same. That was wrong: a message that is still on its way can delete a new item, or bring back a
+  removed one. `docs/api.md` now says when a new list is safe, and how to start one.
+- The documents say to save after each merge too, also if nothing that you show has changed. Before, they only said it of edits, and a removal could be forgotten.
+- They say that a file can't tell that it is an old copy, when your program has to assume it, and how it then comes back under a new id.
+- `examples/settings` printed what it had received before that was saved, and took a message that it had refused for a success. Both are repaired. At its end, the laptop comes back from a backup.
+- The comment at `List::newest()` said that each edit takes a number. A removal takes none, so the number doesn't tell whether a message arrived.
+- `docs/guarantees.md` said that bytes of a wrong type always give `None`. A map of `u64` that is read as one of `i64` is accepted.
+- Eleven new tests in `src/tests/lifetime.rt` show what goes wrong if a program does otherwise. Tests also read what 0.3.1 saved.
+
+No call, clause or byte of 0.3.1 changed.
+
 ## 0.3.1 (2026-12-25)
 
 - New `List::newest()`: the greatest number that a list has seen. Compare it before you merge a list from elsewhere: one at 2^64 - 1 ends all edits but removals.

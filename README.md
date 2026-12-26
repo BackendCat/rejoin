@@ -74,7 +74,7 @@ bazel_dep(name = "rejoin")
 git_override(
     module_name = "rejoin",
     remote = "https://github.com/BackendCat/rejoin.git",
-    tag = "v0.3.1",
+    tag = "v0.3.2",
 )
 
 bazel_dep(name = "rattle")
