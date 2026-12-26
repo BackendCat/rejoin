@@ -8,6 +8,7 @@ mod v0_3_2;
 mod v0_4_0;
 mod v0_5_0;
 mod v0_5_1;
+mod v1_0_0;
 
 use std::string::String;
 use std::vec::Vec;
@@ -172,6 +173,17 @@ fn states_that_0_5_1_saved_are_read() {
     lists_are_read(v0_5_1::LIST);
     document_is_read(v0_5_1::DOCUMENT_FILE, v0_5_1::DOCUMENT_PACKET);
     parts_are_read(v0_5_1::JOURNAL, v0_5_1::PARTS_FILE);
+}
+
+#[test]
+fn states_that_1_0_0_saved_are_read() {
+    counters_are_read(v1_0_0::G_COUNTER, v1_0_0::PN_COUNTER);
+    registers_are_read(v1_0_0::LWW_REGISTER_UNWRITTEN, v1_0_0::LWW_REGISTER);
+    maps_are_read(v1_0_0::LWW_MAP);
+    sets_are_read(v1_0_0::OR_SET);
+    lists_are_read(v1_0_0::LIST);
+    document_is_read(v1_0_0::DOCUMENT_FILE, v1_0_0::DOCUMENT_PACKET);
+    parts_are_read(v1_0_0::JOURNAL, v1_0_0::PARTS_FILE);
 }
 
 fn parts_are_read(journal: &str, expected: &str) {

@@ -7,7 +7,8 @@ import tempfile
 notes, states = (Path(p).resolve(strict=True) for p in sys.argv[1:])
 here = Path(__file__).parent
 written = subprocess.check_output([states], timeout=10)
-assert written == (here.parent / "src/tests/states/v0_5_1.rt").read_bytes()
+for release in ("v0_5_1", "v1_0_0"):
+    assert written == (here.parent / f"src/tests/states/{release}.rt").read_bytes()
 for tag in ["v0.5.0", "v0.5.1"]:
     files = here / "notes" / tag
     with tempfile.TemporaryDirectory() as work:
