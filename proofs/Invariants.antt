@@ -19,7 +19,7 @@ from Rattle.rejoin.crate.given use
 from Rattle.rejoin.crate.proofs.Placed use plain
 from Rattle.rejoin.crate.proofs.Sets use run_of, unkeyed
 from Rattle.rejoin.specs.Integrity use DamagedAt
-from Rattle.rejoin.specs.Journal use Going, Patch, Progress, State, Steps, checksum, empty as unwritten
+from Rattle.rejoin.specs.Journal use Going, Patch, Progress, frame, State, Steps, checksum, empty as unwritten
 from Rattle.rejoin.specs.Counts use joined, total, valid
 use Rattle.rejoin.specs.Greatest as greatest
 from Rattle.rejoin.specs.Lemmas.List use shifted
@@ -385,7 +385,8 @@ seats-lengthen = record {
 
 abbrev pub journal-frames {𝓁} : journal-frames-given {𝓁, _}
 journal-frames = record {
-  loop-rest = λ now. Progress now.raw.now (map (λ x. x.now) now.taken) now.rest.now;
+  loop-rest = λ now. Progress now.raw.now (map (λ x. x.now) now.taken) now.rest.now
+      × (now.raw.now ≡ all_bytes frame (map (λ x. x.now) now.taken) ++ now.rest.now);
   loop-rest-measure = λ now. length now.rest;
 }
 
@@ -423,5 +424,7 @@ journal-impl-Journal-latest = record {
   loop-body = λ now. ((end : State) → Steps unwritten (map (λ x. x.now) now.bodies) end →
       Steps now.here (map (λ x. x.now) now.body-iterator) end)
       × ((saved : List ℕ) → DamagedAt unwritten (map (λ x. x.now) now.bodies) saved →
-          DamagedAt now.here (map (λ x. x.now) now.body-iterator) saved);
+          DamagedAt now.here (map (λ x. x.now) now.body-iterator) saved)
+      × ((end : State) → Steps now.here (map (λ x. x.now) now.body-iterator) end →
+          Steps unwritten (map (λ x. x.now) now.bodies) end);
 }

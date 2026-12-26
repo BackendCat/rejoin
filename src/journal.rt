@@ -58,7 +58,11 @@ fn read(raw: &[u8]) -> Option<Option<(&[u8], &[u8])>>
 
 /// Separate the complete bodies from any suffix before applying changes. A bad header has no usable suffix.
 fn frames(raw: &[u8]) -> (Vec<&[u8]>, Option<&[u8]>)
-    ensures {
+    ensures exact {
+        (rest : _) → result.1 ≡ Some rest →
+        raw.now ≡ specs.stored.all_bytes specs.journal.frame (map (λ x. x.now) result.0) ++ rest.now
+    }
+    ensures value {
         elim result.1 [
             | Some rest ↦ specs.journal.Finished raw.now (map (λ x. x.now) result.0) rest.now
             | None ↦ specs.journal.Broken raw.now
@@ -145,6 +149,10 @@ impl Journal {
 
     /// The file that was saved last, for `Document::open`.
     pub fn latest(raw: &[u8]) -> Result<Vec<u8>, Error>
+        ensures accepts {
+            (file : List ℕ) → result ≡ Ok file →
+            (end : specs.journal.State) × specs.journal.Written raw.now end × (file ≡ end.file)
+        }
         ensures damaged {
             (bodies : List (List ℕ)) (tail saved : List ℕ) →
             specs.journal.Stream raw.now bodies tail → specs.integrity.DamagedAt specs.journal.empty bodies saved →

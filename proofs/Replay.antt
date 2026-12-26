@@ -1,4 +1,9 @@
 from RattleGenerated.Prelude use ThisTarget
+from Rattle.rejoin.crate.proofs.Journal use GivesBody
+from Rattle.rejoin.specs.Journal use State, Steps, Stream, Written, empty, fits, frame, header, tiny, short, whole, still
+from Rattle.rejoin.specs.Lemmas.List use map-length
+from Rattle.rejoin.specs.Stored use all_bytes
+from std.List use map
 mod Replay ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use with_elements
@@ -90,3 +95,46 @@ journal-impl-Journal-apply-returns-clause-sound k after is =
       grind (is, k.ranges-value-field-0-3.value),
       grind (k.fields_of-self.is, k.ranges-fields_of-self.self-bytes),
       grind (is, k.ranges-value-field-0.value-field-3))
+
+-- A bad header rules out every way to continue the stream.
+broken : {raw tail : Bytes} {bs : List Bytes} → Stream raw bs tail →
+    (length raw < 16 → ⊥) →
+    ((n : ℕ) (rest : Bytes) → n < 2 ^ 64 → length rest < n → raw ≡ header n ++ rest → ⊥) →
+    ((body rest : Bytes) → fits body → raw ≡ frame body ++ rest → ⊥) → ⊥
+broken (tiny _ small) a _ _ = a small
+broken (short n rest fit small) _ b _ = b n rest fit small refl
+broken (whole body {rest} ok _) _ _ c = c body rest ok refl
+
+pub journal-frames-returns-else-read {𝓁} : needs.journal-frames-returns-else-read-goal {𝓁}
+journal-frames-returns-else-read k past tail stream =
+    let (_, left, _) = k.loop-rest.invariant.0 past tail stream in
+    broken left (λ small. grind (k.read-next.ensures.tiny small, k.in-None.is))
+      (λ n rest fit small is. grind (k.read-next.ensures.short n rest fit small is, k.in-None.is))
+      (λ body rest ok is. subst (GivesBody body rest) k.in-None.is (k.read-next.ensures.back body rest ok is))
+
+written : (bs : List Bytes) (end : State) → 0 < length bs → Steps empty bs end →
+    Written (all_bytes frame bs) end
+written [] _ here _ = absurd (omega here)
+written (x ∷ xs) _ _ steps = (x, xs, refl, steps)
+
+pub journal-impl-Journal-latest-returns-clause-accepts {𝓁} : needs.journal-impl-Journal-latest-returns-clause-accepts-goal {𝓁}
+journal-impl-Journal-latest-returns-clause-accepts k file is =
+    let bs = map (λ x. x.now) k.frames-bodies.result.0 in
+    let end = k.loop-body.here in
+    let steps = k.loop-body.invariant.2 end
+      (subst (λ it. Steps end it end) (grind (k.next.ensures.value, k.in-None-next.is)) (still end)) in
+    elim k.if-is_empty.branch [
+      | inl way ↦ absurd (grind (is, way.value-is))
+      | inr way ↦ elim way.if-is_empty-else-is_empty.branch [
+          | inl last ↦
+            let here : 0 < length bs = grind (way.if-is_empty.is, k.is_empty.ensures.value,
+              map-length (λ x. x.now) k.frames-bodies.result.0) in
+            let rest = nil k.in-Some-suffix.field-0.now
+              (grind (last.if-is_empty-else-is_empty.is, way.is_empty-else-is_empty.ensures.value)) in
+            let raw = k.frames-bodies.ensures.exact _ k.in-Some-suffix.is
+                ∙ ap (λ it. all_bytes frame bs ++ it) rest ∙ append-nil (all_bytes frame bs) in
+            (end, subst (λ bytes. Written bytes end) (sym raw) (written bs end here steps),
+              grind (is, way.value-is, last.value-is, k.fields_of-here.is))
+          | inr last ↦ absurd (grind (is, way.value-is, last.value-is))
+        ]
+    ]

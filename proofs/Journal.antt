@@ -40,7 +40,7 @@ journal-read-returns-in_err-size-clause-back k body rest fits is =
     subst (Gives (n, n) (body ++ rest)) k.in_err-size.is
       (k.unpack-size.ensures.back (n, n) (body ++ rest) (fits, fits) (is ∙ append_assoc (header n) body rest))
 
-abbrev GivesBody : Bytes → Bytes → Option (Option (RefValue Bytes × RefValue Bytes)) → Type 0
+abbrev pub GivesBody : Bytes → Bytes → Option (Option (RefValue Bytes × RefValue Bytes)) → Type 0
 GivesBody body rest result = elim result [
     | some it ↦ elim it [ some pair ↦ (pair.0.now ≡ body) × (pair.1.now ≡ rest) | none ↦ ⊥ ]
     | none ↦ ⊥
@@ -48,18 +48,27 @@ GivesBody body rest result = elim result [
 
 pub journal-frames-returns-else-next {𝓁} : journal-frames-returns-else-next-goal {𝓁}
 journal-frames-returns-else-next k =
-    finished k.loop-rest.invariant (λ x xs ok is. subst (GivesBody x xs)
+    finished k.loop-rest.invariant.0 (λ x xs ok is. subst (GivesBody x xs)
       (k.in-Some.is ∙ ap some k.in-None-next.is) (k.read-next.ensures.back x xs ok is))
 
 pub journal-frames-loop-rest-preserved {𝓁} : journal-frames-loop-rest-preserved-goal {𝓁}
 journal-frames-loop-rest-preserved k =
     let exact = k.in-Some.is ∙ ap some k.in-Some-next.is in
-    advance {body = k.in-Some-next.field-0.0.now} k.loop-rest.invariant record {
+    let body = k.in-Some-next.field-0.0.now in
+    let rest = k.in-Some-next.field-0.1.now in
+    let taken = map (λ it. it.now) k.loop-rest.taken in
+    let pushed = ap (map (λ it. it.now)) k.push.ensures.value
+      ∙ map-append (λ it. it.now) k.loop-rest.taken [ k.in-Some-next.field-0.0 ] in
+    let read : k.loop-rest.rest.now ≡ frame body ++ rest = grind (k.read-next.ensures.accepts, exact) in
+    (advance {body = body} k.loop-rest.invariant.0 record {
       enough = λ small. grind (exact, k.read-next.ensures.tiny small);
       complete = λ n xs fit small is. grind (exact, k.read-next.ensures.short n xs fit small is);
       same = λ x xs ok is. subst (GivesBody x xs) exact (k.read-next.ensures.back x xs ok is)
-    } (ap (map (λ it. it.now)) k.push.ensures.value
-      ∙ map-append (λ it. it.now) k.loop-rest.taken [ k.in-Some-next.field-0.0 ])
+    } pushed,
+     k.loop-rest.invariant.1 ∙ ap (λ r. all_bytes frame taken ++ r) read
+       ∙ sym (append_assoc (all_bytes frame taken) (frame body) rest)
+       ∙ ap (λ bytes. bytes ++ rest) (sym (all_bytes-snoc taken body))
+       ∙ ap (λ list. all_bytes frame list ++ rest) (sym pushed))
 
 pub journal-changes-same-loop-i-preserved {𝓁} : journal-changes-same-loop-i-preserved-goal {𝓁}
 journal-changes-same-loop-i-preserved k = grind (with_elements, take_next, k.loop-i.invariant)
@@ -230,7 +239,14 @@ journal-impl-Journal-latest-loop-body-preserved k = (λ end all.
           let (after, step, rest) = later in
           subst (λ it. DamagedAt it (map (λ x. x.now) k.borrow-next.new) saved) {x = after}
           (grind (k.apply.ensures.value after step, k.in-Some-apply.is)) rest
-    ])
+    ],
+    λ end rest.
+      let body = k.in-Some.field-0.now.now in
+      let step = k.apply.ensures.sound _ k.in-Some-apply.is in
+      let size : fits body = grind (k.ranges-body.body-length, k.wide_words.address_space) in
+      k.loop-body.invariant.2 end
+        (subst (λ bs. Steps k.loop-body.here bs end)
+          (grind (k.next.ensures.value, k.in-Some.is)) (onward body size step rest)))
 
 pub journal-impl-Journal-latest-returns-in-None-clause-damaged {𝓁} : journal-impl-Journal-latest-returns-in-None-clause-damaged-goal {𝓁}
 journal-impl-Journal-latest-returns-in-None-clause-damaged k bodies tail saved stream bad =

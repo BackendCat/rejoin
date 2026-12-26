@@ -10,7 +10,7 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 
 | Step | Check |
 |---|---|
-| Complete journal frames to file | Proved by `Journal::latest`. For a valid prefix followed by a complete tag-10 body with a wrong offset or checksum, `damaged` gives the prior file and an error. `cut` handles a short append. |
+| Complete journal frames to file | Proved by `Journal::latest`. Success requires a nonempty sequence of complete frames with legal patches, offsets and checksums. No extra bytes. For a valid prefix followed by a complete tag-10 body with a wrong offset or checksum, `damaged` gives the prior file and an error. `cut` handles a short append. |
 | File to state | Proved by `Document::open` (`accepts`, `why`, `latest`). With the same scope and a fresh writer, reopening a saved file gives the same state. The writer in the next file changes. |
 | Offline state plus peer packet to new file | Proved by `repaired`, `outcome` and [returned](../specs/Lemmas/Return.antt). For any two reachable histories in this scope, joining any contribution from either into the result leaves it unchanged. |
 | Bytes on disk and eventual delivery | Trust the store to save before acknowledging, keep a current copy and never reuse an id. Test cases include 4096 intervening edits and duplicate delivery. |
@@ -108,6 +108,7 @@ For a program that uses a [Document](api.md#document):
 | A pair of states merges and reads back as its parts do, also a pair of pairs | proof | `Pair.laws`, `Merge` and `Stored` in `src/pair.rt` |
 | The edits of one draft are in one file and one packet: after a crash or an exchange, all of them are there or none | proof, tests | `Pair.together`, `commit`, `covered`; `two_sites`, `three_sites` |
 | After any number of appends, a journal gives the last file, byte for byte | proof, tests | `Journal::start`, `append`, `latest` (`whole`); `any_file_follows_any_other` |
+| A successful journal read has a frame for every byte, and those frames reconstruct the returned file | proof | `Journal::latest` (`accepts`), `Written`, `Step`, `Patch` and [Replay](../proofs/Replay.antt) |
 | If the last append is cut at any byte, it gives the file before it, and says so | proof, tests | `latest` (`cut`), `after_a_crash` in `examples/restore`; `tests/crashes.py` |
 | A journal with one changed bit or a block of zeros gives an error and the last file before the damage | tests; the checksum has 64 bits and stops no forger | `damaged_middle_is_never_a_clean_end`, `a_block_of_zeros_is_never_a_clean_end` |
 
