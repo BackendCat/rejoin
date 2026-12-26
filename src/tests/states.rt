@@ -247,3 +247,55 @@ fn last_writer_check_cannot_allocate_writers() {
         assert!(joined.saved().view().value() == total);
     }
 }
+
+mod settings;
+
+type Settings = LwwMap<String, String>;
+
+fn check_settings(map: &Settings, theme: &str) {
+    assert!(map.entries().len() == 3);
+    assert!(map.get(&String::from("font")) == Some(&String::from("large")));
+    assert!(map.get(&String::from("theme")) == Some(&String::from(theme)));
+    assert!(map.get(&String::from("beta")).is_none());
+}
+
+#[test]
+fn settings_saved_as_bare_maps_are_read() {
+    for text in [settings::V0_2_0_PHONE, settings::V0_2_0_LAPTOP,
+        settings::V0_3_0_PHONE, settings::V0_3_0_LAPTOP,
+        settings::V0_3_1_PHONE, settings::V0_3_1_LAPTOP] {
+        check_settings(&read::<Settings>(text), "dark");
+    }
+    for text in [settings::V0_3_2_PHONE, settings::V0_3_2_LAPTOP] {
+        check_settings(&read::<Settings>(text), "light");
+    }
+}
+
+fn open_settings(text: &str, writer: u64) -> Document<Settings> {
+    let scope = Scope { document: 42, generation: 1, schema: 1 };
+    let (_, pending) = Document::<Settings>::open(scope, writer, &from_hex(text), Recovery::Latest).unwrap();
+    let doc = pending.saved();
+    assert!(doc.view() == &read::<Settings>(&text[66..]));
+    doc
+}
+
+#[test]
+fn settings_saved_as_documents_still_recover_from_backup() {
+    let scope = Scope { document: 42, generation: 1, schema: 1 };
+    for (phone, laptop, backup) in [
+        (settings::V0_4_0_PHONE, settings::V0_4_0_LAPTOP, settings::V0_4_0_BACKUP),
+        (settings::V0_5_0_PHONE, settings::V0_5_0_LAPTOP, settings::V0_5_0_BACKUP),
+        (settings::V0_5_1_PHONE, settings::V0_5_1_LAPTOP, settings::V0_5_1_BACKUP),
+    ] {
+        let current = open_settings(phone, 1);
+        check_settings(current.view(), "light");
+        assert!(current.view() == open_settings(laptop, 2).view());
+        let old = open_settings(backup, 3);
+        assert!(old.view().get(&String::from("beta")) == Some(&String::from("on")));
+        assert!(old.view().get(&String::from("font")) == Some(&String::from("small")));
+        let packet = current.packet();
+        let recovery = Recovery::OldCopy(&packet);
+        let (_, pending) = Document::<Settings>::open(scope, 4, &from_hex(backup), recovery).unwrap();
+        assert!(pending.saved().view() == current.view());
+    }
+}

@@ -124,7 +124,7 @@ The example treats every folder as a copy of the same document. Exchange packets
 
 Use a private folder. Even showing a note replaces the file. `send` refuses its own store files but can overwrite another note. Choose a new packet path outside all note folders.
 
-`notes FOLDER repair [PACKET]` refuses a missing note. Use `receive FILE` to start from a packet. Repair saves a damaged journal as `note.damaged`. Move a previous copy aside first.
+`notes FOLDER repair [PACKET]` refuses a missing note. Use `receive FILE` to start from a packet. For `Damaged`, repair saves `note.damaged` first. Move a previous copy aside. For `Cut`, even showing the note drops the short tail. If damage is possible, copy the journal before opening it.
 
 For long notes, a [journal](docs/api.md#appending-saves) appends 300 bytes for a new line among 5,000, in place of 675 KB.
 

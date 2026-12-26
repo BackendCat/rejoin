@@ -68,9 +68,9 @@ can still hide earlier values.
 | Every committed local change and every delivered contribution stays covered through all later steps, including recovery under the rule below | proof | `made-here`, `delivered`, `retained`, `grows` |
 | A site that comes back from an older copy and the messages of others is as if nothing had happened exactly if they cover what it had saved last | proof | `covers-history`, `restore-iff`, `resume-iff`, `restart-iff` |
 | `from_bytes(to_bytes())` is the same state, and goes on as it would have | proof, tests | `back` of `Stored`; `cut_and_altered_bytes_are_refused_or_read_as_what_they_say` |
-| For the six built-in single states, a truncated encoding, extra bytes or a different state tag give `None` | proof (cut and longer: by how the types are built), tests with each cut | `accepts`, `untagged`; the same test, `is_written_as` |
-| What is accepted can be merged, and all promises of merging hold for it | proof | `accepts` (`valid`) |
-| Equal states have equal bytes, on every machine | proof | `to_bytes` |
+| For the six built-in single states with built-in element encodings, a truncated encoding, extra bytes or a different state tag give `None` | proof (cut and longer: by how the types are built), tests with each cut | `accepts`, `untagged`; the same test, `is_written_as` |
+| An accepted state is valid for merging. It need not come from an actual history | proof | `accepts` (`valid`) |
+| Equal states with the same encoding of their elements have equal bytes | proof | `to_bytes` |
 | Bare states from 0.2.0 on read back and save as the same bytes, and a Document takes them over. 0.1 had no bytes | tests with states that those versions wrote, and with fixed bytes for each type and order | `states_that_0_2_0_saved_are_read`, `states_that_0_3_0_saved_are_read`, and so on for each version, `a_file_and_a_packet_that_0_4_0_wrote_are_read`, `devices_go_over_from_0_3_one_after_the_other`, `the_bytes_of_counters_stay` and its siblings |
 
 **In any program**
@@ -103,7 +103,7 @@ For a program that uses a [Document](api.md#document):
 | Merging packets covering all current writers includes every saved edit, even if a device had to reopen its latest save to send it | proof | `source`, `settled`, `merged-all` |
 | A counter then holds each saved increment once | proof | `after-exchange`, `both-after-exchange` |
 | If a device is lost, is off, or comes back from an old copy, only edits that no other copy has seen are missing | proof, tests with random years | `merged-some`, `uncovered`; `random_years_of_a_counter`, `random_years_of_a_list`, `an_uncovered_restore_loses_what_nobody_else_had` |
-| Bytes whose label names another document, generation or schema change nothing, and you hear which one they name | proof, tests | `receive` and `open` (`foreign`, `why`); `a_refusal_says_what_to_do_next` |
+| Files and packets of the expected kind with a complete foreign label are refused. The tests check the reported label | proof of rejection, tests of the reason | `receive` and `open` (`foreign`, `file_scope`, `repair_scope`, `why`); `a_refusal_says_what_to_do_next` |
 | A good file or packet with your label is never refused, but for the id of the file's last writer | proof | `receive` (`joins`), `open` (`latest`, `repaired`, `reuse`) |
 | A pair of states merges and reads back as its parts do, also a pair of pairs | proof | `Pair.laws`, `Merge` and `Stored` in `src/pair.rt` |
 | The edits of one draft are in one file and one packet: a single save or packet carries them together. Later merges can hide some parts | proof, tests | `Pair.together`, `commit`, `covered`; `two_sites`, `three_sites` |

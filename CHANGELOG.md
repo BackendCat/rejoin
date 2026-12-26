@@ -10,7 +10,6 @@ In the 0.5 notes example, sending to the note could destroy the journal.
 Repair could report success on a missing note and ignore a supplied packet.
 Replace copied examples when upgrading.
 
-
 Repair stops if the note is missing. Use `receive FILE` to start from a packet.
 It also refuses extra arguments. A short tail warning describes the bytes seen.
 The notes example requests mode `0600` for new notes, recovery copies and new packets. An existing packet keeps its mode.

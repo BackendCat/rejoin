@@ -15,7 +15,7 @@ Internal proof goals and example commands may change.
    edits, rebuild once and distribute that copy. Reject delayed old
    packets. Use authenticated storage and transport. Labels cannot
    establish origin.
-2. Take a separate lock before reading. Reserve a fresh `u64` writer per
+2. Lock a separate file before reading and hold the lock through the save. Reserve a fresh `u64` writer per
    session across all copies, including restores. For example, allocate
    disjoint ranges to devices and persist the next number outside their
    backups before use. Stop at exhaustion or loss of the allocator.
@@ -36,6 +36,6 @@ Internal proof goals and example commands may change.
 
 Keep rejected bytes. Refused::Kind, Scope and Damaged distinguish wrong
 form, label and invalid bytes. OpenError separates File, Repair and
-UsedWriter. journal::Error::Cut and Damaged carry the last readable
-file. Preserve the original before repair. A short tail cannot prove
+UsedWriter. journal::Error::Cut and Damaged carry the preceding
+file, empty if no frame was read. Preserve the original before opening it. A short tail cannot prove
 a crash. Custom Pack bytes, allocation and disk durability are yours.

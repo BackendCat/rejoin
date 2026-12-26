@@ -264,7 +264,7 @@ And at the start of the program:
 ```
 
 - **Begin a new journal at each start.** There is no call that goes on with one from the disk. After a failed `sync`, Linux can show bytes that never reached the disk, and what you append behind them is lost with them.
-- **`Error::Cut(file)`**: the last append ends too early, as after a crash. `file` is the state before it. That save was never acknowledged, unless the disk lost what it had synced.
+- **`Error::Cut(file)`**: the last append ends too early, as after a crash. `file` is the state before it. If only an interrupted append is possible, that save was never acknowledged. A changed length can also look like a short append. If in doubt, preserve the journal before even showing a note and recover as from an old copy.
 - **`Error::Damaged(file)`**: something else is wrong, and saves behind it may be lost. `file` is the last good one. Keep the damaged journal, and open `file` as an [old copy](#an-old-copy-of-the-file), with a
   packet of another device. If no other device has the document, `Recovery::Latest` opens it. After a good frame, even one to fifteen zero bytes count as a short header (`Cut`). Sixteen zero bytes give an invalid empty body (`Damaged`). An empty journal and a file of `Document` give `Damaged` with an empty file.
   The notes example creates and syncs `note.damaged` and syncs the folder before replacing `note`.
