@@ -122,7 +122,10 @@ impl Device {
                 if !repair {
                     return Err(Trouble::Damaged);
                 }
-                fs::write(format!("{folder}/note.damaged"), &bytes)?;
+                let mut copy = OpenOptions::new().write(true).create_new(true).open(format!("{folder}/note.damaged"))?;
+                copy.write_all(&bytes)?;
+                copy.sync_all()?;
+                File::open(folder)?.sync_all()?;
                 file
             }
         };
