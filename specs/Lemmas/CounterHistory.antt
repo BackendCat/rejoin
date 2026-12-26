@@ -1,0 +1,95 @@
+-- Instantiate the accounting theorem with the contracts of increment,
+-- decrement and change(). Whole states can always travel as checkpoints.
+from Prim.Native.Nat use max, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.rejoin.specs.Counts use
+    Counts, Increments, count_of, joined, or_zero, share_of, valid
+from Rattle.rejoin.specs.History use Run, World
+from Rattle.rejoin.specs.Lemmas.Counts use
+    count-stored, find, greater, increments, laws, lookup-joined, share-brings, share-suffices, share-valid
+use Rattle.rejoin.specs.Lemmas.PnCounter as pn
+from Rattle.rejoin.specs.Lemmas.Totals use Accounted, counted, gain, sum
+use Rattle.rejoin.specs.PnCounter as signed
+from native.Decide use ℕ_discrete
+from std.List use []
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub maximum : (k : ℕ) (x y : Counts) → valid x → valid y
+    → count_of k (joined x y) ≡ max (count_of k x) (count_of k y)
+maximum k x y vx vy = ap or_zero (lookup-joined k x y vx vy) ∙ by_entry (find k x) (find k y)
+  where
+    by_entry : (a b : Option ℕ) → or_zero (greater a b) ≡ max (or_zero a) (or_zero b)
+    by_entry none _ = omega
+    by_entry (some _) none = omega
+    by_entry (some _) (some _) = refl
+
+abbrev pub Edit : ℕ → Counts → Counts → Type 0
+Edit i old d = (by : ℕ) × (new : Counts) × Increments i by old new × (d ≡ share_of i new)
+
+-- The log's numeric gain is exactly the amount passed to increment.
+pub amount : (i by : ℕ) (old new : Counts) → valid old → Increments i by old new
+    → gain (count_of i) (i, old, share_of i new) ≡ by
+amount i by old new vo inc =
+    let target = ap (count_of i) inc.1 ∙ count-stored i (count_of i old + by) old vo in
+    let same = laws.commutes [] (share_of i new) tt (share-valid i new) in
+    omega only (target, ap (count_of i) same, (share-brings i new [] tt).0)
+
+abbrev Single : ℕ → ℕ → Counts → Counts → Type 0
+Single k i old d =
+    (count_of k d ≡ 0) ⊎ ((count_of k d ≡ count_of k old) ⊎ ((i ≡ k) × (count_of k old ≤ count_of k d)))
+
+shared : (k i : ℕ) (old new : Counts) → count_of i old ≤ count_of i new
+    → Single k i old (share_of i new)
+shared k i old new above = check (ℕ_discrete i k)
+  where
+    same : joined [] (share_of i new) ≡ share_of i new
+    same = laws.commutes [] (share_of i new) tt (share-valid i new)
+
+    check : Dec (i ≡ k) → Single k i old (share_of i new)
+    check (yes eq) = inr (inr (eq, omega only (above, ap (count_of i) same,
+        (share-brings i new [] tt).0, ap (λ j. count_of j old) eq, ap (λ j. count_of j (share_of i new)) eq)))
+    check (no away) = inl (sym (ap (count_of k) same) ∙ (share-brings i new [] tt).1 k (λ eq. away (sym eq)))
+
+grew : (i by : ℕ) (old new : Counts) → valid old → Increments i by old new
+    → count_of i old ≤ count_of i new
+grew i by old new vo inc =
+    omega only (ap (count_of i) inc.1, count-stored i (count_of i old + by) old vo)
+
+pub counter-history : {w : World Counts} → Run valid joined Edit [] w → (k j : ℕ)
+    → Accounted (count_of k) w.made (count_of k (w.disk j).state)
+      × (count_of k (w.disk k).state ≡ sum (count_of k) w.made)
+counter-history run k j =
+    counted laws tt k (count_of k) refl (maximum k)
+      (λ i old d vo edit. subst (Single k i old) (sym edit.3)
+        (shared k i old edit.1 (grew i edit.0 old edit.1 vo edit.2))) run j
+
+abbrev pub start : signed.State
+start = record { added = []; taken = [] }
+
+abbrev pub SignedEdit : ℕ → signed.State → signed.State → Type 0
+SignedEdit i old d =
+    (by : ℕ) × (new : signed.State) × (d ≡ signed.share_of i new)
+      × ((Increments i by old.added new.added × (new.taken ≡ old.taken))
+        ⊎ (Increments i by old.taken new.taken × (new.added ≡ old.added)))
+
+abbrev pub up : ℕ → signed.State → ℕ
+up k s = count_of k s.added
+
+abbrev pub down : ℕ → signed.State → ℕ
+down k s = count_of k s.taken
+
+pub signed-history : {w : World signed.State} → Run signed.valid signed.joined SignedEdit start w → (k j : ℕ)
+    → (Accounted (up k) w.made (up k (w.disk j).state) × (up k (w.disk k).state ≡ sum (up k) w.made))
+      × (Accounted (down k) w.made (down k (w.disk j).state) × (down k (w.disk k).state ≡ sum (down k) w.made))
+signed-history run k j =
+    (counted pn.laws (tt, tt) k (up k) refl (λ x y vx vy. maximum k x.added y.added vx.0 vy.0)
+       (λ i old d vo edit. subst (Single k i old.added) (sym (ap (λ s. s.added) edit.2))
+         (shared k i old.added edit.1.added (elim edit.3 [
+           inl inc ↦ grew i edit.0 old.added edit.1.added vo.0 inc.0
+           | inr dec ↦ omega only (ap (count_of i) dec.1) ]))) run j,
+     counted pn.laws (tt, tt) k (down k) refl (λ x y vx vy. maximum k x.taken y.taken vx.1 vy.1)
+       (λ i old d vo edit. subst (Single k i old.taken) (sym (ap (λ s. s.taken) edit.2))
+         (shared k i old.taken edit.1.taken (elim edit.3 [
+           inl inc ↦ omega only (ap (count_of i) inc.1)
+           | inr dec ↦ grew i edit.0 old.taken edit.1.taken vo.1 dec.0 ]))) run j)

@@ -35,19 +35,19 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A} (laws : IsSemil
   abbrev IsBelow : A → A → Type 0
   IsBelow state x = valid x × (join x state ≡ state)
 
-  split : {x : A} (front : List A) {back : List A}
+  pub split : {x : A} (front : List A) {back : List A}
       → Among x (front ++ back)
       → Among x front ⊎ Among x back
   split [] is = inr is
   split (_ ∷ _) (inl is) = inl (inl is)
   split (_ ∷ front) (inr is) = elim (split front is) [ inl it ↦ inl (inr it) | inr it ↦ inr it ]
 
-  in-front : {x : A} (front : List A) {back : List A} → Among x front → Among x (front ++ back)
+  pub in-front : {x : A} (front : List A) {back : List A} → Among x front → Among x (front ++ back)
   in-front [] is = elim is [ ]
   in-front (_ ∷ _) (inl is) = inl is
   in-front (_ ∷ front) (inr is) = inr (in-front front is)
 
-  in-back : {x : A} (front : List A) {back : List A} → Among x back → Among x (front ++ back)
+  pub in-back : {x : A} (front : List A) {back : List A} → Among x back → Among x (front ++ back)
   in-back [] is = is
   in-back (_ ∷ front) is = inr (in-back front is)
 

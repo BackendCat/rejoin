@@ -1,0 +1,148 @@
+-- Concrete observations. A whole-state edit may also carry an older
+-- fact. Trace such a fact through the writer's own earlier inputs.
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering, greatest, is_lt
+from Rattle.rejoin.specs.History use Run, Step, World, change, deliver, more, restart, send, stop
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact, dot-exact, dot_cmp
+from Rattle.rejoin.specs.Lemmas.Convergence use reached-valid
+from Rattle.rejoin.specs.Lemmas.History use Log, safe, shown-by
+use Rattle.rejoin.specs.Lemmas.Greatest as greatest_lemmas
+use Rattle.rejoin.specs.Lemmas.List as lines
+use Rattle.rejoin.specs.Lemmas.LwwMap as maps
+from Rattle.rejoin.specs.Lemmas.Place use dot-total, place-exact, place-total
+use Rattle.rejoin.specs.Lemmas.Register as registers
+use Rattle.rejoin.specs.List as list
+use Rattle.rejoin.specs.LwwMap as map
+from Rattle.rejoin.specs.OrSet use Dot
+from Rattle.rejoin.specs.Place use Place
+use Rattle.rejoin.specs.Register as reg
+from Rattle.rejoin.specs.Register use Written, written_cmp
+from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice
+from Rattle.std.specs.Collections.BTree use lookup
+from std.Bool use Bool, cond, false, true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Witness : {A : Type 0} → (ℕ → A → A → Type 0) → World A → ℕ → (A → Type 0) → Type 0
+Witness {A} edit w j P =
+    (i : ℕ) × (old : A) × (d : A) × Among (i, old, d) w.made × edit i old d
+      × Among d (w.disk j).seen × P d
+
+mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
+    {edit : ℕ → A → A → Type 0} {base : A} (laws : IsSemilattice valid join)
+    (vb : valid base) (P : A → Type 0) (empty : P base → ⊥)
+    (pick : (x y : A) → valid x → valid y → P (join x y) → P x ⊎ P y)
+    (Q : ℕ → A → A → Type 0)
+    (birth : (i : ℕ) (old d : A) → edit i old d → P d → Q i old d ⊎ P old) where
+  abbrev pub Found : Log {A = A} → Type 0
+  Found log = (i : ℕ) × (old : A) × (d : A) × Among (i, old, d) log × Q i old d
+
+  older : {log : Log {A = A}} {e : ℕ × A × A} → Found log → Found (e ∷ log)
+  older (i, old, d, is, fact) = (i, old, d, inr is, fact)
+
+  abbrev Traced : World A → Type 0
+  Traced w = (e : ℕ × A × A) → Among e w.made → P e.2 → Found w.made
+
+  follow : {v w : World A} → Run valid join edit base v → Traced v
+      → Step valid join edit v w → Traced w
+  follow _ ih (send _ _ _) e is fact = ih e is fact
+  follow _ ih (deliver _ _ _ _ _ _ _) e is fact = ih e is fact
+  follow _ ih (restart _ _ _ _ _) e is fact = ih e is fact
+  follow _ ih (change i d made _) e (inr is) fact = older (ih e is fact)
+  follow {v} past ih (change i d made _) e (inl same) fact =
+      elim (birth i (v.disk i).state d made (subst (λ t. P t.2) same fact)) [
+        | inl new ↦ (i, (v.disk i).state, d, inl refl, new)
+        | inr inherited ↦
+            let prev = shown-by laws P empty pick vb past i inherited in
+            older (ih (prev.0, prev.1, prev.2) prev.3 prev.6)
+      ]
+
+  trace : {w : World A} → Run valid join edit base w → Traced w
+  trace stop = λ _ is _. absurd is
+  trace (more past step) = follow past (trace past) step
+
+  pub introduced : {w : World A} → Run valid join edit base w
+      → (i : ℕ) → P (w.disk i).state → Found w.made
+  introduced run i fact =
+      let event = shown-by laws P empty pick vb run i fact in
+      trace run (event.0, event.1, event.2) event.3 event.6
+
+-- Written values are taken intact, including the writer and timestamp.
+winner : {T : Type 0} (cmp : T → T → Ordering) (x y : T)
+    → (greatest cmp x y ≡ x) ⊎ (greatest cmp x y ≡ y)
+winner cmp x y = choose (is_lt (some (cmp y x)))
+  where
+    choose : (b : Bool) → (cond b x y ≡ x) ⊎ (cond b x y ≡ y)
+    choose true = inl refl
+    choose false = inr refl
+
+picked : {T : Type 0} (cmp : T → T → Ordering) (x y : Option (Written T)) (z : Written T)
+    → reg.joined cmp x y ≡ some z → (x ≡ some z) ⊎ (y ≡ some z)
+picked _ none _ _ is = inr is
+picked _ (some _) none _ is = inl is
+picked cmp (some x) (some y) _ is =
+    elim (winner (written_cmp cmp) x y) [
+      inl l ↦ inl (sym (ap some l) ∙ is) | inr r ↦ inr (sym (ap some r) ∙ is) ]
+
+pub register-source : {T : Type 0} {cmp : T → T → Ordering}
+    → IsTotalOrder cmp → IsExact cmp
+    → {edit : ℕ → Option (Written T) → Option (Written T) → Type 0}
+    → {w : World (Option (Written T))} → Run reg.valid (reg.joined cmp) edit none w
+    → (j : ℕ) (z : Written T) → (w.disk j).state ≡ some z
+    → Witness edit w j (λ d. d ≡ some z)
+register-source {cmp = cmp} order exact run j z =
+    shown-by (registers.laws order exact) (λ d. d ≡ some z) (λ eq. absurd (grind only eq))
+      (λ x y _ _. picked cmp x y z) tt run j
+
+pub map-source : {K V : Type 0} {kc : K → K → Ordering} {vc : V → V → Ordering}
+    → IsTotalOrder kc → IsExact kc → IsTotalOrder vc → IsExact vc
+    → {edit : ℕ → map.State K V → map.State K V → Type 0}
+    → {w : World (map.State K V)} → Run (map.valid kc) (map.joined kc vc) edit [] w
+    → (j : ℕ) (key : K) (z : Written (Option V)) → lookup (kc key) (w.disk j).state ≡ some z
+    → Witness edit w j (λ d. lookup (kc key) d ≡ some z)
+map-source {kc = kc} {vc} ko ke vo ve run j key z =
+    shown-by (maps.laws ko ke vo ve) (λ d. lookup (kc key) d ≡ some z) (λ eq. absurd (grind only eq))
+      (λ x y vx vy is. picked (map.option_cmp vc) (lookup (kc key) x) (lookup (kc key) y) z
+        (sym (maps.lookup-joined ko ke vo ve key x y vx vy) ∙ is)) tt run j
+
+mod _ {T : Type 0} {cmp : T → T → Ordering} (order : IsTotalOrder cmp) (exact : IsExact cmp) where
+  slot : (x y : Option (list.Slot T)) (z : list.Slot T)
+      → greatest_lemmas.greater dot-total dot-exact (lines.slot-total order) (lines.slot-exact exact) x y ≡ some z
+      → (x ≡ some z) ⊎ (y ≡ some z)
+  slot none _ _ is = inr is
+  slot (some _) none _ is = inl is
+  slot (some x) (some y) _ is =
+      elim (winner (list.slot_cmp cmp) x y) [
+        inl l ↦ inl (sym (ap some l) ∙ is) | inr r ↦ inr (sym (ap some r) ∙ is) ]
+
+mod _ {T : Type 0} {cmp : T → T → Ordering} (order : IsTotalOrder cmp) (exact : IsExact cmp) where
+  -- The seat and the value may have arrived separately. Even a value
+  -- delivered before the seat can be traced when it finally appears.
+  pub list-sources : {edit : ℕ → list.State T → list.State T → Type 0}
+      → {w : World (list.State T)} → Run list.IsValid (list.joined cmp) edit list.nothing w
+      → (j index : ℕ) (id : Dot) → list.id_at index (list.entries (w.disk j).state) ≡ some id
+      → (at : lines.At (w.disk j).state index id)
+        × Witness edit w j (λ d. lookup (dot_cmp id) d.items ≡ some (list.Kept at.known.written))
+        × Witness edit w j (λ d. lookup (dot_cmp id) d.seats ≡ some (list.Kept at.known.seat))
+  list-sources {w = w} run j index id there =
+      let laws = lines.laws order exact in
+      let empty : list.IsValid (list.nothing {T = T}) = record {
+        items_ascend = tt; seats_ascend = tt; all_fit = (tt, tt);
+      } in
+      let fine = reached-valid laws ((safe laws empty run).local j).reached in
+      let at = lines.at-name order exact (w.disk j).state fine index id there in
+      (at,
+       shown-by laws (λ d. lookup (dot_cmp id) d.items ≡ some (list.Kept at.known.written))
+         (λ eq. absurd (grind only eq))
+         (λ x y vx vy is. slot order exact (lookup (dot_cmp id) x.items) (lookup (dot_cmp id) y.items) _
+           (sym (greatest_lemmas.lookup-joined dot-total dot-exact (lines.slot-total order)
+             (lines.slot-exact exact) id x.items y.items vx.items_ascend vy.items_ascend) ∙ is))
+         empty run j at.known.kept,
+       shown-by laws (λ d. lookup (dot_cmp id) d.seats ≡ some (list.Kept at.known.seat))
+         (λ eq. absurd (grind only eq))
+         (λ x y vx vy is. slot place-total place-exact (lookup (dot_cmp id) x.seats) (lookup (dot_cmp id) y.seats) _
+           (sym (greatest_lemmas.lookup-joined dot-total dot-exact (lines.slot-total place-total)
+             (lines.slot-exact place-exact) id x.seats y.seats vx.seats_ascend vy.seats_ascend) ∙ is))
+         empty run j at.known.seated)

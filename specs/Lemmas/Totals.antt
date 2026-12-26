@@ -1,0 +1,175 @@
+-- A single writer component, e.g. the positive side of one PN entry.
+-- Read the commit log once per event, regardless of how many packets
+-- advertised it. A cumulative entry brings the entire earlier prefix.
+from Prim.Native.Nat use max, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.rejoin.specs.History use
+    Copy, Run, Step, World, change, combined, put, deliver, more, restart, send, single, stop
+from Rattle.rejoin.specs.Lemmas.Convergence use reached-valid, seen-below
+from Rattle.rejoin.specs.Lemmas.History use Log, Sound, at-site, from-leaf, grows, safe
+from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice, Reached
+from native.Bool use leb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} (read : A → ℕ) where
+  abbrev pub gain : ℕ × A × A → ℕ
+  gain e = read e.2 - read e.1
+
+  abbrev pub sum : Log {A = A} → ℕ
+  sum [] = 0
+  sum (e ∷ log) = gain e + sum log
+
+  abbrev pub through : ℕ → Log {A = A} → ℕ
+  through _ [] = 0
+  through n (e ∷ log) = cond (leb (read e.2) n) (gain e) 0 + through n log
+
+  abbrev pub Accounted : Log {A = A} → ℕ → Type 0
+  Accounted log n = (n ≤ sum log) × (through n log ≡ n)
+
+  record Ledger (log : Log {A = A}) : Type 0 where
+    zero-count : Accounted log 0
+    earlier : (e : ℕ × A × A) → Among e log → Accounted log (read e.2)
+    all : (n : ℕ) → sum log ≤ n → through n log ≡ sum log
+
+  add-event : (log : Log {A = A}) (e : ℕ × A × A) → Ledger log
+      → Accounted log (read e.2) ⊎ ((read e.1 ≡ sum log) × (read e.1 ≤ read e.2))
+      → (gain e ≡ 0) ⊎ (read e.1 ≡ sum log)
+      → Ledger (e ∷ log)
+  add-event log e prev kind own = record {
+    zero-count = keep 0 prev.zero-count;
+    earlier = history;
+    all = λ n above. grind only (above, bound, prev.all n (omega only above));
+  }
+    where
+      bound : read e.2 ≤ sum (e ∷ log)
+      bound = elim kind [ inl old ↦ omega old.0 | inr fresh ↦ omega (fresh.0, fresh.1) ]
+
+      keep : (n : ℕ) → Accounted log n → Accounted (e ∷ log) n
+      keep n old = (omega old.0,
+        elim own [
+          inl same ↦ grind only (same, old.1)
+          | inr writer ↦ grind only (writer, old.0, old.1) ])
+
+      history : (event : ℕ × A × A) → Among event (e ∷ log) → Accounted (e ∷ log) (read event.2)
+      history _ (inr is) = keep _ (prev.earlier _ is)
+      history _ (inl is) = subst (λ it. Accounted (e ∷ log) (read it.2)) (sym is)
+        (elim kind [
+          inl old ↦ keep _ old
+          | inr fresh ↦ (bound, grind only (fresh.0, fresh.1,
+              prev.all (read e.2) (omega only (fresh.0, fresh.1)))) ])
+
+-- Each increasing component has a single owner. Other edits can carry
+-- it unchanged in a full state or omit it in a delta.
+mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
+    {edit : ℕ → A → A → Type 0} {base : A}
+    (laws : IsSemilattice valid join) (vb : valid base)
+    (k : ℕ) (read : A → ℕ) (empty : read base ≡ 0)
+    (merging : (x y : A) → valid x → valid y → read (join x y) ≡ max (read x) (read y))
+    (writer : (i : ℕ) (old d : A) → valid old → edit i old d
+        → (read d ≡ 0) ⊎ ((read d ≡ read old) ⊎ ((i ≡ k) × (read old ≤ read d)))) where
+  record Books (w : World A) : Type 0 where
+    log : Ledger read w.made
+    lower : sum read w.made ≤ read (w.disk k).state
+
+  account : {w : World A} {c : Copy A} → Books w → Sound valid join edit base w.made c
+      → Accounted read w.made (read c.state)
+  account {w} {c} books ok =
+      let (d, is, same) = from-leaf laws (λ x. read x ≡ read c.state)
+            (λ x y vx vy eq. omega only (merging x y vx vy, eq)) ok.reached refl in
+      subst (Accounted read w.made) same
+        (elim (ok.source d is) [
+          inl seed ↦ subst (Accounted read w.made) (sym (ap read seed ∙ empty)) books.log.zero-count
+          | inr event ↦ books.log.earlier (event.0, event.1, d) event.2 ])
+
+  advance : {u v : World A} → Run valid join edit base u → Books u
+      → (step : Step valid join edit u v)
+      → sum read u.made ≤ read (v.disk k).state → Books v
+  advance _ books (send _ _ _) lower = record { log = books.log; lower = lower }
+  advance _ books (restart _ _ _ _ _) lower = record { log = books.log; lower = lower }
+  advance _ books (deliver _ _ _ _ _ _ _) lower = record { log = books.log; lower = lower }
+  advance {u} run books (change i d made vd) lower =
+      let e : ℕ × A × A = (i, (u.disk i).state, d) in
+      let here = (safe laws vb run).local i in
+      let old = account books here in
+      let vi = reached-valid laws here.reached in
+      let next = combined join (u.disk i) (single d) in
+      let disk = put u.disk i next in
+      let result = read (disk k).state in
+      let case = writer i (u.disk i).state d vi made in
+      let reason : (gain read e ≡ 0) ⊎ ((read e.1 ≡ sum read u.made) × (read e.2 ≤ result)) =
+        elim case [
+          | inl omitted ↦ inl (omega only omitted)
+          | inr rest ↦ elim rest [
+              | inl same ↦ inl (omega only same)
+              | inr owner ↦
+                  let prev = ap (λ j. read (u.disk j).state) owner.0 in
+                  let after = ap (λ j. read (disk j).state) (sym owner.0)
+                        ∙ ap (λ c. read c.state) (at-site u.disk i next) ∙ merging _ d vi vd in
+                  inr (omega only (old.0, prev, books.lower), omega only after)
+            ]
+        ] in
+      record {
+        log = add-event read u.made e books.log
+          (elim case [
+            | inl omitted ↦ inl (subst (Accounted read u.made) (sym omitted) books.log.zero-count)
+            | inr rest ↦ elim rest [
+                inl same ↦ inl (subst (Accounted read u.made) (sym same) old)
+                | inr owner ↦ inr (omega only (old.0, books.lower,
+                    ap (λ j. read (u.disk j).state) owner.0), owner.1) ]
+          ])
+          (elim reason [ inl zero ↦ inl zero | inr own ↦ inr own.0 ]);
+        lower = elim reason [ inl zero ↦ omega only (zero, lower) | inr own ↦ omega only (own.0, own.1, lower) ];
+      }
+
+  balance : {w : World A} → Run valid join edit base w → Books w
+  balance stop = record {
+    log = record { zero-count = (omega, refl); earlier = λ _ is. absurd is; all = λ _ _. refl };
+    lower = omega;
+  }
+  balance (more {v = v} {w = w} past step) =
+      let books = balance past in
+      let before = reached-valid laws ((safe laws vb past).local k).reached in
+      let after = reached-valid laws ((safe laws vb (more past step)).local k).reached in
+      let up = grows laws vb past (more stop step) k in
+      advance past books step (omega only (books.lower, ap read up,
+          merging (v.disk k).state (w.disk k).state before after))
+
+  pub counted : {w : World A} → Run valid join edit base w → (j : ℕ)
+      → Accounted read w.made (read (w.disk j).state)
+        × (read (w.disk k).state ≡ sum read w.made)
+  counted run j =
+      let books = balance run in
+      let ok = safe laws vb run in
+      (account books (ok.local j), omega only (books.lower, (account books (ok.local k)).0))
+
+-- Compute a receipt threshold from the contributions alone. In
+-- particular it does not inspect the destination's current counter.
+abbrev pub highest : {A : Type 0} → (A → ℕ) → List A → ℕ
+highest _ [] = 0
+highest read (x ∷ xs) = max (read x) (highest read xs)
+
+mod _ {A : Type 0} (read : A → ℕ) where
+  upper : (xs : List A) → (n : ℕ) → ((x : A) → Among x xs → read x ≤ n)
+      → highest read xs ≤ n
+  upper [] _ _ = omega
+  upper (x ∷ xs) n all =
+      omega only (all x (inl refl), upper xs n λ y is. all y (inr is))
+
+  member : (xs : List A) (x : A) → Among x xs → read x ≤ highest read xs
+  member [] _ is = absurd is
+  member (_ ∷ _) _ (inl is) = omega only (ap read is)
+  member (_ ∷ xs) x (inr is) = omega only (member xs x is)
+
+  pub threshold : {valid : A → Type 0} {join : A → A → A}
+      → (laws : IsSemilattice valid join)
+      → ((x y : A) → valid x → valid y → read (join x y) ≡ max (read x) (read y))
+      → {xs : List A} {s : A} → Reached valid join xs s → highest read xs ≡ read s
+  threshold laws merging {xs} {s} reached =
+      let (d, is, same) = from-leaf laws (λ x. read x ≡ read s)
+            (λ x y vx vy eq. omega only (merging x y vx vy, eq)) reached refl in
+      let bound = upper xs (read s) λ x at.
+            let (vx, below) = seen-below laws reached x at in
+            omega only (ap read below, merging x s vx (reached-valid laws reached)) in
+      omega only (bound, member xs d is, same)

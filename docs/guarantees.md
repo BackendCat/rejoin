@@ -1,6 +1,6 @@
 # What rejoin promises
 
-The rows are about version 0.3.2. *Proof*: AnTT checked the contract or lemma that is named, for every input, in a build with proofs. *Tests* are functions in
+These rows describe this checkout. The history proofs extend those in version 0.3.2. *Proof*: AnTT checked the contract or lemma that is named, for every input, in a build with proofs. *Tests* are functions in
 `src/tests.rt` and `src/tests/`. *Nothing*: we mean it, and no check of ours holds it.
 
 The contracts say what each call gives, also when it has to give an error, so a library that refuses everything does not keep them.
@@ -12,7 +12,8 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 
 | Promise | Held by | Where |
 |---|---|---|
-| Copies that started alike and have seen the same edits show the same and are `==`, whatever the order, the repeats and the route | proof, tests with random histories | `converges`, `laws` of `Merge`; `counters_agree_with_the_log` and its four siblings |
+| Copies that started alike and have seen the same edits show the same and are `==`, whatever the order, the repeats and the route | proof, tests with random histories | `agree`, `same-view`, `converges`, `laws` of `Merge`; `counters_agree_with_the_log` and its four siblings |
+| From empty, a displayed register or map write, the value and place of a list item, and each present set value have actual sources | proof | `register-source`, `map-source`, `list-sources`, `added-somewhere` |
 | After two copies merged each other, both are equal | proof | `exchanged`; `examples/agree` |
 | A message that got lost does no harm: the next whole state of a copy that has seen it brings it | proof that a state holds all that went into it; tests | `seen-below`; `a_deep_list_is_right_after_a_repair` |
 | The small change that an edit of a map or a list returns does the same as the whole state would, for whoever has seen the rest | proof, tests in any order, twice, and from nothing | `merges` of `Writes` and of `Edits`, `change-reaches`; `changes_alone_are_enough` |
@@ -25,7 +26,7 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 |---|---|---|
 | Of two writes to a register or a key, the one with the later time stays, then the one of the higher id, on every copy | proof, tests | `written_cmp`, `written-exact`; `registers_agree_with_the_log`, `maps_agree_with_the_log` |
 | My write wins over each one that I have seen, also if my clock went back or is behind | proof, tests | `write`, `set`, `remove` (`outcome`); `a_register_gives_the_value_of_its_last_write` |
-| Counts that sites with different ids add at once all count | proof for two sites from one start, tests for more | `no-lost-increments`, `no-lost-updates`; `counters_agree_with_the_log` |
+| Counts that sites with different ids add at once all count | proof from empty for any number of sites, tests | `Sums.value`, `Sums.signed-value`, `no-lost-increments`, `no-lost-updates`; `counters_agree_with_the_log` |
 | A value that one site adds to a set while another removes it stays | proof, if each site has its own id; tests | `unseen-value-wins`; `a_concurrent_add_wins_and_a_seen_one_goes` |
 | An item that two sites move stands in one place | proof, tests | `shown-once`; `an_item_that_two_sites_move_lands_once` |
 | An item that one site moves and another gives a new value has both | proof that place and value are merged apart, tests | `joined` in `specs/List.antt`; `a_move_and_a_new_value_at_once_are_both_kept` |
@@ -49,6 +50,8 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 
 | Promise | Held by | Where |
 |---|---|---|
+| Every committed local change and every delivered contribution stays covered through all later steps, including recovery under the rule below | proof | `made-here`, `delivered`, `retained`, `grows` |
+| A site can resume from an older copy and genuine replay exactly when the result covers its last committed state | proof | `covers-history`, `restore-iff`, `resume-iff`, `restart-iff` |
 | `from_bytes(to_bytes())` is the same state, and goes on as it would have | proof, tests | `back` of `Stored`; `cut_and_altered_bytes_are_refused_or_read_as_what_they_say` |
 | Bytes that are cut short, go on, or are of another of the six types give `None` | proof (cut and longer: by how the types are built), tests with each cut | `accepts`, `untagged`; the same test, `is_written_as` |
 | What is accepted can be merged, and all promises of merging hold for it | proof | `accepts` (`valid`) |
@@ -79,7 +82,7 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 
 ### Your part
 
-The proofs are about the calls. What your program does between them is up to you, and a mistake there loses edits without an error.
+The history proofs rely on [commit and recovery](#commit-and-recovery). What your program does between them is up to you, and a mistake there loses edits without an error.
 
 1. **Give each site an id of its own.** If two sites share one, increments, adds and items vanish. Take 64 random bits from the system, and keep them beside the state or draw
    new ones at each start. A program that is started twice is two sites as well, and each writes over the file of the other: lock it.
@@ -99,6 +102,49 @@ The proofs are about the calls. What your program does between them is up to you
 
 - **Your transport and disk for each bit.** There is no checksum. One changed bit can be another good state, and after a merge it spreads to all.
 - **AnTT and Rattle's compiler.**
+
+## Commit and recovery
+
+A state D covers C if merging C into D leaves D exactly as it was.
+This includes clocks, counts and evidence of removals. A later write can win
+and a removal can hide an add. Coverage does not let you read back a losing value.
+
+1. Keep the document, generation, site id and state together. Only one writer may
+   use that id. Serialize edits and receipts from reading the state through commit.
+   Exclude stale processes and restored copies. Accept only genuine states or
+   changes of this document and generation.
+2. Make each edit or receipt durable **before** reporting success, acknowledging
+   delivery, sending or forwarding its effects. Save the whole state, or a
+   checkpoint and enough durable records to rebuild it. Save receipts even when
+   nothing on screen changed. A cut must leave a coherent commit. Discard private
+   work that never committed. If a save is uncertain, recover before continuing.
+3. Retry with the saved change or a covering state. Repeating an edit can do it
+   twice. Keep pending messages if you need those exact bytes again.
+4. Before resuming, establish that the recovered state covers the last commit C,
+   including receipts. For an older checkpoint B covered by C and a repair R
+   made by merging genuine messages, the precise test is
+
+       D = merge(B, R)
+       merge(C, D) == D
+
+   This holds exactly when D equals `merge(C, R)`, the result without the crash.
+   With no repair, B must equal C. The proof uses C to state the rule. It does
+   not give you C back. Use evidence that survives the restore, such as a durable
+   log through a known commit or a confirmed covering checkpoint. A readable file,
+   the last outgoing change and a reply from an arbitrary peer give no such guarantee.
+5. If you cannot establish continuity, stop that writer. Report the gap. For a
+   separate writer, allocate a fresh id and recover as much as possible. A fresh id
+   prevents reuse of the old numbers. It cannot replace missing work.
+
+For example, one site increments by 5 and sends to a second site. Reopening
+the second site on its empty backup loses a receipt. It shows 0 while the
+first shows 5. Replaying the message before reopening repairs it. Reopening
+the first site empty under its old id and adding 2 instead gives 5 after
+merging with the second site. Both increments succeeded and the total should
+be 7. Sending before saving and crashing in between leaves the same stale disk.
+
+These are [proofs about histories](verification.md#histories). The library
+does no disk or network IO. The caller must supply the commit boundaries.
 
 ## What we do not promise
 

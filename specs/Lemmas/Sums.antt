@@ -1,0 +1,134 @@
+-- Sum over the log, not the packets or the stored entries. Each event
+-- contributes once if its cumulative total has reached this device.
+from Prim.Native.Nat use max, ℕ, ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, nat_total
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq, nat_cmp
+from Rattle.rejoin.specs.Counts use Counts, count_of, joined, or_zero, share_of, stored, total, valid
+from Rattle.rejoin.specs.History use Copy, Run, World
+from Rattle.rejoin.specs.Lemmas.Convergence use reached-valid
+from Rattle.rejoin.specs.Lemmas.CounterHistory use Edit, SignedEdit, counter-history, maximum, signed-history, start, up, down
+from Rattle.rejoin.specs.Lemmas.Counts use
+    count-stored, find, laws, share-brings, share-valid, stored-valid, total-stored
+from Rattle.rejoin.specs.Lemmas.Entries use none-above
+from Rattle.rejoin.specs.Lemmas.History use Log, issued, safe
+use Rattle.rejoin.specs.Lemmas.PnCounter as pn
+from Rattle.rejoin.specs.Lemmas.Totals use gain, highest, threshold, through
+use Rattle.rejoin.specs.PnCounter as signed
+from Rattle.rejoin.specs.Semilattice use Among
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from native.Bool use leb
+from native.Decide use ℕ_discrete
+from std.Bool use cond, false
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Zero and a missing entry can have different bytes but the same total.
+no-gain : (x y : Counts) → valid x → valid y
+    → ((k : ℕ) → count_of k y ≤ count_of k x) → total (joined x y) ≡ total x
+no-gain _ [] _ _ _ = refl
+no-gain x ((i, n) ∷ rest) vx vy below =
+    let here : count_of i ((i, n) ∷ rest) ≡ n = rw (equals_itself nat_total i) refl in
+    let m = max (count_of i x) n in
+    let after = stored i m x in
+    let same : m ≡ count_of i x + 0 = omega only (here, below i) in
+    let unchanged = ap (λ it. total (stored i it x)) same ∙ total-stored i 0 x in
+    let tail = no-gain after rest (stored-valid i m x vx) vy.1 λ k.
+          let above = maximum k x [ (i, n) ] vx (tt, tt) in
+          omega only (above, below k, smaller k (nat_cmp k i) refl) in
+    omega only (tail, unchanged)
+  where
+    smaller : (k : ℕ) (place : Ordering) → nat_cmp k i ≡ place
+        → count_of k rest ≤ count_of k ((i, n) ∷ rest)
+    smaller k Less eq = rw (eq, none-above nat_total k i rest (inl eq) vy.0) omega
+    smaller k Equal eq = rw (eq, none-above nat_total k i rest (inr eq) vy.0) omega
+    smaller k Greater eq = rw eq omega
+
+equal-sum : (x y : Counts) → valid x → valid y
+    → ((k : ℕ) → count_of k x ≡ count_of k y) → total x ≡ total y
+equal-sum x y vx vy same =
+    sym (no-gain x y vx vy λ k. omega only (same k)) ∙ ap total (laws.commutes x y vx vy)
+    ∙ no-gain y x vy vx λ k. omega only (same k)
+
+mod _ {A : Type 0} (component : A → Counts) (seen : List A) where
+  abbrev read : ℕ → A → ℕ
+  read k x = count_of k (component x)
+
+  abbrev credit : ℕ → ℕ × A × A → ℕ
+  credit k e = cond (leb (read k e.2) (highest (read k) seen)) (gain (read k) e) 0
+
+  abbrev pub credited : Log {A = A} → ℕ
+  credited [] = 0
+  credited (e ∷ log) = credit e.0 e + credited log
+
+  abbrev OnlyWriter : Log {A = A} → Type 0
+  OnlyWriter log = (e : ℕ × A × A) → Among e log → (k : ℕ) → k ≢ e.0 → read k e.2 ≡ 0
+
+  -- A second accounting by writer, to compare with the counter.
+  group : (log : Log {A = A}) → OnlyWriter log
+      → (c : Counts) × valid c × (total c ≡ credited log)
+        × ((k : ℕ) → count_of k c ≡ through (read k) (highest (read k) seen) log)
+  group [] _ = ([], tt, refl, λ _. refl)
+  group (e ∷ log) own =
+      let (c, vc, value, each) = group log (λ f is. own f (inr is)) in
+      let by = credit e.0 e in
+      let n = count_of e.0 c + by in
+      let next = stored e.0 n c in
+      (next, stored-valid e.0 n c vc, omega only (value, total-stored e.0 by c),
+       λ k. account c vc each k (ℕ_discrete k e.0))
+    where
+      account : (c : Counts) → valid c
+          → ((k : ℕ) → count_of k c ≡ through (read k) (highest (read k) seen) log)
+          → (k : ℕ) → Dec (k ≡ e.0)
+          → count_of k (stored e.0 (count_of e.0 c + credit e.0 e) c)
+            ≡ through (read k) (highest (read k) seen) (e ∷ log)
+      account c vc each k (yes eq) = rw eq
+        (omega only (each e.0, count-stored e.0 (count_of e.0 c + credit e.0 e) c vc))
+      account c vc each k (no away) =
+          let n = count_of e.0 c + credit e.0 e in
+          let apart : is_eq (nat_cmp k e.0) ≡ false = grind only away in
+          let same = ap or_zero (lookup-inserted nat_total e.0 n k c vc)
+                ∙ ap (λ b. or_zero (cond b (some n) (find k c))) apart in
+          grind only (same, each k, own e (inl refl) k away)
+
+  total-log : (xs : Counts) → valid xs → (log : Log {A = A}) → OnlyWriter log
+      → ((k : ℕ) → through (read k) (highest (read k) seen) log ≡ count_of k xs)
+      → total xs ≡ credited log
+  total-log xs vx log own each =
+      let (c, vc, is, grouped) = group log own in
+      equal-sum xs c vx vc (λ k. sym (grouped k ∙ each k)) ∙ is
+
+away-zero : (k i : ℕ) (new : Counts) → k ≢ i → count_of k (share_of i new) ≡ 0
+away-zero k i new away =
+    sym (ap (count_of k) (laws.commutes [] (share_of i new) tt (share-valid i new)))
+    ∙ (share-brings i new [] tt).1 k away
+
+pub value : {w : World Counts} → Run valid joined Edit [] w → (j : ℕ)
+    → total (w.disk j).state ≡ credited (λ x. x) (w.disk j).seen w.made
+value {w} run j =
+    let reached = ((safe laws tt run).local j).reached in
+    total-log (λ x. x) (w.disk j).seen _ (reached-valid laws reached) w.made
+      (λ e is k away. let edit = (issued laws tt run e is).1 in
+        ap (count_of k) edit.3 ∙ away-zero k e.0 edit.1 away)
+      λ k. ap (λ n. through (count_of k) n w.made) (threshold (count_of k) laws (maximum k) reached)
+        ∙ (counter-history run k j).0.1
+
+pub signed-value : {w : World signed.State} → Run signed.valid signed.joined SignedEdit start w → (j : ℕ)
+    → (total (w.disk j).state.added ≡ credited (λ x. x.added) (w.disk j).seen w.made)
+      × (total (w.disk j).state.taken ≡ credited (λ x. x.taken) (w.disk j).seen w.made)
+signed-value {w} run j =
+    let reached = ((safe pn.laws (tt, tt) run).local j).reached in
+    let good = reached-valid pn.laws reached in
+    (total-log (λ (x : signed.State). x.added) (w.disk j).seen _ good.0 w.made
+       (λ e is k away. let edit = (issued pn.laws (tt, tt) run e is).1 in
+         ap (up k) edit.2 ∙ away-zero k e.0 edit.1.added away)
+       λ k. ap (λ n. through (up k) n w.made)
+         (threshold (up k) pn.laws (λ x y vx vy. maximum k x.added y.added vx.0 vy.0) reached)
+         ∙ (signed-history run k j).0.0.1,
+     total-log (λ (x : signed.State). x.taken) (w.disk j).seen _ good.1 w.made
+       (λ e is k away. let edit = (issued pn.laws (tt, tt) run e is).1 in
+         ap (down k) edit.2 ∙ away-zero k e.0 edit.1.taken away)
+       λ k. ap (λ n. through (down k) n w.made)
+         (threshold (down k) pn.laws (λ x y vx vy. maximum k x.taken y.taken vx.1 vy.1) reached)
+         ∙ (signed-history run k j).1.0.1)

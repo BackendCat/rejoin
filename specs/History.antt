@@ -1,0 +1,91 @@
+-- The state on disk at commit boundaries. Only 'state' is a library
+-- value. The lists are ghost history, never a required on-disk format.
+from Prim.Native.Nat use ℕ
+from Rattle.rejoin.specs.Semilattice use Among
+from native.Decide use ℕ_discrete
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+pub record Copy (A : Type 0) : Type 0 where
+  pub state : A
+  pub seen : List A
+
+pub record World (A : Type 0) : Type 0 where
+  pub disk : ℕ → Copy A
+  pub sent : List (Copy A)
+  -- Writer, actual prior state, and contribution. One entry per commit.
+  pub made : List (ℕ × A × A)
+
+mod _ {A : Type 0} where
+  abbrev pub single : A → Copy A
+  single x = record { state = x; seen = [ x ] }
+
+  abbrev pub initial : A → World A
+  initial base = record { disk = λ _. single base; sent = []; made = [] }
+
+  abbrev pub put : (ℕ → Copy A) → ℕ → Copy A → ℕ → Copy A
+  put disk i copy j = elim (ℕ_discrete i j) [ yes _ ↦ copy | no _ ↦ disk j ]
+
+  abbrev pub publish : World A → Copy A → World A
+  publish w p = record w { sent = p ∷ w.sent }
+
+  abbrev pub combined : (A → A → A) → Copy A → Copy A → Copy A
+  combined join x y = record { state = join x.state y.state; seen = x.seen ++ y.seen }
+
+  -- A checkpoint, a retained contribution, or a batch of either.
+  pub data Batch (join : A → A → A) (here : Copy A) : Copy A → Type 0 where
+    whole : Batch join here here
+    part : (x : A) → Among x here.seen → Batch join here (single x)
+    pair : {x y : Copy A} → Batch join here x → Batch join here y → Batch join here (combined join x y)
+
+  -- Recovery can collect packets from different peers before resuming.
+  pub data Replay (join : A → A → A) (sent : List (Copy A)) : Copy A → Type 0 where
+    packet : {p : Copy A} → Among p sent → Replay join sent p
+    collect : {p q : Copy A} → Replay join sent p → Replay join sent q → Replay join sent (combined join p q)
+
+  abbrev pub commit : (A → A → A) → World A → ℕ → A → World A
+  commit join w i d = record w {
+    disk = put w.disk i (combined join (w.disk i) (single d));
+    made = (i, (w.disk i).state, d) ∷ w.made;
+  }
+
+  -- Reading the backup, then replaying p. Ghost receipts belong to the
+  -- device, so a rollback cannot erase an obligation by erasing the log.
+  abbrev pub receive : (A → A → A) → World A → ℕ → A → Copy A → World A
+  receive join w i backup p = record w {
+    disk = put w.disk i (record { state = join backup p.state; seen = (w.disk i).seen ++ p.seen });
+  }
+
+  abbrev pub reboot : World A → ℕ → A → World A
+  reboot w i backup = record w {
+    disk = put w.disk i (record { state = backup; seen = (w.disk i).seen });
+  }
+
+-- edit i old d describes the operation at the origin. Its result is
+-- join old d. For an inflationary whole-state update d is the new state.
+-- Only committed work is published. An interrupted private computation
+-- has no step. A normal delivery uses the current disk as its backup.
+mod _ {A : Type 0} (valid : A → Type 0) (join : A → A → A) (edit : ℕ → A → A → Type 0) where
+  pub data Step : World A → World A → Type 0 where
+    change : {w : World A} (i : ℕ) (d : A)
+        → edit i (w.disk i).state d → valid d
+        → Step w (commit join w i d)
+    send : {w : World A} (i : ℕ) (p : Copy A)
+        → Batch join (w.disk i) p
+        → Step w (publish w p)
+    deliver : {w : World A} (i : ℕ) (backup : A) (p : Copy A)
+        → Replay join w.sent p
+        → valid backup → join backup (w.disk i).state ≡ (w.disk i).state
+        → join (w.disk i).state (join backup p.state) ≡ join backup p.state
+        → Step w (receive join w i backup p)
+    restart : {w : World A} (i : ℕ) (backup : A)
+        → valid backup → join backup (w.disk i).state ≡ (w.disk i).state
+        → join (w.disk i).state backup ≡ backup
+        → Step w (reboot w i backup)
+
+  pub data Steps : World A → World A → Type 0 where
+    stop : {w : World A} → Steps w w
+    more : {u v w : World A} → Steps u v → Step v w → Steps u w
+
+  abbrev pub Run : A → World A → Type 0
+  Run base w = Steps (initial base) w

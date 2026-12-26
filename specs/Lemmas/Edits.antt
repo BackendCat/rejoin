@@ -1,0 +1,73 @@
+-- The successful outcomes of the six APIs give valid contributions.
+-- In each case History.change commits exactly the returned new state.
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering
+use Rattle.rejoin.specs.Counts as counts
+from Rattle.rejoin.specs.Lemmas.CounterHistory use Edit, SignedEdit
+from Rattle.rejoin.specs.Lemmas.Counts use share-suffices, share-valid
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact
+from Rattle.rejoin.specs.Lemmas.OrSet use added-at-most, removed-at-most
+from Rattle.rejoin.specs.Lemmas.PnCounter use decrement-suffices, increment-suffices
+from Rattle.rejoin.specs.Lemmas.Register use write-at-most
+use Rattle.rejoin.specs.Lemmas.SetHistory as sets
+use Rattle.rejoin.specs.List as list
+use Rattle.rejoin.specs.LwwMap as map
+use Rattle.rejoin.specs.OrSet as set
+use Rattle.rejoin.specs.PnCounter as pn
+use Rattle.rejoin.specs.Register as reg
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub counter : (i : ℕ) (old d : counts.Counts) → counts.valid old → (e : Edit i old d)
+    → counts.valid d × (counts.joined old d ≡ e.1)
+counter i old d vo e =
+    (subst counts.valid (sym e.3) (share-valid i e.1),
+     ap (counts.joined old) e.3 ∙ share-suffices i e.0 old e.1 e.2 vo)
+
+pub signed : (i : ℕ) (old d : pn.State) → pn.valid old → (e : SignedEdit i old d)
+    → pn.valid d × (pn.joined old d ≡ e.1)
+signed i old d vo e =
+    (subst pn.valid (sym e.2) (share-valid i e.1.added, share-valid i e.1.taken),
+     ap (pn.joined old) e.2 ∙ elim e.3 [
+        inl up ↦ increment-suffices i e.0 old e.1 up.0 up.1 vo
+        | inr down ↦ decrement-suffices i e.0 old e.1 down.0 down.1 vo ])
+
+pub membership : {T : Type 0} {cmp : T → T → Ordering} → IsTotalOrder cmp → IsExact cmp
+    → (i : ℕ) (old d : set.State T) → set.IsValid cmp old → sets.Edit cmp i old d
+    → set.IsValid cmp d × (set.joined cmp old d ≡ d)
+membership order exact i old d vo (inl (v, same)) = rw same (added-at-most order exact i v old vo)
+membership order exact i old d vo (inr (v, same)) = rw same (removed-at-most order exact v old vo)
+
+abbrev pub Write : {T : Type 0} → ℕ → Option (reg.Written T) → Option (reg.Written T) → Type 0
+Write {T} i old d = (v : T) × (now : ℕ) × (d ≡ some (reg.next i v now old))
+
+pub register : {T : Type 0} (cmp : T → T → Ordering) (i : ℕ) (old d : Option (reg.Written T))
+    → Write i old d → reg.valid d × (reg.joined cmp old d ≡ d)
+register cmp i old d (v, now, same) = (tt, rw same (write-at-most cmp i v now old))
+
+mod _ {K V : Type 0} (kc : K → K → Ordering) (vc : V → V → Ordering) where
+  abbrev pub MapEdit : ℕ → map.State K V → map.State K V → Type 0
+  MapEdit i old d = (new : map.State K V) × (key : K) × (v : Option V) × (now : ℕ)
+      × map.Writes kc vc key v i now old d new
+
+  pub key-write : (i : ℕ) (old d : map.State K V) → (e : MapEdit i old d)
+      → map.valid kc d × (map.joined kc vc old d ≡ e.0)
+  key-write i old d e = (subst (map.valid kc) (sym e.4.is) (tt, tt), e.4.merges)
+
+mod _ {T : Type 0} (cmp : T → T → Ordering) where
+  pub data Operation (i : ℕ) (old d new : list.State T) : Type 0 where
+    insert : (k : ℕ) (v : T) → list.Inserts cmp i k v old d new → Operation i old d new
+    assign : (k : ℕ) (v : T) → list.Sets cmp i k v old d new → Operation i old d new
+    move : (a b : ℕ) → list.Moves cmp i a b old d new → Operation i old d new
+    remove : (k : ℕ) → list.Removes cmp k old d new → Operation i old d new
+
+  abbrev pub ListEdit : ℕ → list.State T → list.State T → Type 0
+  ListEdit i old d = (new : list.State T) × Operation i old d new
+
+  pub item-edit : (i : ℕ) (old d : list.State T) → (e : ListEdit i old d)
+      → list.IsValid d × (list.joined cmp old d ≡ e.0)
+  item-edit _ _ _ (_, insert _ _ op) = (op.edits.is_valid, op.edits.merges)
+  item-edit _ _ _ (_, assign _ _ op) = (op.edits.is_valid, op.edits.merges)
+  item-edit _ _ _ (_, move _ _ op) = (op.edits.is_valid, op.edits.merges)
+  item-edit _ _ _ (_, remove _ op) = (op.edits.is_valid, op.edits.merges)

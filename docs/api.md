@@ -181,7 +181,11 @@ A change and a whole state have the same type and go through the same two calls,
 - If `from_bytes` gives `None` for a message, nothing of it was taken. Tell the sender, or at least don't say that it arrived, so that it is sent again.
 - No part of the bytes says which site wrote them, though its id can be in them many times. Nor do they list who wrote: an id can be missing there though its site has written. Keep the id beside the file, and never choose a new one by
   looking at which are absent.
-- To replace a file, write a new one, sync it, rename it and sync the folder, as [`examples/settings`](../examples/settings/src/main.rt) does. A file cut short is refused whole.
+- Follow the [commit and recovery rule](guarantees.md#commit-and-recovery). Replay enough genuine messages to cover the last
+  commit before resuming from an older checkpoint. If you cannot establish this, retire that writer and report the gap.
+  A new id prevents reuse of numbers. It cannot recover lost receipts.
+- The [settings example](../examples/settings/src/main.rt) writes, syncs and renames a file. Check what makes replacement
+  durable on your system, including the directory entry. A valid file can still be stale.
 
 <!-- example: examples/restore/src/lib.rt 60-65 -->
 ```rattle

@@ -125,7 +125,7 @@ With `use rejoin::Stored`, every type has `to_bytes()` and `from_bytes(&[u8]) ->
 - **Save** the whole state, `site.state().to_bytes()`, after each edit and each merge. After a restart, a device goes on from it.
 - **Send** the change that an edit of a map or a list returns: a small state with that one edit. `change()` on the replica of a counter gives this site's own counts.
 
-Save first, then send. From [`examples/settings`](examples/settings/src/main.rt):
+Follow the [commit and recovery rule](docs/guarantees.md#commit-and-recovery). Save first, then send. From [`examples/settings`](examples/settings/src/main.rt):
 
 <!-- example: examples/settings/src/main.rt 100-106 -->
 ```rust
@@ -184,8 +184,10 @@ The build then proves that a function that merges both ways leaves equal states 
 The compiler proves the following in every proved build:
 
 - Sites that started alike and have seen the same updates hold equal states, whatever the order, the repeats and the route.
-- Two sites with different ids that count on from one state lose no increment.
-- An edit that returned `Ok` did what was asked for, and nothing else.
+- Merging commutes, associates and is idempotent.
+- Each committed edit and receipt stays covered through every later step under the [recovery rule](docs/guarantees.md#commit-and-recovery).
+- From empty, counters count each covered increment or decrement once. Displayed values in registers, maps, sets and lists have sources in actual edits.
+- After an `add` that returned `Ok`, a set holds that value and what it held before. After `remove`, it holds the rest.
 - If each site has its own id, an add that the removing site had not seen survives the merge. A state that it had already merged cannot bring the value back.
 - `from_bytes` gives back the state that `to_bytes` was given. It accepts nothing but the exact bytes of the state that it returns, and that state is valid to merge.
 - An item of a list is shown once, whoever moved it. One whose removal has arrived never comes back. The places that two sites give out in one gap don't mix, [if neither builds on what others put there](docs/api.md#lists).

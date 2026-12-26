@@ -85,9 +85,53 @@ the examples print, the AnTT check and the broken definitions: run `check/all.sh
 
 ## Histories
 
-Two facts about arbitrary whole histories are tested and not proved: that a counter's value is the sum of all increments it
-has seen, and that a set holds exactly the values with a seen add that no seen removal observed. Both are tested on every
-history of up to five steps with two sites and a few values (`check/src/history.antt`, in AnTT against a log of all updates).
+[`History.Run`](../specs/History.antt) starts every site at the same valid base.
+Sites have natural number ids. A run has any finite number of steps. Each prefix is
+itself a run. Each step commits one successful edit, publishes a batch, accepts
+sent data or recovers a site. Routes, omissions, delay and duplication are free.
+`online` admits any sent packet at any site. A cut can occur between any two steps.
+Private work discarded before commit and calls that fail without changing state
+need no step.
+
+An edit records the writer, the actual prior state and its contribution. Use
+[`Edits`](../specs/Lemmas/Edits.antt) with `CounterHistory.Edit`, `CounterHistory.SignedEdit`,
+`Write`, `MapEdit`, `SetHistory.Edit` or `ListEdit`. These lemmas show that the
+contribution is valid and merging it gives the API result. Registers and sets
+contribute the new state, maps and lists the returned change, counters the
+writer's cumulative share. Whole states travel too. A batch can combine retained
+contributions. Its history is the union of its inputs, with duplicates allowed.
+The lists of contributions, sends and edits are proof records. The caller does
+not have to store them.
+
+- [`History.safe`](../specs/Lemmas/History.antt) derives `Reached` and a source
+  for each contribution at every device and in every packet. `agree` and
+  `same-view` compare arbitrary sites in any two runs with the same base and
+  set of contributions, including local ones. Equality of views alone need not
+  mean equality of states.
+- `made-here`, `delivered` and `retained` show that after any continuation,
+  merging an earlier contribution again changes nothing. `least` bounds the
+  state by every valid upper bound on those inputs. `saved-before-send` shows
+  that even a batch is covered at publication.
+- From empty, [`Origins`](../specs/Lemmas/Origins.antt) traces each register or
+  map write and separately the value and place of a displayed list item to
+  actual edits. [`SetHistory.added-somewhere`](../specs/Lemmas/SetHistory.antt)
+  follows a value through states that carried it to an add.
+- From empty, [`Sums.value` and `signed-value`](../specs/Lemmas/Sums.antt)
+  give the total and the two totals whose difference is the signed value.
+  Sum over the edits once each. For each writer and direction, include a gain
+  if the resulting count is at most the largest received for that writer and
+  direction. `amount` identifies the gain with the argument to the call.
+  A single later count can cover many earlier increments.
+- `resume-iff` and `restart-iff` prove the [recovery rule](guarantees.md#commit-and-recovery)
+  at any cut, before assuming a legal restart. [`Rollback`](../specs/Lemmas/Rollback.antt)
+  checks both failures and the repair. The mutation in
+  `tests/refused/specs/history-rollback.patch` admits an uncovered restart
+  and breaks the induction in `advance`.
+
+The stronger set statement that precisely the seen adds unobserved by any seen
+removal determine membership is still tested against an independent log.
+`check/src/history.antt` checks short histories of sets and counters up to five
+steps with two sites and a few values.
 
 For lists, `gaps-do-not-mix` speaks of the places that two sites give out in one gap. That the merged list then shows two blocks is tested
 (`what_two_sites_write_into_one_gap_stays_together`, `what_two_sites_move_into_one_gap_stays_together`, and `one_gap` in `specs/Examples.antt`). The premises matter:
@@ -108,9 +152,9 @@ save it as the same bytes.
 
 ## Outside the proofs
 
-- The network: loss, corruption, authenticity. A hostile peer can send a valid state that covers every add and so
+- Authenticity and corruption. A hostile peer can send a valid state that covers every add and so
   empties everyone's set for good.
-- Delivery. Sites that never exchange states never agree.
+- Eventual delivery. The proof allows a packet to be lost forever.
 - Clocks. The laws of the register and the map hold for any times. A site with its clock an hour ahead wins over the
   writes of sites that have not seen its write, until their clocks pass it; a site that has seen it writes a later time at
   once: the later of its clock and one past the last write. At equal times the higher site id wins. A write with the largest time
