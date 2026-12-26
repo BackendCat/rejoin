@@ -1,7 +1,5 @@
-//! Only empty states can start without a file. Keep the changes
-//! returned by Replica private so they cannot pass for checkpoints.
-
-use std::marker::Model;
+//! The edits of a Replica, under the same names. Each one uses the document up and gives a whole file to save.
+//! The small change that a Replica returns stays inside, so it can't pass for a file.
 
 use crate::{Document, EditError, Element, GCounter, List, LwwMap, LwwRegister, OrSet, Pack, PnCounter, Replica, Save, Scope};
 
@@ -30,18 +28,6 @@ impl Document<GCounter> {
     }
 }
 
-#[derive(Drop)]
-pub enum Adjustment {
-    Add(u64),
-    Subtract(u64),
-}
-
-impl Model for Adjustment {
-    ghost Value = { specs.document.Adjustment };
-    ghost Add = { λ by. specs.document.Add by };
-    ghost Subtract = { λ by. specs.document.Subtract by };
-}
-
 impl Document<PnCounter> {
     /// Start empty at a new site with a fresh writer id.
     pub fn new(scope: Scope, fresh: u64) -> Save<PnCounter>
@@ -54,29 +40,34 @@ impl Document<PnCounter> {
     }
 
     /// On overflow you get the unchanged document back.
-    pub fn adjust(mut self, change: Adjustment) -> Result<Save<PnCounter>, Document<PnCounter>>
+    pub fn increment(mut self, by: u64) -> Result<Save<PnCounter>, Document<PnCounter>>
         ensures outcome {
-            let s = self.site.state in
             elim result [
                 | Ok it ↦ specs.document.Change specs.stored.pn_counter_fits specs.stored.pn_counter_bytes self it
-                    × (let new = it.1.site.state in elim change [
-                        | specs.document.Add by ↦ specs.counts.Increments self.site.id by s.added new.added
-                            × (new.taken ≡ s.taken)
-                        | specs.document.Subtract by ↦ specs.counts.Increments self.site.id by s.taken new.taken
-                            × (new.added ≡ s.added)
-                    ])
-                | Err old ↦ (old ≡ self) × elim change [
-                    | specs.document.Add by ↦ 2 ^ 64 ≤ specs.counts.count_of self.site.id s.added + by
-                    | specs.document.Subtract by ↦ 2 ^ 64 ≤ specs.counts.count_of self.site.id s.taken + by
-                ]
+                    × specs.counts.Increments self.site.id by self.site.state.added it.1.site.state.added
+                    × (it.1.site.state.taken ≡ self.site.state.taken)
+                | Err old ↦ (2 ^ 64 ≤ specs.counts.count_of self.site.id self.site.state.added + by) × (old ≡ self)
             ]
         }
     {
-        let result = match change {
-            Adjustment::Add(by) => self.site.increment(by),
-            Adjustment::Subtract(by) => self.site.decrement(by),
-        };
-        match result {
+        match self.site.increment(by) {
+            Ok(()) => Ok(self.stage()),
+            Err(_) => Err(self),
+        }
+    }
+
+    /// As `increment`. It overflows by what this writer took, not by the value.
+    pub fn decrement(mut self, by: u64) -> Result<Save<PnCounter>, Document<PnCounter>>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ specs.document.Change specs.stored.pn_counter_fits specs.stored.pn_counter_bytes self it
+                    × specs.counts.Increments self.site.id by self.site.state.taken it.1.site.state.taken
+                    × (it.1.site.state.added ≡ self.site.state.added)
+                | Err old ↦ (2 ^ 64 ≤ specs.counts.count_of self.site.id self.site.state.taken + by) × (old ≡ self)
+            ]
+        }
+    {
+        match self.site.decrement(by) {
             Ok(()) => Ok(self.stage()),
             Err(_) => Err(self),
         }
@@ -124,30 +115,34 @@ impl<T: Element + Pack + Drop> Document<OrSet<T>> {
         Document { scope, site: Replica::claim(fresh, OrSet::new()) }.stage()
     }
 
-    /// Add if present is true. Otherwise remove every add of this
-    /// value seen here. Only an add can overflow.
-    pub fn membership(mut self, value: T, present: bool) -> Result<Save<OrSet<T>>, Document<OrSet<T>>>
+    /// On overflow the value is dropped and you get the unchanged document back.
+    pub fn add(mut self, value: T) -> Result<Save<OrSet<T>>, Document<OrSet<T>>>
         ensures outcome {
             elim result [
                 | Ok it ↦ specs.document.Change (specs.stored.or_set_fits T-Ord.cmp T-Pack.fits)
                     (specs.stored.or_set_bytes T-Pack.bytes) self it
-                    × (it.1.site.state ≡ elim present [
-                        | true ↦ specs.or_set.added T-Ord.cmp self.site.id value self.site.state
-                        | false ↦ specs.or_set.removed T-Ord.cmp value self.site.state
-                    ])
-                | Err old ↦ (old ≡ self) × (present ≡ true)
-                    × (specs.counts.count_of self.site.id self.site.state.context ≡ 2 ^ 64 - 1)
+                    × (it.1.site.state ≡ specs.or_set.added T-Ord.cmp self.site.id value self.site.state)
+                | Err old ↦ (specs.counts.count_of self.site.id self.site.state.context ≡ 2 ^ 64 - 1) × (old ≡ self)
             ]
         }
     {
-        if present {
-            if let Err(_) = self.site.add(value) {
-                return Err(self);
-            }
-        } else {
-            self.site.remove(&value);
+        match self.site.add(value) {
+            Ok(()) => Ok(self.stage()),
+            Err(_) => Err(self),
         }
-        Ok(self.stage())
+    }
+
+    /// Removes every add of this value that was seen here. It can't fail. Look in `view()` first if you want to know
+    /// whether the value was there.
+    pub fn remove(mut self, value: &T) -> Save<OrSet<T>>
+        ensures change {
+            specs.document.Change (specs.stored.or_set_fits T-Ord.cmp T-Pack.fits)
+                (specs.stored.or_set_bytes T-Pack.bytes) self result
+        }
+        ensures removes { result.1.site.state ≡ specs.or_set.removed T-Ord.cmp value.now self.site.state }
+    {
+        self.site.remove(value);
+        self.stage()
     }
 }
 
@@ -162,46 +157,41 @@ impl<K: Element + Pack + Drop, V: Element + Pack + Drop> Document<LwwMap<K, V>> 
         Document { scope, site: Replica::claim(fresh, LwwMap::new()) }.stage()
     }
 
-    /// None removes the key. Use the agreed time unit. On overflow the
-    /// key and value are dropped and you get the unchanged document back.
-    pub fn update(mut self, key: K, value: Option<V>, now: u64) -> Result<Save<LwwMap<K, V>>, Document<LwwMap<K, V>>>
+    /// Use the time unit agreed for this schema. On overflow the key and value are dropped and you get the unchanged document back.
+    pub fn set(mut self, key: K, value: V, now: u64) -> Result<Save<LwwMap<K, V>>, Document<LwwMap<K, V>>>
         ensures outcome {
             elim result [
                 | Ok it ↦ specs.document.Change (specs.stored.lww_map_fits K-Ord.cmp K-Pack.fits V-Pack.fits)
                     (specs.stored.lww_map_bytes K-Pack.bytes V-Pack.bytes) self it
-                    × ((d : specs.lww_map.State K V) × specs.lww_map.Writes K-Ord.cmp V-Ord.cmp key value
+                    × ((d : specs.lww_map.State K V) × specs.lww_map.Writes K-Ord.cmp V-Ord.cmp key (Some value)
                         self.site.id now self.site.state d it.1.site.state)
                 | Err old ↦ specs.lww_map.IsLast K-Ord.cmp key self.site.state × (old ≡ self)
             ]
         }
     {
-        let result = match value {
-            Some(v) => self.site.set(key, v, now),
-            None => self.site.remove(key, now),
-        };
-        match result {
+        match self.site.set(key, value, now) {
             Ok(change) => Ok(self.stage()),
             Err(_) => Err(self),
         }
     }
-}
 
-/// Indices refer to the current view. Resolve a selected item again
-/// by id after receiving a packet.
-#[derive(Drop)]
-pub enum ListEdit<T> {
-    Insert(usize, T),
-    Set(usize, T),
-    Move(usize, usize),
-    Remove(usize),
-}
-
-impl<T> Model for ListEdit<T> {
-    ghost Value = { specs.document.ListEdit T };
-    ghost Insert = { λ k v. specs.document.Insert k v };
-    ghost Set = { λ k v. specs.document.Set k v };
-    ghost Move = { λ a b. specs.document.Move a b };
-    ghost Remove = { λ k. specs.document.Remove k };
+    /// A write like `set`, also of a key that was never set. The key then reads as absent.
+    pub fn remove(mut self, key: K, now: u64) -> Result<Save<LwwMap<K, V>>, Document<LwwMap<K, V>>>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ specs.document.Change (specs.stored.lww_map_fits K-Ord.cmp K-Pack.fits V-Pack.fits)
+                    (specs.stored.lww_map_bytes K-Pack.bytes V-Pack.bytes) self it
+                    × ((d : specs.lww_map.State K V) × specs.lww_map.Writes K-Ord.cmp V-Ord.cmp key None
+                        self.site.id now self.site.state d it.1.site.state)
+                | Err old ↦ specs.lww_map.IsLast K-Ord.cmp key self.site.state × (old ≡ self)
+            ]
+        }
+    {
+        match self.site.remove(key, now) {
+            Ok(change) => Ok(self.stage()),
+            Err(_) => Err(self),
+        }
+    }
 }
 
 impl<T: Element + Pack + Drop> Document<List<T>> {
@@ -215,24 +205,70 @@ impl<T: Element + Pack + Drop> Document<List<T>> {
         Document { scope, site: Replica::claim(fresh, List::new()) }.stage()
     }
 
-    /// A refused edit gives the unchanged document and the reason.
-    pub fn edit(mut self, op: ListEdit<T>) -> Result<Save<List<T>>, (Document<List<T>>, EditError)>
+    /// An index refers to the current `view()`. A refused edit gives the unchanged document and the reason.
+    pub fn insert(mut self, index: usize, value: T) -> Result<Save<List<T>>, (Document<List<T>>, EditError)>
         ensures outcome {
             elim result [
                 | Ok it ↦ specs.document.Change (specs.stored.list_state_fits T-Pack.fits)
                     (specs.stored.list_state_bytes T-Pack.bytes) self it
-                    × specs.document.Edits T-Ord.cmp self.site.id op self.site.state it.1.site.state
-                | Err pair ↦ (pair.0 ≡ self) × specs.document.Refused op self.site.state pair.1
+                    × ((d : specs.list.State T) × specs.list.Inserts T-Ord.cmp self.site.id index value self.site.state d it.1.site.state)
+                | Err it ↦ specs.list.Refused (length (specs.list.entries self.site.state) < index) self.site.state it.1 × (it.0 ≡ self)
             ]
         }
     {
-        let result = match op {
-            ListEdit::Insert(k, v) => self.site.insert(k, v),
-            ListEdit::Set(k, v) => self.site.set(k, v),
-            ListEdit::Move(a, b) => self.site.move_to(a, b),
-            ListEdit::Remove(k) => self.site.remove(k),
-        };
-        match result {
+        match self.site.insert(index, value) {
+            Ok(change) => Ok(self.stage()),
+            Err(error) => Err((self, error)),
+        }
+    }
+
+    /// Gives the item at `index` another value.
+    pub fn set(mut self, index: usize, value: T) -> Result<Save<List<T>>, (Document<List<T>>, EditError)>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ specs.document.Change (specs.stored.list_state_fits T-Pack.fits)
+                    (specs.stored.list_state_bytes T-Pack.bytes) self it
+                    × ((d : specs.list.State T) × specs.list.Sets T-Ord.cmp self.site.id index value self.site.state d it.1.site.state)
+                | Err it ↦ specs.list.Refused (length (specs.list.entries self.site.state) ≤ index) self.site.state it.1 × (it.0 ≡ self)
+            ]
+        }
+    {
+        match self.site.set(index, value) {
+            Ok(change) => Ok(self.stage()),
+            Err(error) => Err((self, error)),
+        }
+    }
+
+    /// `to` is the index in the list that is left without the item.
+    pub fn move_to(mut self, from: usize, to: usize) -> Result<Save<List<T>>, (Document<List<T>>, EditError)>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ specs.document.Change (specs.stored.list_state_fits T-Pack.fits)
+                    (specs.stored.list_state_bytes T-Pack.bytes) self it
+                    × ((d : specs.list.State T) × specs.list.Moves T-Ord.cmp self.site.id from to self.site.state d it.1.site.state)
+                | Err it ↦ specs.list.Refused ((length (specs.list.entries self.site.state) ≤ from) ⊎ (length (specs.list.entries self.site.state) ≤ to)) self.site.state it.1
+                    × (from ≡ to → it.1 ≡ specs.list.OutOfRange) × (it.0 ≡ self)
+            ]
+        }
+    {
+        match self.site.move_to(from, to) {
+            Ok(change) => Ok(self.stage()),
+            Err(error) => Err((self, error)),
+        }
+    }
+
+    /// Removes the item for good. A second `remove(0)` removes the next item.
+    pub fn remove(mut self, index: usize) -> Result<Save<List<T>>, (Document<List<T>>, EditError)>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ specs.document.Change (specs.stored.list_state_fits T-Pack.fits)
+                    (specs.stored.list_state_bytes T-Pack.bytes) self it
+                    × ((d : specs.list.State T) × specs.list.Removes T-Ord.cmp index self.site.state d it.1.site.state)
+                | Err it ↦ (it.1 ≡ specs.list.OutOfRange) × (length (specs.list.entries self.site.state) ≤ index) × (it.0 ≡ self)
+            ]
+        }
+    {
+        match self.site.remove(index) {
             Ok(change) => Ok(self.stage()),
             Err(error) => Err((self, error)),
         }

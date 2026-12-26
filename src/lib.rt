@@ -19,7 +19,7 @@ mod stored;
 mod tests;
 
 pub use counter::{GCounter, PnCounter};
-pub use document::{Adjustment, Document, ListEdit, Pending, Recovery, Save, Scope};
+pub use document::{Document, Pending, Recovery, Save, Scope};
 pub use list::{EditError, Item, List};
 pub use lww_map::LwwMap;
 pub use merge::{Element, Merge};

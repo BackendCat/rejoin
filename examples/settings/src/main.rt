@@ -97,9 +97,14 @@ impl Device {
     }
 
     #[unconfined]
-    fn update(self, key: &str, value: Option<&str>, now: u64) -> Result<Device, Trouble> {
-        let value = value.map(|v| String::from(v));
-        let Ok(pair) = self.doc.update(String::from(key), value, now) else { return Err(Trouble::NoLaterTime) };
+    fn set(self, key: &str, value: &str, now: u64) -> Result<Device, Trouble> {
+        let Ok(pair) = self.doc.set(String::from(key), String::from(value), now) else { return Err(Trouble::NoLaterTime) };
+        self.store.save(pair)
+    }
+
+    #[unconfined]
+    fn remove(self, key: &str, now: u64) -> Result<Device, Trouble> {
+        let Ok(pair) = self.doc.remove(String::from(key), now) else { return Err(Trouble::NoLaterTime) };
         self.store.save(pair)
     }
 
@@ -132,18 +137,18 @@ impl Device {
 #[unconfined]
 fn share_settings(folder: &str) -> Result<(), Trouble> {
     let phone = Device::create(folder, "phone")?
-        .update("beta", Some("on"), 100)?
-        .update("font", Some("small"), 100)?
-        .update("theme", Some("light"), 100)?;
+        .set("beta", "on", 100)?
+        .set("font", "small", 100)?
+        .set("theme", "light", 100)?;
 
     println!("the laptop is new, so it gets the phone's whole state:");
     let laptop = Device::create(folder, "laptop")?.receive(&phone.doc.packet())?;
     fs::write(format!("{folder}/backup"), fs::read(format!("{folder}/laptop"))?)?;
-    drop(laptop.update("font", Some("large"), 150)?);
+    drop(laptop.set("font", "large", 150)?);
 
-    let phone = phone.update("theme", Some("dark"), 160)?;
+    let phone = phone.set("theme", "dark", 160)?;
     let dark = phone.doc.packet();
-    let phone = phone.update("beta", None, 170)?;
+    let phone = phone.remove("beta", 170)?;
 
     println!("the laptop is back from its file, and hears changes late, twice and in the wrong order:");
     let laptop = Device::laptop(folder, Recovery::Latest)?
@@ -166,7 +171,7 @@ fn share_settings(folder: &str) -> Result<(), Trouble> {
     let laptop = Device::laptop(folder, Recovery::Covering(&phone.doc.packet()))?;
     laptop.print_all();
     println!("the phone hears what the laptop writes next:");
-    let laptop = laptop.update("theme", Some("light"), 200)?;
+    let laptop = laptop.set("theme", "light", 200)?;
     phone.receive(&laptop.doc.packet())?;
     Ok(())
 }

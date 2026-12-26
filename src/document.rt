@@ -2,8 +2,6 @@
 
 mod edits;
 
-pub use edits::{Adjustment, ListEdit};
-
 use std::marker::Model;
 use std::vec::Vec;
 

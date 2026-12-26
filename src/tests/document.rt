@@ -6,7 +6,7 @@ use std::vec::Vec;
 
 use super::values;
 use crate::{
-    Adjustment, Document, Dot, EditError, Entry, GCounter, List, ListEdit, LwwMap, LwwRegister, OrSet, PnCounter,
+    Document, Dot, EditError, Entry, GCounter, List, LwwMap, LwwRegister, OrSet, PnCounter,
     Recovery, Save, Scope, Stored,
 };
 
@@ -35,7 +35,7 @@ fn page(scope: Scope, id: u64, text: &str) -> Page {
     let mut doc = Page::new(scope, id).1.saved();
     for value in text.chars() {
         let end = doc.view().len();
-        doc = saved(doc.edit(ListEdit::Insert(end, value)));
+        doc = saved(doc.insert(end, value));
     }
     doc
 }
@@ -65,7 +65,7 @@ fn agreement_does_not_retire_old_messages() {
     let insert = a.packet();
     let id = a.view().id_at(0).unwrap();
     let b = saved(page(NOTES, 8, "").receive(&insert));
-    let a = saved(a.edit(ListEdit::Remove(0)));
+    let a = saved(a.remove(0));
     let delete = a.packet();
     let b = saved(b.receive(&delete));
     assert!(a.view() == b.view() && a.view().len() == 0);
@@ -75,7 +75,7 @@ fn agreement_does_not_retire_old_messages() {
     assert!(rebuilt.view().id_at(0) == Some(id));
     assert!(values(refused(rebuilt, &delete).view()) == "b");
     assert!(refused(page(NEXT, 11, ""), &insert).view().len() == 0);
-    let kept = saved(a.edit(ListEdit::Insert(0, 'b')));
+    let kept = saved(a.insert(0, 'b'));
     let kept = saved(saved(kept.receive(&delete)).receive(&insert));
     assert!(values(kept.view()) == "b");
 
@@ -92,9 +92,9 @@ fn agreement_does_not_retire_old_messages() {
 fn both_removals_travel_even_when_the_clock_stands_still() {
     let a = page(NOTES, 1, "ab");
     let b = saved(page(NOTES, 2, "").receive(&a.packet()));
-    let a = saved(a.edit(ListEdit::Remove(0)));
+    let a = saved(a.remove(0));
     let first = a.packet();
-    let a = saved(a.edit(ListEdit::Remove(0)));
+    let a = saved(a.remove(0));
     assert!(a.view().newest() == b.view().newest());
     let b = saved(b.receive(&a.packet()));
     assert!(b.view().len() == 0 && saved(b.receive(&first)).view() == a.view());
@@ -102,9 +102,9 @@ fn both_removals_travel_even_when_the_clock_stands_still() {
 
 #[test]
 fn save_even_an_invisible_receive() {
-    let a = saved(Map::new(NOTES, 1).1.saved().update(1, Some(8), 10));
+    let a = saved(Map::new(NOTES, 1).1.saved().set(1, 8, 10));
     let late = a.packet();
-    let a = saved(a.update(1, None, 11));
+    let a = saved(a.remove(1, 11));
     let (backup, b) = Map::new(NOTES, 2);
     let b = b.saved();
     assert!(b.view().changed_by(a.view()).is_empty());
@@ -121,10 +121,10 @@ fn save_even_an_invisible_receive() {
 
 #[test]
 fn a_last_packet_is_whole_but_cannot_be_a_file() {
-    let a = saved(Map::new(NOTES, 1).1.saved().update(1, Some(8), 10));
+    let a = saved(Map::new(NOTES, 1).1.saved().set(1, 8, 10));
     let old = a.packet();
-    let a = saved(a.update(1, None, 11));
-    let Ok((file, pending)) = a.update(2, Some(9), 12) else { panic!() };
+    let a = saved(a.remove(1, 11));
+    let Ok((file, pending)) = a.set(2, 9, 12) else { panic!() };
     let last = pending.saved().packet();
     assert!(Map::open(NOTES, 2, &last, Recovery::Latest).is_none());
     let b = Map::open(NOTES, 2, &file, Recovery::Latest).unwrap().1.saved();
@@ -139,7 +139,7 @@ fn refusal_and_an_unknown_save_need_different_retries() {
     let (before, peer) = Page::new(NOTES, 2);
     let a = page(NOTES, 1, "ab");
     let Ok((before_edit, peer)) = peer.saved().receive(&a.packet()) else { panic!() };
-    let a = saved(a.edit(ListEdit::Remove(0)));
+    let a = saved(a.remove(0));
     let packet = a.packet();
     let peer = refused(peer.saved(), &packet[..packet.len() - 1]);
     let Ok((after, pending)) = peer.receive(&packet) else { panic!() };
@@ -148,7 +148,7 @@ fn refusal_and_an_unknown_save_need_different_retries() {
         let reopened = Page::open(NOTES, id, &disk, Recovery::Latest).unwrap().1.saved();
         let b = saved(saved(reopened.receive(&packet)).receive(&packet));
         assert!(values(b.view()) == "b");
-        assert!(saved(b.edit(ListEdit::Remove(0))).view().len() == 0);
+        assert!(saved(b.remove(0)).view().len() == 0);
     }
     assert!(Page::open(NOTES, 5, &before, Recovery::Covering(&packet[..4])).is_none());
 }
@@ -158,25 +158,25 @@ fn resolve_a_selection_again_after_a_merge() {
     let a = page(NOTES, 1, "ab");
     let selected = a.view().id_at(0).unwrap();
     let b = saved(page(NOTES, 2, "").receive(&a.packet()));
-    let b = saved(b.edit(ListEdit::Insert(0, 'x')));
+    let b = saved(b.insert(0, 'x'));
     let a = saved(a.receive(&b.packet()));
     let at = a.view().index_of(selected).unwrap();
     assert!(at != 0);
-    let a = saved(a.edit(ListEdit::Remove(at)));
+    let a = saved(a.remove(at));
     assert!(values(a.view()) == "xb" && a.view().index_of(selected).is_none());
 }
 
 #[test]
 fn clock_policy_and_intent_still_belong_to_the_program() {
-    let a = saved(Map::new(NOTES, 1).1.saved().update(1, Some(8), 1000000));
-    let b = saved(Map::new(NOTES, 2).1.saved().update(1, Some(9), 200));
+    let a = saved(Map::new(NOTES, 1).1.saved().set(1, 8, 1000000));
+    let b = saved(Map::new(NOTES, 2).1.saved().set(1, 9, 200));
     let b = saved(b.receive(&a.packet()));
     assert!(b.view().get(&1) == Some(&8));
-    let b = saved(b.update(1, Some(8), 1));
+    let b = saved(b.set(1, 8, 1));
     assert!(b.view().newest_time() == Some(1000001));
     assert!(a.view().changed_by(b.view()).is_empty());
     // Writing the default on a new device can replace the human choice.
-    let c = saved(Map::new(NOTES, 3).1.saved().update(1, Some(0), 1000002));
+    let c = saved(Map::new(NOTES, 3).1.saved().set(1, 0, 1000002));
     assert!(saved(b.receive(&c.packet())).view().get(&1) == Some(&0));
 }
 
@@ -185,8 +185,8 @@ fn even_an_empty_page_can_exceed_the_repair_budget() {
     let mut a = page(NOTES, 1, "");
     let limit = a.packet().len() + 34;
     for i in 0..2 {
-        a = saved(a.edit(ListEdit::Insert(0, 'a')));
-        a = saved(a.edit(ListEdit::Remove(0)));
+        a = saved(a.insert(0, 'a'));
+        a = saved(a.remove(0));
         assert!(a.view().len() == 0 && (a.packet().len() <= limit) == (i == 0));
         let b = saved(page(NOTES, 2 + i, "").receive(&a.packet()));
         assert!(b.view() == a.view());
@@ -196,8 +196,8 @@ fn even_an_empty_page_can_exceed_the_repair_budget() {
 #[test]
 fn another_document_generation_or_schema_changes_nothing() {
     for scope in [OTHER, NEXT, SIGNED] {
-        let Ok((here, a)) = Map::new(NOTES, 1).1.saved().update(1, Some(8), 10) else { panic!() };
-        let Ok((there, b)) = Map::new(scope, 2).1.saved().update(1, Some(9), 11) else { panic!() };
+        let Ok((here, a)) = Map::new(NOTES, 1).1.saved().set(1, 8, 10) else { panic!() };
+        let Ok((there, b)) = Map::new(scope, 2).1.saved().set(1, 9, 11) else { panic!() };
         let packet = b.saved().packet();
         assert!(Map::open(NOTES, 3, &there, Recovery::Latest).is_none());
         assert!(Map::open(NOTES, 3, &here, Recovery::Covering(&packet)).is_none());
@@ -208,8 +208,8 @@ fn another_document_generation_or_schema_changes_nothing() {
 
 #[test]
 fn the_file_alone_remembers_unsent_edits() {
-    let Ok((archive, a)) = page(NOTES, 1, "").edit(ListEdit::Insert(0, 'a')) else { panic!() };
-    let Ok((disk, pending)) = a.saved().edit(ListEdit::Insert(1, 'b')) else { panic!() };
+    let Ok((archive, a)) = page(NOTES, 1, "").insert(0, 'a') else { panic!() };
+    let Ok((disk, pending)) = a.saved().insert(1, 'b') else { panic!() };
     drop(pending.saved());
     let a = Page::open(NOTES, 2, &disk, Recovery::Latest).unwrap().1.saved();
     assert!(values(a.view()) == "ab");
@@ -221,7 +221,7 @@ fn the_file_alone_remembers_unsent_edits() {
 #[test]
 fn the_schema_distinguishes_unsigned_from_signed() {
     let a = Document::<LwwMap<u8, u64>>::new(NOTES, 1).1.saved();
-    let a = saved(a.update(1, Some(u64::MAX), 10));
+    let a = saved(a.set(1, u64::MAX, 10));
     let signed = Document::<LwwMap<u8, i64>>::new(SIGNED, 2).1.saved();
     assert!(refused(signed, &a.packet()).view().get(&1).is_none());
     // Lying about the schema still reads the bits as -1.
@@ -233,15 +233,15 @@ fn the_schema_distinguishes_unsigned_from_signed() {
 fn shared_ids_still_lose_adds() {
     let (file, a) = Set::new(NOTES, 1);
     assert!(Set::open(NOTES, 1, &file, Recovery::Latest).is_none());
-    let a = saved(a.saved().membership(7, true));
+    let a = saved(a.saved().add(7));
     let b = Set::open(NOTES, 2, &file, Recovery::Latest).unwrap().1.saved();
-    let b = saved(b.membership(8, true));
+    let b = saved(b.add(8));
     let together = saved(b.receive(&a.packet()));
     assert!(together.view().contains(&7) && together.view().contains(&8));
-    assert!(!saved(together.membership(7, false)).view().contains(&7));
+    assert!(!together.remove(&7).1.saved().view().contains(&7));
 
     // Two independent starts can still be given the same id.
-    let fork = saved(Set::new(NOTES, 1).1.saved().membership(8, true));
+    let fork = saved(Set::new(NOTES, 1).1.saved().add(8));
     let lost = saved(a.receive(&fork.packet()));
     assert!(!lost.view().contains(&7) && !lost.view().contains(&8));
 }
@@ -257,9 +257,9 @@ fn forged(a: &Set, state: &OrSet<u8>) -> Vec<u8> {
 
 #[test]
 fn two_valid_parts_can_still_invent_a_removal() {
-    let a = saved(Set::new(NOTES, 1).1.saved().membership(1, true));
+    let a = saved(Set::new(NOTES, 1).1.saved().add(1));
     let stale = a.view().entries().clone();
-    let a = saved(a.membership(2, true));
+    let a = saved(a.add(2));
     let mixed = OrSet::from_parts(stale, a.view().context().clone()).unwrap();
     let a = refused(a, &mixed.to_bytes());
     let b = saved(Set::new(NOTES, 2).1.saved().receive(&a.packet()));
@@ -271,14 +271,14 @@ fn two_valid_parts_can_still_invent_a_removal() {
 
 #[test]
 fn a_forged_count_still_takes_future_adds() {
-    let a = saved(Set::new(NOTES, 1).1.saved().membership(7, true));
+    let a = saved(Set::new(NOTES, 1).1.saved().add(7));
     let b = saved(Set::new(NOTES, 2).1.saved().receive(&a.packet()));
     let mut counts = a.view().context().clone();
     counts.insert(2, 1000);
     let wrong = OrSet::from_parts(a.view().entries().clone(), counts).unwrap();
     let packet = forged(&a, &wrong);
     let a = saved(refused(a, &wrong.to_bytes()).receive(&packet));
-    let b = saved(b.membership(8, true));
+    let b = saved(b.add(8));
     let a = saved(a.receive(&b.packet()));
     let b = saved(b.receive(&a.packet()));
     assert!(!a.view().contains(&8) && !b.view().contains(&8));
@@ -300,18 +300,18 @@ fn a_refused_edit_leaves_the_same_handle() {
     let Err(a) = a.increment(1) else { panic!() };
     assert!(a.view().value() == u64::MAX as u128);
     let b = Document::<PnCounter>::new(NOTES, 2).1.saved();
-    let b = saved(saved(b.adjust(Adjustment::Add(4))).adjust(Adjustment::Subtract(7)));
+    let b = saved(saved(b.increment(4)).decrement(7));
     assert!(b.view().value() == -3);
     let c = saved(Document::<LwwRegister<u8>>::new(NOTES, 3).1.saved().write(8, u64::MAX));
     let Err(c) = c.write(9, 0) else { panic!() };
     assert!(c.view().value() == Some(&8));
-    let d = saved(Map::new(NOTES, 4).1.saved().update(1, Some(8), u64::MAX));
-    let Err(d) = d.update(1, None, 1) else { panic!() };
+    let d = saved(Map::new(NOTES, 4).1.saved().set(1, 8, u64::MAX));
+    let Err(d) = d.remove(1, 1) else { panic!() };
     assert!(d.view().get(&1) == Some(&8));
     let e = page(NOTES, 5, "ab");
-    let Err((e, why)) = e.edit(ListEdit::Remove(2)) else { panic!() };
+    let Err((e, why)) = e.remove(2) else { panic!() };
     assert!(why == EditError::OutOfRange && values(e.view()) == "ab");
-    let e = saved(saved(e.edit(ListEdit::Set(0, 'x'))).edit(ListEdit::Move(0, 1)));
+    let e = saved(saved(e.set(0, 'x')).move_to(0, 1));
     assert!(values(e.view()) == "bx");
 }
 
@@ -360,10 +360,10 @@ fn two_independent_starts_need_independent_ids() {
 #[test]
 fn a_failed_replacement_cannot_leak_into_the_next_save() {
     let (disk, doc) = Map::new(NOTES, 1);
-    let Ok(private) = doc.saved().update(1, Some(8), 10) else { panic!() };
+    let Ok(private) = doc.saved().set(1, 8, 10) else { panic!() };
     drop(private);
     let reopened = Map::open(NOTES, 2, &disk, Recovery::Latest).unwrap().1.saved();
-    let b = saved(reopened.update(2, Some(9), 12));
+    let b = saved(reopened.set(2, 9, 12));
     let a = saved(Map::new(NOTES, 3).1.saved().receive(&b.packet()));
     assert!(a.view().get(&1).is_none() && a.view().get(&2) == Some(&9));
 }
