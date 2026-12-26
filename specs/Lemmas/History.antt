@@ -6,11 +6,11 @@ from Rattle.rejoin.specs.History use
     collect, more, packet as sent-packet, pair, part, put, reboot, receive, restart, send, single, stop, whole
 from Rattle.rejoin.specs.Lemmas.Convergence use
     antisymmetric, at-most-join, converges, in-back, in-front, reached-valid, seen-below, split, state-least
-from Rattle.rejoin.specs.Lemmas.Recovery use restore-iff
+from Rattle.rejoin.specs.Lemmas.Recovery use covers-history, restore-iff
 from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice, Reached, merges, starts, updates
 from native.Decide use ℕ_discrete
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {A : Type 0} where
@@ -286,3 +286,31 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
   pub issued : {w : World A} → valid base → Run valid join edit base w → Issued w
   issued _ stop = λ _ is. absurd is
   issued vb (more past step) = issued-step (safe vb past) (issued vb past) step
+
+  -- No admissible recovery step is assumed. Test a proposed restore at
+  -- any cut against all obligations accumulated before the cut.
+  pub resume-iff : {w : World A} → valid base → Run valid join edit base w
+      → (i : ℕ) (backup : A) → valid backup
+      → join backup (w.disk i).state ≡ (w.disk i).state
+      → (p : Copy A) → Replay join w.sent p
+      → let disk = join backup p.state in
+        ((x : A) → Among x (w.disk i).seen → join x disk ≡ disk)
+        ↔ (disk ≡ join (w.disk i).state p.state)
+  resume-iff {w} vb run i backup good earlier p replay =
+      let ok = safe vb run in
+      let here = (ok.local i).reached in
+      let vp = reached-valid laws (replay-safe ok replay).reached in
+      let covered = covers-history laws here _ (laws.closed backup _ good vp) in
+      let exact = restore-iff laws (w.disk i).state backup p.state (reached-valid laws here) good vp earlier in
+      (λ kept. exact.0 (covered.1 kept), λ same. covered.0 (exact.1 same))
+
+  pub restart-iff : {w : World A} → valid base → Run valid join edit base w
+      → (i : ℕ) (backup : A) → valid backup
+      → join backup (w.disk i).state ≡ (w.disk i).state
+      → ((x : A) → Among x (w.disk i).seen → join x backup ≡ backup)
+        ↔ (backup ≡ (w.disk i).state)
+  restart-iff {w} vb run i backup good earlier =
+      let here = ((safe vb run).local i).reached in
+      let covered = covers-history laws here backup good in
+      (λ kept. antisymmetric laws backup _ good (reached-valid laws here) earlier (covered.1 kept),
+       λ same. covered.0 (ap (λ x. join x backup) (sym same) ∙ laws.repeats backup good))

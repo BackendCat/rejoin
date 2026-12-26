@@ -7,8 +7,9 @@ from Rattle.rejoin.specs.History use
     receive, send, stop, whole
 from Rattle.rejoin.specs.Lemmas.Counts use increments, laws
 from Rattle.rejoin.specs.Lemmas.History use online
+from Rattle.rejoin.specs.Semilattice use Among
 from std.List use []
-from std.Logic use inl, ◌≢◌
+from std.Logic use inl, inr, ◌≢◌
 from std.Path use ap, refl, ◌≡◌
 
 abbrev edit : ℕ → Counts → Counts → Type 0
@@ -78,4 +79,15 @@ unfolding native.Decide.ℕ_discrete
 fork = (increments 1 5 [] omega, increments 1 2 stale omega, refl, different)
   where
     different : (let n : ℕ = 5 in n) ≢ 7
+    different eq = omega
+
+-- A countermodel for agreement itself, including both set inclusions.
+pub disagreement :
+    ((x : Counts) → Among x (lost.disk 1).seen → Among x (lost.disk 2).seen)
+    × ((x : Counts) → Among x (lost.disk 2).seen → Among x (lost.disk 1).seen)
+    × (total (lost.disk 1).state ≢ total (lost.disk 2).state)
+unfolding native.Decide.ℕ_discrete
+disagreement = (λ _ is. inr is, λ _ is. elim is [ inl empty ↦ inl empty | inr rest ↦ rest ], different)
+  where
+    different : (let n : ℕ = 5 in n) ≢ 0
     different eq = omega
