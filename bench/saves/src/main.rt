@@ -5,6 +5,7 @@ use std::string::String;
 use std::time::Instant;
 use std::vec::Vec;
 
+use rejoin::journal::Journal;
 use rejoin::{Document, List, LwwMap, OrSet, Pack, Save, Scope, Stored};
 
 type Notes = (LwwMap<u64, String>, (List<String>, OrSet<String>));
@@ -52,6 +53,7 @@ fn measure(count: u64, rounds: u64) {
     let index = count as usize / 2;
     let (seed, pending) = change(tagged.1.saved(), index, 1);
     let mut doc = pending.saved();
+    let initial = doc.view().clone();
     let mut bytes = 0;
     let start = Instant::now();
     for turn in 2..rounds + 2 {
@@ -62,6 +64,31 @@ fn measure(count: u64, rounds: u64) {
     let nanos = start.elapsed().as_nanos() / rounds as u128;
     println!("snapshot {count} {rounds} {} {nanos} {}", seed.len(), bytes / rounds as usize);
     assert_eq!(doc.view().1.0.len(), count as usize);
+
+    let mut doc = Document::adopt(label, 2, initial).1.saved();
+    let (mut log, mut journal) = Journal::start(seed);
+    let checkpoint = log.len();
+    let mut packets = Vec::new();
+    let mut bytes = 0;
+    let start = Instant::now();
+    for turn in 2..rounds + 2 {
+        let (file, next) = change(doc, index, turn);
+        let (packet, base) = journal.append(file);
+        journal = base;
+        bytes += packet.len();
+        packets.push(black_box(packet));
+        doc = next.saved();
+    }
+    let nanos = start.elapsed().as_nanos() / rounds as u128;
+    println!("journal {count} {rounds} {checkpoint} {nanos} {}", bytes / rounds as usize);
+    for packet in packets.iter() {
+        log.extend_from_copies(packet);
+    }
+    let start = Instant::now();
+    let recovered = Journal::open(&log).unwrap();
+    let elapsed = start.elapsed().as_micros();
+    assert!(recovered.file() == journal.file());
+    println!("replay {count} {rounds} {} {elapsed}", log.len());
 }
 
 fn run() {
