@@ -1,0 +1,12 @@
+Take over a bare state under an id that everybody could have.
+Refused: `document-impl-Document-S-2-adopt` has goals
+
+--- a/src/document.rt
++++ b/src/document.rt
+@@ -252,5 +252,5 @@
+         ensures { specs.document.New S-Stored.fits S-Stored.bytes scope fresh state result }
+     {
+-        Document { scope, site: Replica::claim(fresh, state) }.stage()
++        Document { scope, site: Replica::claim(1, state) }.stage()
+     }
+ 

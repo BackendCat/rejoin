@@ -1,0 +1,12 @@
+Count what is taken from a signed counter as added.
+Refused: goal returns-clause-outcome
+
+--- a/src/document/edits.rt
++++ b/src/document/edits.rt
+@@ -68,5 +68,5 @@
+         }
+     {
+-        match self.site.decrement(by) {
++        match self.site.increment(by) {
+             Ok(()) => Ok(self.stage()),
+             Err(_) => Err(self),

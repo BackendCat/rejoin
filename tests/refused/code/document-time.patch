@@ -3,10 +3,10 @@ Refused: goal returns-clause-outcome
 
 --- a/src/document/edits.rt
 +++ b/src/document/edits.rt
-@@ -177,5 +177,5 @@
+@@ -170,5 +170,5 @@
+         }
      {
-         let result = match value {
--            Some(v) => self.site.set(key, v, now),
-+            Some(v) => self.site.set(key, v, 0),
-             None => self.site.remove(key, now),
-         };
+-        match self.site.set(key, value, now) {
++        match self.site.set(key, value, 0) {
+             Ok(change) => Ok(self.stage()),
+             Err(_) => Err(self),

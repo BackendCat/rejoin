@@ -1,0 +1,12 @@
+Say of a refused packet that it is of this very scope.
+Refused: proofs/Document.antt:25
+
+--- a/src/document.rt
++++ b/src/document.rt
+@@ -102,5 +102,5 @@
+     let named = Scope { document, generation, schema };
+     if named != scope {
+-        return Err(Refused::Scope(named));
++        return Err(Refused::Scope(scope));
+     }
+     Ok((writer, state))

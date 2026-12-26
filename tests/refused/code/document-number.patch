@@ -3,10 +3,10 @@ Refused: goal returns-clause-foreign
 
 --- a/src/document.rt
 +++ b/src/document.rt
-@@ -62,5 +62,5 @@
-     }
-     let (((document, generation), (schema, writer)), state) = Header::unpack(rest)?;
--    if document != scope.document || generation != scope.generation || schema != scope.schema {
-+    if generation != scope.generation || schema != scope.schema {
-         return None;
+@@ -101,5 +101,5 @@
+     };
+     let named = Scope { document, generation, schema };
+-    if named != scope {
++    if named.generation != scope.generation || named.schema != scope.schema {
+         return Err(Refused::Scope(named));
      }

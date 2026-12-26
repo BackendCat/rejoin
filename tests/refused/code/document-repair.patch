@@ -3,17 +3,17 @@ Refused: goal returns-clause-repaired
 
 --- a/src/document.rt
 +++ b/src/document.rt
-@@ -237,9 +237,6 @@
+@@ -319,9 +319,6 @@
          match recovery {
-             Recovery::Latest => Some(doc.stage()),
+             Recovery::Latest => Ok(doc.stage()),
 -            Recovery::Covering(packet) => match doc.receive(packet) {
--                Ok(pair) => Some(pair),
--                Err(_) => None,
+-                Ok(pair) => Ok(pair),
+-                Err((_, why)) => Err(OpenError::Repair(why)),
 -            },
 -        }
 -    }
 -}
-+            Recovery::Covering(packet) => Some(doc.stage()),
++            Recovery::Covering(packet) => Ok(doc.stage()),
 +        }
 +    }
 +}
