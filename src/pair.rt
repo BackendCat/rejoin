@@ -44,7 +44,7 @@ impl<A: Stored + Drop, B: Stored + Drop> Stored for (A, B) {
 }
 
 
-fn parts(rest: &[u8], size: u64) -> Option<(&[u8], &[u8])>
+pub(crate) fn parts(rest: &[u8], size: u64) -> Option<(&[u8], &[u8])>
     ensures accepts {
         elim result [
             | Some it ↦ (length it.0.now ≡ size) × (rest.now ≡ it.0.now ++ it.1.now)

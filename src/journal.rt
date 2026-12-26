@@ -1,0 +1,53 @@
+//! Append whole saves as changes to a local byte string.
+
+use std::vec::Vec;
+
+use crate::Pack;
+
+ghost { from std.List use List };
+
+fn frame(body: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.journal.frame body.now }
+    ensures fits { specs.journal.fits body.now }
+{
+    let size = body.len() as u64;
+    let mut bytes = Vec::new();
+    (size, size).pack(&mut bytes);
+    bytes.extend_from_copies(body);
+    bytes
+}
+
+/// None rejects damage. Some(None) reports a short header or body.
+fn read(raw: &[u8]) -> Option<Option<(&[u8], &[u8])>>
+    ensures tiny { length raw.now < 16 → result ≡ Some None }
+    ensures short {
+        (n : ℕ) (rest : List ℕ) → n < 2 ^ 64 → length rest < n →
+        raw.now ≡ specs.journal.header n ++ rest → result ≡ Some None
+    }
+    ensures back {
+        (body rest : List ℕ) → specs.journal.fits body → raw.now ≡ specs.journal.frame body ++ rest →
+        elim result [
+            | Some it ↦ elim it [ Some pair ↦ (pair.0.now ≡ body) × (pair.1.now ≡ rest) | None ↦ ⊥ ]
+            | None ↦ ⊥
+        ]
+    }
+    ensures accepts {
+        elim result [
+            | Some it ↦ elim it [ Some pair ↦ raw.now ≡ specs.journal.frame pair.0.now ++ pair.1.now | None ↦ ⊤ ]
+            | None ↦ ⊤
+        ]
+    }
+{
+    if raw.len() < 16 {
+        return Some(None);
+    }
+    let ((size, copy), rest) = <(u64, u64)>::unpack(raw)?;
+    if size != copy {
+        return None;
+    }
+    if rest.len() < size as usize {
+        return Some(None);
+    }
+    let pair = crate::pair::parts(rest, size)?;
+    Some(Some(pair))
+}

@@ -16,6 +16,7 @@ pub mod OrSet
 pub mod Stored
 pub mod Document
 pub mod Pair
+pub mod Journal
 pub mod StoredMaps
 pub mod StoredStates
 

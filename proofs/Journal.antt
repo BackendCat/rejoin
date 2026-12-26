@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Journal ⦃this_target : ThisTarget⦄ where
+from Rattle.rejoin.crate.needs use
+    journal-read-returns-in_err-size-clause-back-goal, journal-read-returns-in_err-size-clause-short-goal
+from Rattle.rejoin.crate.proofs.Stored use Gives
+from Rattle.rejoin.specs.Journal use header
+from native.List use length
+from std.List use append_assoc, ◌++◌
+from std.Path use subst, ◌∙◌
+
+pub journal-read-returns-in_err-size-clause-short {𝓁} : journal-read-returns-in_err-size-clause-short-goal {𝓁}
+journal-read-returns-in_err-size-clause-short k n rest fits _ is =
+    absurd (subst (Gives (n, n) rest) k.in_err-size.is (k.unpack-size.ensures.back (n, n) rest (fits, fits) is))
+
+pub journal-read-returns-in_err-size-clause-back {𝓁} : journal-read-returns-in_err-size-clause-back-goal {𝓁}
+journal-read-returns-in_err-size-clause-back k body rest fits is =
+    let n = length body in
+    subst (Gives (n, n) (body ++ rest)) k.in_err-size.is
+      (k.unpack-size.ensures.back (n, n) (body ++ rest) (fits, fits) (is ∙ append_assoc (header n) body rest))
