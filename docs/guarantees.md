@@ -102,7 +102,7 @@ For a program that uses a [Document](api.md#document):
 | What `saved()` gives is what the bytes hold, and an edit does what the same edit of a `Replica` does | proof | `Staged`, `saved`, `outcome` of each edit; `Ready` |
 | Merging packets covering all current writers includes every saved edit, even if a device had to reopen its latest save to send it | proof | `source`, `settled`, `merged-all` |
 | A counter then holds each saved increment once | proof | `after-exchange`, `both-after-exchange` |
-| If a device is lost, is off, or comes back from an old copy, only edits that no other copy has seen are missing | proof, tests with random years | `merged-some`, `uncovered`; `random_years_of_a_counter`, `random_years_of_a_list`, `an_uncovered_restore_loses_what_nobody_else_had` |
+| An exchange covers edits seen by participating copies. Edits held only elsewhere may be missing | proof, tests with random years | `merged-some`, `uncovered`; `random_years_of_a_counter`, `random_years_of_a_list`, `an_uncovered_restore_loses_what_nobody_else_had` |
 | Files and packets of the expected kind with a complete foreign label are refused. The tests check the reported label | proof of rejection, tests of the reason | `receive` and `open` (`foreign`, `file_scope`, `repair_scope`, `why`); `a_refusal_says_what_to_do_next` |
 | A good file or packet with your label is never refused, but for the id of the file's last writer | proof | `receive` (`joins`), `open` (`latest`, `repaired`, `reuse`) |
 | A pair of states merges and reads back as its parts do, also a pair of pairs | proof | `Pair.laws`, `Merge` and `Stored` in `src/pair.rt` |
