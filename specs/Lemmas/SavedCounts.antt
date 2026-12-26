@@ -8,15 +8,15 @@ from Rattle.rejoin.specs.Lemmas.CounterHistory use Edit, SignedEdit, start
 from Rattle.rejoin.specs.Lemmas.Counts use laws
 from Rattle.rejoin.specs.Lemmas.History use Log
 use Rattle.rejoin.specs.Lemmas.PnCounter as pn
-from Rattle.rejoin.specs.Lemmas.Sessions use history
+from Rattle.rejoin.specs.Lemmas.Sessions use history, settled
 from Rattle.rejoin.specs.Lemmas.Sums use credited, signed-value, value
 from Rattle.rejoin.specs.Lemmas.Totals use gain, member
 use Rattle.rejoin.specs.PnCounter as signed
 from Rattle.rejoin.specs.Semilattice use Among
-from Rattle.rejoin.specs.Sessions use Calls, Writers
+from Rattle.rejoin.specs.Sessions use Active, Calls, Writers, exchange
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
-from std.Path use refl, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 mod _ {A : Type 0} where
   abbrev pub All : List A → Log {A = A} → Type 0
@@ -49,3 +49,23 @@ both {w = w} past j all =
     let (up, down) = signed-value (history pn.laws (tt, tt) past) j in
     (up ∙ all-count (λ x. x.added) (w.disk j).seen w.made all,
      down ∙ all-count (λ x. x.taken) (w.disk j).seen w.made all)
+
+pub after-exchange : {r : Writers} {w : World Counts} → Calls valid joined Edit [] r w
+    → (j : ℕ) → Active j r → (ids : List ℕ)
+    → ((i : ℕ) → Among i ids → Active i r) → ((i : ℕ) → Active i r → Among i ids)
+    → total (exchange joined w (w.disk j) ids).state ≡ saved (λ x. x) w.made
+after-exchange past j here ids live all =
+    let (next, calls, disk, log, seen) = settled laws tt past j here ids live all in
+    ap (λ c. total c.state) (sym disk) ∙ unsigned calls j seen ∙ ap (saved (λ x. x)) log
+
+pub both-after-exchange : {r : Writers} {w : World signed.State}
+    → Calls signed.valid signed.joined SignedEdit start r w
+    → (j : ℕ) → Active j r → (ids : List ℕ)
+    → ((i : ℕ) → Among i ids → Active i r) → ((i : ℕ) → Active i r → Among i ids)
+    → let end = (exchange signed.joined w (w.disk j) ids).state in
+      (total end.added ≡ saved (λ x. x.added) w.made) × (total end.taken ≡ saved (λ x. x.taken) w.made)
+both-after-exchange past j here ids live all =
+    let (next, calls, disk, log, seen) = settled pn.laws (tt, tt) past j here ids live all in
+    let (up, down) = both calls j seen in
+    (ap (λ c. total c.state.added) (sym disk) ∙ up ∙ ap (saved (λ x. x.added)) log,
+     ap (λ c. total c.state.taken) (sym disk) ∙ down ∙ ap (saved (λ x. x.taken)) log)

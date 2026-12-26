@@ -9,7 +9,7 @@ from Rattle.rejoin.specs.Lemmas.History use at-site, grows, keeps, online, safe
 from Rattle.rejoin.specs.Lemmas.Recovery use restore-iff
 from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice, Reached, merges
 from Rattle.rejoin.specs.Sessions use
-    Active, Calls, Effect, Fresh, Writers, begin, crash, create, merge, reopen, save, send, take
+    Active, Calls, Effect, Fresh, Writers, begin, crash, create, exchange, merge, reopen, save, send, take
 from native.Decide use ℕ_discrete
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -140,38 +140,80 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
               (sym (untouched w.disk j (combined join (w.disk j) (w.disk old)) i
                 (λ same. disjoint j r (subst (λ k. Active k r) (sym same) live) fresh))) here)
 
-  -- Fold whole checkpoints in the order received. The seed can be
-  -- any receiver's current state. Repeats and omissions are allowed.
-  abbrev pub exchange : World A → Copy A → List ℕ → Copy A
-  exchange _ local [] = local
-  exchange w local (i ∷ rest) = combined join (exchange w local rest) (w.disk i)
+  -- Send the snapshots first. In particular a receiver on the list
+  -- sends its initial state even if other packets will arrive first.
+  abbrev packets : World A → List ℕ → List (Copy A)
+  packets w [] = w.sent
+  packets w (i ∷ rest) = w.disk i ∷ packets w rest
+
+  announced : {r : Writers} {w : World A} → Calls valid join edit base r w
+      → (ids : List ℕ) → ((i : ℕ) → Among i ids → Active i r)
+      → Calls valid join edit base r (record w { sent = packets w ids })
+  announced past [] _ = past
+  announced past (i ∷ rest) live =
+      send (announced past rest (λ k is. live k (inr is))) i (live i (inl refl))
+
+  -- Every exchange in the theorem can be carried out with the calls
+  -- above, including duplicates. No extra edit is needed.
+  pub possible : {r : Writers} {w : World A} → Calls valid join edit base r w
+      → (j : ℕ) → Active j r → (ids : List ℕ) → ((i : ℕ) → Among i ids → Active i r)
+      → (next : World A) × Calls valid join edit base r next
+        × (next.disk j ≡ exchange join w (w.disk j) ids) × (next.made ≡ w.made)
+  possible {r} {w} past j here ids live =
+      let start : World A = record w { sent = packets w ids } in
+      let (next, calls, disk, log, _) = deliver start (announced past ids live) ids (λ _ is. is) in
+      (next, calls, disk, log)
+    where
+      deliver : (start : World A) → Calls valid join edit base r start
+          → (rest : List ℕ) → ((p : Copy A) → Among p (packets w rest) → Among p start.sent)
+          → (next : World A) × Calls valid join edit base r next
+            × (next.disk j ≡ exchange join w (start.disk j) rest) × (next.made ≡ start.made)
+            × (next.sent ≡ start.sent)
+      deliver start calls [] _ = (start, calls, refl, refl, refl)
+      deliver start calls (i ∷ rest) available =
+          let (u, before, disk, log, network) = deliver start calls rest (λ p is. available p (inr is)) in
+          let sent = subst (Among (w.disk i)) (sym network) (available (w.disk i) (inl refl)) in
+          (take join u j (w.disk i), merge before j here (w.disk i) sent,
+           at-site u.disk j (combined join (u.disk j) (w.disk i)) ∙ ap (λ c. combined join c (w.disk i)) disk,
+           log, network)
 
   gathered : {r : Writers} {w : World A} → Calls valid join edit base r w
       → (j : ℕ) (ids : List ℕ)
-      → let c = exchange w (w.disk j) ids in Reached valid join c.seen c.state
+      → let c = exchange join w (w.disk j) ids in Reached valid join c.seen c.state
   gathered past j [] = ((safe laws vb (history past)).local j).reached
   gathered past j (i ∷ rest) =
       merges (gathered past j rest) ((safe laws vb (history past)).local i).reached
 
   received : (w : World A) (local : Copy A) (ids : List ℕ) (i : ℕ)
-      → Among i ids → (d : A) → Among d (w.disk i).seen → Among d (exchange w local ids).seen
+      → Among i ids → (d : A) → Among d (w.disk i).seen → Among d (exchange join w local ids).seen
   received _ _ [] _ is _ _ = absurd is
   received w local (j ∷ rest) i (inl same) d here =
-      in-back laws (exchange w local rest).seen (subst (λ k. Among d (w.disk k).seen) same here)
+      in-back laws (exchange join w local rest).seen (subst (λ k. Among d (w.disk k).seen) same here)
   received w local (_ ∷ rest) i (inr later) d here =
-      in-front laws (exchange w local rest).seen (received w local rest i later d here)
+      in-front laws (exchange join w local rest).seen (received w local rest i later d here)
 
   pub all-seen : {r : Writers} {w : World A} → Calls valid join edit base r w
       → (j : ℕ) (ids : List ℕ) → ((i : ℕ) → Active i r → Among i ids)
-      → (e : ℕ × A × A) → Among e w.made → Among e.2 (exchange w (w.disk j) ids).seen
+      → (e : ℕ × A × A) → Among e w.made → Among e.2 (exchange join w (w.disk j) ids).seen
   all-seen {w = w} past j ids all e is =
       let (i, live, here) = source past e is in
       received w (w.disk j) ids i (all i live) e.2 here
 
+  pub settled : {r : Writers} {w : World A} → Calls valid join edit base r w
+      → (j : ℕ) → Active j r → (ids : List ℕ)
+      → ((i : ℕ) → Among i ids → Active i r) → ((i : ℕ) → Active i r → Among i ids)
+      → (next : World A) × Calls valid join edit base r next
+        × (next.disk j ≡ exchange join w (w.disk j) ids) × (next.made ≡ w.made)
+        × ((e : ℕ × A × A) → Among e next.made → Among e.2 (next.disk j).seen)
+  settled past j here ids live all =
+      let (next, calls, disk, log) = possible past j here ids live in
+      (next, calls, disk, log, λ e is. subst (λ c. Among e.2 c.seen) (sym disk)
+         (all-seen past j ids all e (subst (Among e) log is)))
+
   pub merged-all : {r : Writers} {w : World A} → Calls valid join edit base r w
       → (j : ℕ) (ids : List ℕ) → ((i : ℕ) → Active i r → Among i ids)
       → (e : ℕ × A × A) → Among e w.made
-      → let end = (exchange w (w.disk j) ids).state in join e.2 end ≡ end
+      → let end = (exchange join w (w.disk j) ids).state in join e.2 end ≡ end
   merged-all {w = w} past j ids all e is =
       (seen-below laws (gathered past j ids) e.2 (all-seen past j ids all e is)).1
 

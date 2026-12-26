@@ -1,7 +1,7 @@
 -- One scope. A row records the newly allocated id and the writer it
 -- replaces, if any. We keep retired rows only for the proof.
 from Prim.Native.Nat use ℕ
-from Rattle.rejoin.specs.History use Copy, World, commit, initial, publish, receive
+from Rattle.rejoin.specs.History use Copy, World, combined, commit, initial, publish, receive
 from Rattle.rejoin.specs.Semilattice use Among
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌≢◌, ◌⊎◌
@@ -27,6 +27,12 @@ mod _ {A : Type 0} (join : A → A → A) where
 
   abbrev pub reopen : World A → ℕ → ℕ → World A
   reopen w old fresh = take (publish w (w.disk old)) fresh (w.disk old)
+
+  -- Fold whole checkpoints in the order received. The seed can be
+  -- any receiver's current state. Repeats and omissions are allowed.
+  abbrev pub exchange : World A → Copy A → List ℕ → Copy A
+  exchange _ local [] = local
+  exchange w local (i ∷ rest) = combined join (exchange w local rest) (w.disk i)
 
 -- Boundaries are durable replacements, even if the process dies
 -- before it can report success. A refused call, view, or private
