@@ -1,5 +1,6 @@
 -- What the contracts say. `Lemmas` holds the proofs, and a reader who trusts the checker can skip them.
 pub mod Semilattice
+pub mod History
 pub mod Replica
 pub mod Counts
 pub mod PnCounter
