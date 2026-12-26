@@ -126,7 +126,7 @@ Use a private folder. Even showing a note replaces the file. `send` refuses its 
 
 `notes FOLDER repair [PACKET]` refuses a missing note. Use `receive FILE` to start from a packet. For `Damaged`, repair saves `note.damaged` first. Move a previous copy aside. For `Cut`, even showing the note drops the short tail. If damage is possible, copy the journal before opening it.
 
-For long notes, a [journal](docs/api.md#appending-saves) appends 300 bytes for a new line among 5,000, in place of 675 KB.
+A [journal](docs/api.md#appending-saves) grew 300 bytes for one 12-byte insertion among 5,000 lines.
 
 ## Guarantees
 
