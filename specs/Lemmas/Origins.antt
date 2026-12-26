@@ -4,6 +4,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering, greatest, is_lt
 from Rattle.rejoin.specs.History use Run, Step, World, change, deliver, more, restart, send, stop
 from Rattle.rejoin.specs.Lemmas.Exact use IsExact, dot-exact, dot_cmp
+from Rattle.rejoin.specs.Lemmas.Convergence use reached-valid
 from Rattle.rejoin.specs.Lemmas.History use Log, safe, shown-by
 use Rattle.rejoin.specs.Lemmas.Greatest as greatest_lemmas
 use Rattle.rejoin.specs.Lemmas.List as lines
@@ -105,3 +106,43 @@ map-source {kc = kc} {vc} ko ke vo ve run j key z =
     shown-by (maps.laws ko ke vo ve) (λ d. lookup (kc key) d ≡ some z) (λ eq. absurd (grind only eq))
       (λ x y vx vy is. picked (map.option_cmp vc) (lookup (kc key) x) (lookup (kc key) y) z
         (sym (maps.lookup-joined ko ke vo ve key x y vx vy) ∙ is)) tt run j
+
+mod _ {T : Type 0} {cmp : T → T → Ordering} (order : IsTotalOrder cmp) (exact : IsExact cmp) where
+  slot : (x y : Option (list.Slot T)) (z : list.Slot T)
+      → greatest_lemmas.greater dot-total dot-exact (lines.slot-total order) (lines.slot-exact exact) x y ≡ some z
+      → (x ≡ some z) ⊎ (y ≡ some z)
+  slot none _ _ is = inr is
+  slot (some _) none _ is = inl is
+  slot (some x) (some y) _ is =
+      elim (winner (list.slot_cmp cmp) x y) [
+        inl l ↦ inl (sym (ap some l) ∙ is) | inr r ↦ inr (sym (ap some r) ∙ is) ]
+
+mod _ {T : Type 0} {cmp : T → T → Ordering} (order : IsTotalOrder cmp) (exact : IsExact cmp) where
+  -- The seat and the value may have arrived separately. Even a value
+  -- delivered before the seat can be traced when it finally appears.
+  pub list-sources : {edit : ℕ → list.State T → list.State T → Type 0}
+      → {w : World (list.State T)} → Run list.IsValid (list.joined cmp) edit list.nothing w
+      → (j index : ℕ) (id : Dot) → list.id_at index (list.entries (w.disk j).state) ≡ some id
+      → (at : lines.At (w.disk j).state index id)
+        × Witness edit w j (λ d. lookup (dot_cmp id) d.items ≡ some (list.Kept at.known.written))
+        × Witness edit w j (λ d. lookup (dot_cmp id) d.seats ≡ some (list.Kept at.known.seat))
+  list-sources {w = w} run j index id there =
+      let laws = lines.laws order exact in
+      let empty : list.IsValid (list.nothing {T = T}) = record {
+        items_ascend = tt; seats_ascend = tt; all_fit = (tt, tt);
+      } in
+      let fine = reached-valid laws ((safe laws empty run).local j).reached in
+      let at = lines.at-name order exact (w.disk j).state fine index id there in
+      (at,
+       shown-by laws (λ d. lookup (dot_cmp id) d.items ≡ some (list.Kept at.known.written))
+         (λ eq. absurd (grind only eq))
+         (λ x y vx vy is. slot order exact (lookup (dot_cmp id) x.items) (lookup (dot_cmp id) y.items) _
+           (sym (greatest_lemmas.lookup-joined dot-total dot-exact (lines.slot-total order)
+             (lines.slot-exact exact) id x.items y.items vx.items_ascend vy.items_ascend) ∙ is))
+         empty run j at.known.kept,
+       shown-by laws (λ d. lookup (dot_cmp id) d.seats ≡ some (list.Kept at.known.seat))
+         (λ eq. absurd (grind only eq))
+         (λ x y vx vy is. slot place-total place-exact (lookup (dot_cmp id) x.seats) (lookup (dot_cmp id) y.seats) _
+           (sym (greatest_lemmas.lookup-joined dot-total dot-exact (lines.slot-total place-total)
+             (lines.slot-exact place-exact) id x.seats y.seats vx.seats_ascend vy.seats_ascend) ∙ is))
+         empty run j at.known.seated)
