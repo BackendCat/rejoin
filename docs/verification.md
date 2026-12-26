@@ -331,8 +331,8 @@ whose imports or whole declarations differ from upstream's. The proved build doe
 Each patch in `tests/refused/` names the failure that the check expects.
 Those under `code/` have to be refused by the proved build. Those under `tests/` change what no proof can see,
 such as a checksum that nobody compares, and have to fail a test.
-The four `code/pair-*.patch` files break the merge, the length, the tag and the writer of a pair. The `code/journal-*.patch`
-files lose the last bytes of a change, copy too much, start the checksum anew, or take a cut for the end.
+The four `code/pair-*.patch` files break pair merge, length, tag and writing. The five `code/journal-*.patch` files
+lose bytes, copy too much, restart the checksum, accept a cut or reject a complete last frame.
 The twelve `code/document-*.patch` files drop a document or generation
 check, save a packet as a file, reuse a writer, skip a repair or a
 receipt, lose an increment, change a write time, count down as up, take
