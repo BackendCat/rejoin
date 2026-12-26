@@ -379,7 +379,7 @@ bazel build //:rejoin //examples/... //tests/years:years
 bazel run //examples/settings:settings -- /tmp/new-folder   # an example that prints; also hello, shopping and sites
 bazel test //:test             # the tests, which are not proved themselves
 tests/refused/code.sh          # broken code, which the proved build or the tests have to refuse
-tests/crashes.py PROGRAM 20 1  # examples/notes, stopped at every byte that it writes: 20 histories from seed 1
+tests/crashes.py "$PWD/bazel-bin/examples/notes/notes" 20 1
 python3 tests/years.py 1 1000 "$PWD/bazel-bin/tests/years/years"
 ```
 
