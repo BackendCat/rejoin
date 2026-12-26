@@ -84,7 +84,7 @@ None has `Debug` or `Display`: print what you read. The proof of `==` is `same_s
 ## Document
 
 A `Document<S>` holds a state or [several parts](#several-parts) with one file. It is for a program that keeps a file on each device and can send the whole state after a change. It
-takes nothing whose label is that of another document, and gives itself back only when you say that the file is saved. For small messages,
+rejects foreign labels. A refused edit or receive returns the original document. For small messages,
 or if you store and label the bytes yourself, use a `Replica`. Both hold the same six types, with the same edits and the same rules for which edit wins.
 
 `Scope { document, generation, schema }` is the label: three `u64` that your program chooses.
@@ -149,7 +149,7 @@ The edits are those of a `Replica`, by the same names and arguments. Each uses t
 
 Each edit writes the whole file: 0.7 MB for [a list of 5,000 items](#how-large-a-list-can-be), unless you [append what changed](#appending-saves). If you edit as fast as somebody types, use a `Replica`.
 
-If several edits belong together, save them once. `doc.draft()` has the same edits, each gives the draft back, and `finish()` gives the `Save`:
+Batch edits with `doc.draft()`. Set removal returns the draft directly. A failed draft edit drops it.
 
 ```rust
 let save = doc.draft().insert(0, String::from("eggs"))?.move_to(3, 1)?.finish();
@@ -177,7 +177,7 @@ A [draft](#edit-a-document) edits several parts with one save:
 | `left()`, `right()` | goes down to a part, which then has its own edits |
 | `up()` | goes back to the pair |
 | `view()` | reads the part as it is now, with the edits so far |
-| `finish()`, at the top | gives the `Save`: one file and one packet for all edits |
+| `finish()`, at the top | returns file bytes and a `Pending`. Save durably and call `saved()` before `packet()` |
 
 **To add a part** to a program that people use, take a new schema number, and put the old state beside the new part: `type Next = (Note, OrSet<u64>)`. Each device opens its file with the old scope and type,
 saves what `open` gives, and adopts `(doc.view().clone(), OrSet::new())` with the new scope and a new id. Replace the file, and don't go back to the old one after an edit. Devices can go over one after the other. Until the last one has, updated and older devices refuse each

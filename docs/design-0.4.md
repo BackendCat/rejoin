@@ -10,7 +10,7 @@ changes or a program that does its own checks.
 | A restored laptop lost a font choice. | Ask whether the file is the latest or an old copy, and take a packet with an old copy. | Know where the file comes from. What only the lost disk had stays lost. |
 | A new version found an old file unreadable, and started empty. | Say why bytes are refused, and which scope they name. | Handle three reasons. |
 | Data of 0.3 had no way in but by its values. | Take over a bare state under a fresh writer. | Once for each device. |
-| A crash forgot an invisible removal. A failed edit slipped into the next save. | Only saved returns a usable handle. | Replace the whole file after every change and receipt. Reopen after uncertain writes. The store must tell the truth. |
+| A crash forgot an invisible removal. A failed edit slipped into the next save. | Only saved releases changes. | Replace the whole file after every change and receipt. Reopen after uncertain writes. The store must tell the truth. |
 | The last change lacked a removal. One clock missed two deletes. | Send whole packets. Resend after a crash. | More bytes. Keep a source until peers save the join. |
 
 No queue to clear, so no batch numbers or receipts. No writer handover
