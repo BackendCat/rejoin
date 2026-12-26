@@ -1,4 +1,5 @@
 mod bytes;
+mod document;
 mod lifetime;
 mod model;
 mod states;
