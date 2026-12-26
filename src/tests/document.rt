@@ -300,3 +300,56 @@ fn a_refused_edit_leaves_the_same_handle() {
     let e = saved(saved(e.edit(ListEdit::Set(0, 'x'))).edit(ListEdit::Move(0, 1)));
     assert!(values(e.view()) == "bx");
 }
+
+#[test]
+fn the_header_and_the_whole_body_are_required() {
+    let scope = Scope { document: 513, generation: 1027, schema: 1541 };
+    let (file, pending) = Document::<GCounter>::new(scope, 2055);
+    let packet = pending.saved().packet();
+    let fields: [u8; 41] = [
+        1, 2, 0, 0, 0, 0, 0, 0,
+        3, 4, 0, 0, 0, 0, 0, 0,
+        5, 6, 0, 0, 0, 0, 0, 0,
+        7, 8, 0, 0, 0, 0, 0, 0,
+        1, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    assert!(file[0] == 7 && packet[0] == 8);
+    assert!(&file[1..] == &fields[..] && &packet[1..] == &fields[..]);
+    assert!(GCounter::from_bytes(&file).is_none() && GCounter::from_bytes(&packet).is_none());
+    let mut peer = Document::<GCounter>::new(scope, 2).1.saved();
+    for n in 0..file.len() {
+        assert!(Document::<GCounter>::open(scope, 3, &file[..n], Recovery::Latest).is_none());
+        peer = refused(peer, &packet[..n]);
+    }
+    let mut extra = packet.clone();
+    extra.push(0);
+    peer = refused(peer, &extra);
+    assert!(saved(peer.receive(&packet)).view().value() == 0);
+}
+
+#[test]
+fn two_independent_starts_need_independent_ids() {
+    for id in [1u64, 2] {
+        let a = saved(Document::<GCounter>::new(NOTES, 1).1.saved().increment(5));
+        let b = saved(Document::<GCounter>::new(NOTES, id).1.saved().increment(2));
+        let a = saved(a.receive(&b.packet()));
+        let b = saved(b.receive(&a.packet()));
+        assert!(a.view() == b.view() && (a.view().value() == 7) == (id == 2));
+        let a = page(NOTES, 1, "a");
+        let b = page(NOTES, id, "b");
+        let a = saved(a.receive(&b.packet()));
+        let b = saved(b.receive(&a.packet()));
+        assert!(a.view() == b.view() && (a.view().len() == 2) == (id == 2));
+    }
+}
+
+#[test]
+fn a_failed_replacement_cannot_leak_into_the_next_save() {
+    let (disk, doc) = Map::new(NOTES, 1);
+    let Ok(private) = doc.saved().update(1, Some(8), 10) else { panic!() };
+    drop(private);
+    let reopened = Map::open(NOTES, 2, &disk, Recovery::Latest).unwrap().1.saved();
+    let b = saved(reopened.update(2, Some(9), 12));
+    let a = saved(Map::new(NOTES, 3).1.saved().receive(&b.packet()));
+    assert!(a.view().get(&1).is_none() && a.view().get(&2) == Some(&9));
+}
