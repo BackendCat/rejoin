@@ -216,6 +216,42 @@ The program needs only its own latest file and a fresh id on restart.
   The [tests](../src/tests/document.rt) repeat the histories in lifetime
   and include wrong roles, forged messages, collisions and truncation.
 
+## Pairs and journals
+
+For pairs, validity is the conjunction of both predicates. `Pair.laws` proves closure, commutativity,
+associativity and idempotence component by component. The `Merge` implementation uses that result.
+The pair `Stored` contracts apply the two component contracts to disjoint, exact slices. `Pair.parts`
+proves the split from the left length. Its length must fit in a `u64`, which the writer proves.
+The state and document round trips compose at any depth.
+
+A draft stores siblings outside the editable replica. Its contracts preserve the writer and every
+sibling along the path. `unchanged` and `extend` in [Pair](../specs/Pair.antt) combine zero or more
+leaf effects. `together` combines the two effects for the same writer. `finish` gives `New`, and
+`commit` uses that and those effects with `Document.saved`. It produces a single event in `Calls`
+and a single `Ready` file. `covered` projects `merged-all` onto both fields of the same final state.
+All the generic crash, restart and old-copy theorems above apply with those pair laws. They depend
+on the durability and exchange assumptions above. `upgrade` proves that adjoining the same valid
+initial state to each old state preserves the old join. It does not convert a wire message.
+
+[Journal](../specs/Journal.antt) defines `Stream raw bodies tail`. `complete` covers any sequence
+of whole encoded frames. `prefix` adds any proper byte prefix of another frame, including zero bytes.
+`torn` splits on whether the 16-byte header is present. The exact `frame` writer and `read` contracts
+are checked on [the implementation](../src/journal.rt). The scan loop maintains `Progress`. A successful
+step removes exactly one body, and `done` proves that a short read leaves exactly the suffix.
+`frames` returns all the complete bodies in order and that suffix. Its bad-header case excludes
+every such stream. No claim assumes that the last write reached the disk in full.
+
+The proof ends at those slices. Tests cover the checksum, construction and application of copy and literal
+commands, public error offsets, and the filesystem example. Durability depends on the storage system.
+The crash model preserves the prior bytes and adds a prefix of one pending append. An overwrite of
+earlier bytes, a reordered write, loss of a whole suffix and a dishonest call to `saved()` are outside it.
+
+[Random histories](../src/tests/pair/crashes.rt) run 1,000 seeds on two devices and 1,000 on three.
+Each starts with both schemas in use. Each write forks a crash at every byte. The model checks
+which whole edit numbers must appear in each field. After upgrades and exchange it checks equal state
+bytes too. [Damage tests](../src/tests/journal.rt) include every single bit in a middle frame, a missing
+frame and a splice between two files of equal length.
+
 ## Outside the proofs
 
 - Authenticity and corruption. A hostile peer can send a valid state that covers every add and so
@@ -246,7 +282,9 @@ The program needs only its own latest file and a fresh id on restart.
 ## Scope and costs
 
 - Each successful Document edit, receive or open serializes the whole
-  new state. Each packet and file adds 33 bytes to that state.
+  new state. Each packet and file adds 33 bytes to that state. Each pair adds 9 bytes to its components.
+  Journal append still takes time linear in the file sizes. Replay reconstructs the whole image per frame.
+  Its time grows with the sum of those sizes and it stores a slice per frame. Bound both input and frame count.
 - State-based. A merge takes a state, whole or the small one that an edit of a map or a list and `change()` of a counter give. Registers and
   sets have only their whole state, and there are no operations to replay.
 - The costs count comparisons and copies of keys and values. One of a `String` takes time in its length.
@@ -284,6 +322,11 @@ whose imports or whole declarations differ from upstream's. The proved build doe
 ## Planted bugs
 
 Each patch in `tests/refused/` names the failure that the check expects.
+The four `code/pair-*.patch` files and `code/journal-boundary.patch` exercise the merge, length, tag,
+writer and frame boundary proofs. For each patch under `saves/`, apply it to a fresh copy with
+`patch -p1`, run the library test target with all output, and check for the named failure.
+They break the checksum, chaining, literal run, displaced run and handling of a torn tail.
+Run the clean copy as a control.
 The twelve `code/document-*.patch` files drop a document or generation
 check, save a packet as a file, reuse a writer, skip a repair or a
 receipt, lose an increment, change a write time, count down as up, take

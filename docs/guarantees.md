@@ -90,6 +90,10 @@ For a program that uses a [Document](api.md#document):
 | If a device is lost, is off, or comes back from an old copy, only edits that no other copy has seen are missing | proof, tests with random years | `merged-some`, `uncovered`; `random_years_of_a_counter`, `random_years_of_a_list`, `an_uncovered_restore_loses_what_nobody_else_had` |
 | Bytes whose label names another document, generation or schema change nothing, and you hear which one they name | proof, tests | `receive` and `open` (`foreign`, `why`); `a_refusal_says_what_to_do_next` |
 | A good file or packet with your label is never refused, but for the id of the file's last writer | proof | `receive` (`joins`), `open` (`latest`, `repaired`, `reuse`) |
+| Both components obey the same merge and byte laws, including nested pairs | proof | `Pair.laws` and the pair implementations of `Merge` and `Stored` |
+| One completed draft makes one event. Both contributions are covered by the same exchange | proof | `Pair.together`, `commit`, `covered` |
+| An append cut at any byte leaves the native frame reader the complete prior bodies and the exact suffix | proof | `Journal.prefix`, `complete`, `frames` |
+| Replaying those bodies recovers the expected file, or reports a short tail with the complete prefix length | tests | `two_sites`, `three_sites`, `shifts_gaps_and_compaction` |
 
 Rows two to four take for granted that you keep rules 1 to 3 below, and that every packet comes from `packet()`. A label is no signature: a forged packet with yours is
 [taken](api.md#what-the-label-cant-do).
@@ -113,9 +117,29 @@ A Document holds rule 4 and the order in rule 2, if you tell the truth about sav
    milliseconds win over seconds, and a fast clock wins over somebody who wrote later. If you change the unit, [change the schema](api.md#a-new-version-of-your-program): nothing notices if you forget it.
 7. **Write only what somebody changed.** A default that a new device sets, or a field that a form sets again, is the latest write, and wins over what others chose.
 
+#### When a note spans several parts
+
+- **Use one draft for one change.** Finish it at the root. Save that one result. A title saved before you start a
+  second draft for the text can survive a crash on its own. On any edit error reopen the last durable file.
+- **Read one version together.** A local reader of the document returned by `pending.saved()` sees the complete
+  change. A peer that successfully receives one whole packet sees the complete merge when it saves that result.
+  A screen that keeps the old lines and refreshes the title separately can still mix two versions.
+- **Expect different winners.** A later title write can win while a concurrent line insertion stays.
+  For a title and text that must win together, write one value such as `(String, String)` at one map key.
+- **Keep the order of the fields.** Two maps of the same type can trade places without a read error. Use names
+  where you destructure the pair. Give a new layout a new schema. Keep the refused file until you can upgrade it.
+  Never drop a new field to make a message fit. [How to add a part](api.md#several-parts).
+- **Keep the lock while replacing the file.** Lock a stable neighbour. A lock on the old file can stay behind
+  when you rename its replacement. Use one writer, one journal base and one saved file for this device.
+- **Treat a short tail as a warning.** Never append after it. Keep the original. A copy from last month can end
+  exactly on a frame boundary. A checksum cannot warn about that. If in doubt, use the
+  [old-copy rules](api.md#an-old-copy-of-the-file). Compact from the latest entire file, including removals.
+  An old journal may still contain the text of a deleted note.
+
 ### The rest
 
-- **Your transport and disk for each bit.** There is no checksum. One changed bit can be another good state, and after a merge it spreads to all.
+- **Your transport and disk for each bit.** Bare states, checkpoints and network packets have no checksum. A changed bit can spread to every copy.
+  The optional journal checks accidental changes to its frames. It provides no authentication or protection against rollback.
 - **AnTT and Rattle's compiler.**
 
 ## What we do not promise

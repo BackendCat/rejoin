@@ -12,6 +12,7 @@ A state is one byte that says what follows, and then its parts, with nothing bet
 | 4 | `OrSet<T>` | the set of entries, then the context, a map of counts |
 | 5 | `LwwMap<K, V>` | a map from `K` to writes of an option of `V` |
 | 6 | `List<T>` | the clock, a `u64`, then the map from items to slots of `T`, then the seats: a map from items to slots of places |
+| 9 | `(A, B)` | byte length of the left state as a `u64`, then both complete states in order, each with its tag |
 
 The first byte is the number of the format, and a format never changes under its number. `from_bytes` reads exactly the format of its type. If a type ever needs another one, that gets another number, and the old bytes get a call of their own.
 
@@ -157,3 +158,31 @@ edits the state includes. Reuse of an old writer anywhere can lose work.
 A packet cannot stand in for a local file. Use an authenticated channel
 and protect files from replacement. Changing one byte can give another
 legal message, including one with a different scope.
+
+## Journal
+
+This optional local file wraps saves. It is separate from the bare state, document file and packet formats.
+Select it explicitly. All integers here are unsigned 64-bit little endian. Every frame is as follows.
+
+| Field | Bytes |
+|---|---|
+| Length twice | Size of the body in bytes, repeated immediately |
+| Body | Tag 10 (one byte), offset of this frame from byte zero, zero or more commands, checksum |
+
+Begin with an empty file image and checksum zero. The opening frame gives a checkpoint. Append one frame per
+save. Concatenate the outputs of its commands to make the next image. All copies read the preceding image.
+Each command starts with a source and a positive count.
+
+- Source `2^64 - 1` means the next count bytes of the command stream are literal. Emit them.
+- Any other source is an offset. Emit count bytes from there. Copy ranges must fit, ascend and never overlap.
+
+For every byte of the body before its checksum, XOR it into the low byte of the running checksum, then multiply
+by 1099511628211 modulo 2^64. Store the result and carry it to the next frame. Check both lengths, the tag,
+offset, checksum and every command. A missing interior frame changes the next offset. Reordering or splicing
+also disrupts the checksum chain. Collisions are possible. This is no defence against forgery.
+
+A cut in a header or body is an explicit incomplete tail. Disagreement between lengths or any invalid complete
+body stops recovery with a damage error. Never resynchronize by looking for a plausible next tag. Duplicating
+the length catches a single damaged length before trusting it. Damage to both can look like a cut. Loss of
+whole frames at the end is indistinguishable from an older file. Keep a separate record or another copy
+if you must detect rollback. [How to recover](api.md#appending-saves).
