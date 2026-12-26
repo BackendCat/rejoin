@@ -359,7 +359,7 @@ You provide:
   `ANTT_CHECK`.
 - Machine-specific Bazel options, such as where the output goes, in a `user.bazelrc` that is not tracked.
 
-Everything at once; a step is skipped if its tool is missing, and then the exit status is 2:
+Run eight checks. Failures give 1. Otherwise skips give 2 unless `ALLOW_SKIPS=1`. Run both Python histories separately.
 
 ```
 check/all.sh
