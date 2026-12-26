@@ -1,0 +1,57 @@
+-- Feed the six edit postconditions to Sessions.edited. A caller
+-- does not have to keep the change or even see it.
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Cmp use IsTotalOrder, Ordering
+use Rattle.rejoin.specs.Counts as counts
+from Rattle.rejoin.specs.Lemmas.CounterHistory use Edit, SignedEdit
+use Rattle.rejoin.specs.Lemmas.Edits as edits
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact
+use Rattle.rejoin.specs.Lemmas.SetHistory as sets
+use Rattle.rejoin.specs.List as list
+use Rattle.rejoin.specs.LwwMap as map
+use Rattle.rejoin.specs.OrSet as set
+use Rattle.rejoin.specs.PnCounter as pn
+use Rattle.rejoin.specs.Register as reg
+from Rattle.rejoin.specs.Sessions use Effect
+from std.Logic use ◌⊎◌
+from std.Option use Option, some
+from std.Path use refl, ◌≡◌
+
+pub increment : (i by : ℕ) (old new : counts.Counts) → counts.valid old
+    → counts.Increments i by old new → Effect counts.valid counts.joined Edit i old new
+increment i by old new vo inc =
+    let d = counts.share_of i new in
+    let e : Edit i old d = (by, new, inc, refl) in
+    (d, e, edits.counter i old d vo e)
+
+pub adjust : (i by : ℕ) (old new : pn.State) → pn.valid old
+    → (counts.Increments i by old.added new.added × (new.taken ≡ old.taken))
+      ⊎ (counts.Increments i by old.taken new.taken × (new.added ≡ old.added))
+    → Effect pn.valid pn.joined SignedEdit i old new
+adjust i by old new vo step =
+    let d = pn.share_of i new in
+    let e : SignedEdit i old d = (by, new, refl, step) in
+    (d, e, edits.signed i old d vo e)
+
+pub membership : {T : Type 0} {cmp : T → T → Ordering} → IsTotalOrder cmp → IsExact cmp
+    → (i : ℕ) (old new : set.State T) → set.IsValid cmp old → sets.Edit cmp i old new
+    → Effect (set.IsValid cmp) (set.joined cmp) (sets.Edit cmp) i old new
+membership order exact i old new vo e = (new, e, edits.membership order exact i old new vo e)
+
+pub write : {T : Type 0} (cmp : T → T → Ordering) (i : ℕ) (v : T) (now : ℕ)
+    (old new : Option (reg.Written T)) → new ≡ some (reg.next i v now old)
+    → Effect reg.valid (reg.joined cmp) edits.Write i old new
+write cmp i v now old new same = (new, (v, now, same), edits.register cmp i old new (v, now, same))
+
+pub update : {K V : Type 0} (kc : K → K → Ordering) (vc : V → V → Ordering)
+    (i : ℕ) (k : K) (v : Option V) (now : ℕ) (old d new : map.State K V)
+    → map.Writes kc vc k v i now old d new
+    → Effect (map.valid kc) (map.joined kc vc) (edits.MapEdit kc vc) i old new
+update kc vc i k v now old d new writes =
+    let e : edits.MapEdit kc vc i old d = (new, k, v, now, writes) in
+    (d, e, edits.key-write kc vc i old d e)
+
+pub edit : {T : Type 0} (cmp : T → T → Ordering) (i : ℕ) (old d new : list.State T)
+    → edits.Operation cmp i old d new
+    → Effect list.IsValid (list.joined cmp) (edits.ListEdit cmp) i old new
+edit cmp i old d new op = (d, (new, op), edits.item-edit cmp i old d (new, op))

@@ -9,7 +9,7 @@ from Rattle.rejoin.specs.Lemmas.History use at-site, grows, keeps, online, safe
 from Rattle.rejoin.specs.Lemmas.Recovery use restore-iff
 from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice, Reached, merges
 from Rattle.rejoin.specs.Sessions use
-    Active, Calls, Fresh, Writers, begin, crash, create, merge, reopen, save, send, take
+    Active, Calls, Effect, Fresh, Writers, begin, crash, create, merge, reopen, save, send, take
 from native.Decide use ℕ_discrete
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -168,3 +168,21 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
   merged-all {w = w} past j ids all e is =
       let (i, live, here) = source past e is in
       (seen-below laws (gathered past j ids) e.2 (received w (w.disk j) ids i (all i live) e.2 here)).1
+
+mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
+    {edit : ℕ → A → A → Type 0} {base : A} {r : Writers} {w : World A}
+    (past : Calls valid join edit base r w) (i : ℕ) (live : Active i r) where
+  pub edited : (new : A) → Effect valid join edit i (w.disk i).state new
+      → (next : World A) × Calls valid join edit base r next × ((next.disk i).state ≡ new)
+        × (d : A) × Among (i, (w.disk i).state, d) next.made × (join (w.disk i).state d ≡ new)
+  edited new (d, made, (good, same)) =
+      (commit join w i d, save past i live d made good,
+       ap (λ c. c.state) (at-site w.disk i (combined join (w.disk i) (single d))) ∙ same,
+       d, inl refl, same)
+
+  pub joined : (p : Copy A) → Among p w.sent
+      → (next : World A) × Calls valid join edit base r next
+        × ((next.disk i).state ≡ join (w.disk i).state p.state)
+  joined p sent =
+      (take join w i p, merge past i live p sent,
+       ap (λ c. c.state) (at-site w.disk i (combined join (w.disk i) p)))

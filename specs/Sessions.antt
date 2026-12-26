@@ -46,3 +46,9 @@ mod _ {A : Type 0} (valid : A → Type 0) (join : A → A → A)
         → (p : Copy A) → Among p w.sent → Calls r (take join w i p)
     crash : {r : Writers} {w : World A} → Calls r w → (old i : ℕ)
         → Active old r → Fresh i r → Calls ((i, some old) ∷ r) (reopen join w old i)
+
+-- The successful result of an edit, with its private contribution.
+abbrev pub Effect : {A : Type 0} → (A → Type 0) → (A → A → A)
+    → (ℕ → A → A → Type 0) → ℕ → A → A → Type 0
+Effect {A} valid join edit i old new =
+    (d : A) × edit i old d × (valid d × (join old d ≡ new))

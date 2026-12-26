@@ -11,6 +11,7 @@ pub mod Totals
 pub mod CounterHistory
 pub mod Sums
 pub mod Edits
+pub mod Effects
 pub mod Exact
 pub mod Entries
 pub mod Counts
