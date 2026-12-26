@@ -285,7 +285,8 @@ Each patch in `tests/refused/` names the failure that the check expects.
 The twelve `code/document-*.patch` files drop a document or generation
 check, save a packet as a file, reuse a writer, skip a repair or a
 receipt, lose an increment, change a write time, count down as up, take
-over a bare state under a wrong id, or give a wrong reason for a refusal.
+over a bare state under a wrong id, or give a wrong reason for a refusal. `specs/sessions-*.patch` let the writer from
+before a restart go on, or leave a device out of the last exchange.
 
 Some examples also have proofs. `sites` has a verdict about what a set and a counter hold after late and repeated deliveries, and
 `restore` shows that a caller gets the validity of a rebuilt set and the meaning of `==` (its proofs take upstream's rule set

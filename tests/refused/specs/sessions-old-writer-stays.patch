@@ -1,0 +1,12 @@
+Let the writer from before a restart go on beside the new one.
+Refused: retired
+
+--- a/specs/Sessions.antt
++++ b/specs/Sessions.antt
+@@ -18,5 +18,5 @@
+ abbrev pub Active : ℕ → Writers → Type 0
+ Active _ [] = ⊥
+-Active i (row ∷ rows) = (i ≡ row.0) ⊎ ((some i ≢ row.1) × Active i rows)
++Active i (row ∷ rows) = (i ≡ row.0) ⊎ ((row.1 ≡ row.1) × Active i rows)
+ 
+ -- A checkpoint crossing a crash is a private whole transfer in the

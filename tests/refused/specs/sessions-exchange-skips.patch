@@ -1,0 +1,12 @@
+Leave a device out of the last exchange.
+Refused: received
+
+--- a/specs/Sessions.antt
++++ b/specs/Sessions.antt
+@@ -33,5 +33,5 @@
+   abbrev pub exchange : World A → Copy A → List ℕ → Copy A
+   exchange _ local [] = local
+-  exchange w local (i ∷ rest) = combined join (exchange w local rest) (w.disk i)
++  exchange w local (i ∷ rest) = exchange w local rest
+ 
+ -- Boundaries are durable replacements, even if the process dies

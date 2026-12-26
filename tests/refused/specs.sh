@@ -18,7 +18,8 @@ for patch in tests/refused/specs/*.patch; do
     continue
   fi
   for name in $(sed -n 's/^Refused: //p' "$patch"); do
-    grep -q "^src/.*: in \`$name\`:" "$work/log" || { echo "$patch: \`$name\` was not refused" >&2; failed=1; }
+    # AnTT names the declaration before some errors and after others.
+    grep -qE "^src/.*(: in \`$name\`:|\(in \`$name\`\)$)" "$work/log" || { echo "$patch: \`$name\` was not refused" >&2; failed=1; }
   done
 done
 [ "$failed" = 0 ] && echo "every patch is refused where it says"
