@@ -130,8 +130,7 @@ A Document holds rule 4 and the order in rule 2, if you tell the truth about sav
 4. **Merge only states of the same document.** A bare state doesn't say which one it is of.
 5. **Don't rebuild a state from its values**, not even when all sites show the same. A message that is still on its way can delete what is new, or bring back what was removed.
    If you have to, [make it a new document](api.md#starting-afresh).
-6. **Use one clock for registers and maps.** `now` has the same unit and start on every site and in every version of your program. Of two writes at once the greater number stays, so
-   milliseconds win over seconds, and a fast clock wins over somebody who wrote later. If you change the unit, [change the schema](api.md#a-new-version-of-your-program): nothing notices if you forget it.
+6. **Use one clock for registers and maps.** Keep one unit and epoch across sites and versions. A future time can hide concurrent writes. A new write advances past the time seen for that key or overflows. If you change units, [change the schema](api.md#a-new-version-of-your-program).
 7. **Write only what somebody changed.** A default that a new device sets, or a field that a form sets again, is the latest write, and wins over what others chose.
 
 With several parts in one document, also:

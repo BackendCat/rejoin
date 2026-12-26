@@ -149,7 +149,7 @@ Tests also check that a rejected packet with a complete foreign label reports th
 - The caller writes the file. The library trusts `saved()`. Nor can it tell that a file is an [old copy](docs/api.md#an-old-copy-of-the-file).
 - Sync the file and, after replacement, its folder before showing "saved".
 - A document file or packet has no checksum. One changed bit can turn 5 into 4 and spread to every device. Keep an independent record and a backup. Trust only known senders.
-- `now` needs one unit everywhere: milliseconds always beat seconds.
+- Use one `now` unit. Future times hide concurrent writes.
 - The state keeps records of removed lines, used keys and old ids. [Sizes](docs/api.md#how-large-a-list-can-be).
 - No text type for typing together: take Yjs, Automerge or Loro for that.
 - Only x86-64 Linux. Out of memory aborts.

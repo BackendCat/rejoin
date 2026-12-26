@@ -93,7 +93,7 @@ or if you store and label the bytes yourself, use a `Replica`. Both hold the sam
 |---|---|---|
 | `document` | to each document | two documents run into one |
 | `generation` | [when you rebuild](#starting-afresh) a document from its values | an old message deletes new items, or brings back removed ones |
-| `schema` | [when a type, its order or its bytes change, or the unit of `now`](#a-new-version-of-your-program) | values are read as something else, or the greater unit wins for good. Nothing tells you |
+| `schema` | [when a type, its order or its bytes change, or the unit of `now`](#a-new-version-of-your-program) | values are read as something else, or times become incomparable silently |
 
 ### Start and save
 
@@ -316,7 +316,7 @@ If a type, its order, its bytes or the unit of `now` changes, take a new schema 
 ### What the label can't do
 
 - It is no signature. Whoever can write a packet can write any label, also yours, over a state of another document. A Document takes it. So take packets only over a channel that shows who sent them.
-- It says nothing about what your program means. Two versions that count `now` in seconds and in milliseconds under one schema number merge without an error, and the milliseconds win for good.
+- Different units under one schema merge silently. A future time can hide concurrent writes.
 - It names the last writer, and nothing checks that nobody else has that id.
 
 ## Maps
@@ -329,8 +329,7 @@ same number. They return the change, a map with that one entry, and any site may
   a set.
 - `set` is a write also if the value stays the same. A new device that sets its defaults, or a form that sets every field, writes later than the others did, and so replaces what they chose. Set only what
   somebody changed, and show a default where `get` gives `None`.
-- `now` needs the same unit and the same start on all sites, and in all versions of your program. Of two writes that did not know of each other, the one in milliseconds wins over the one in
-  seconds, and so does your new version over the old one, if it changed the unit.
+- Use one unit and epoch for `now` across sites and versions. A write stores at least one past the last time seen for this key. It can overtake a future time unless that time is already at the maximum.
 - "Later" means the greater number. Somebody whose clock is behind can write last and still lose.
 
 - A change holds one key, and nothing about the others. A site that has the earlier writes needs no more. One that starts from nothing, or that missed a change,
@@ -543,7 +542,7 @@ wrong one can do, and what to look at first:
 | Type | What a wrong state can do | Compare before the merge |
 |---|---|---|
 | `GCounter`, `PnCounter` | make a count as large as it likes. With your count at 2^64 - 1, each `increment` is `Overflow` | `counts()`, for `PnCounter` of `added()` and `taken()`: yours must not be above the one in your state, and another's not above what it can have counted |
-| `LwwRegister` | win until your clock passes its time, or replace the value with a time that looks right. At 2^64 - 1, each `write` is `Overflow` | the `time` in `written()` with your clock, and its value with yours |
+| `LwwRegister` | hide concurrent writes or replace the value with a time that looks right. At 2^64 - 1, each `write` is `Overflow` | the `time` in `written()` with your clock, and its value with yours |
 | `LwwMap` | the same for each key, or remove them all | `newest_time()` with your clock. `changed_by` shows which keys will read differently, also when the time looks right |
 | `OrSet` | remove every value, by naming all adds as seen, and make the coming adds of any site vanish. With your count at 2^64 - 1, each `add` is `Overflow` | `context()`: your count must not be above the one in your state, and another's not above what it can have added: adds up to that number count as seen and removed. That values are removed looks like an honest removal |
 | `List` | remove every item, and some that others are just inserting. With the clock at 2^64 - 1, only `remove` works | `newest()` with that of your list: it grows by one at most for each edit that somebody made. That items are removed looks like an honest removal |
