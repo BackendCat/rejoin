@@ -122,7 +122,7 @@ Each edit but `remove` of a set returns a `Result`. If a number no longer fits o
 
 With `use rejoin::Stored`, every type has `to_bytes()` and `from_bytes(&[u8]) -> Option<Self>`. Use them to:
 
-- **Save** the whole state, `site.state().to_bytes()`. After a restart, a device goes on from it.
+- **Save** the whole state, `site.state().to_bytes()`, after each edit and each merge. After a restart, a device goes on from it under the same id.
 - **Send** the change that an edit of a map or a list returns: a small state with that one edit. `change()` on the replica of a counter gives this site's own counts.
 
 Save first, then send. From [`examples/settings`](examples/settings/src/main.rt), where a phone and a laptop share settings:
@@ -140,7 +140,9 @@ Save first, then send. From [`examples/settings`](examples/settings/src/main.rt)
 
 A change may arrive late, twice or out of order. It doesn't know the rest, so never restart from one. A new device gets a whole state first. Send a whole state now and then: it brings what was in lost changes, if its site has seen them.
 
-The other device reads both with `from_bytes`, which gives `None` for a message that was cut short, and merges them. `changed_by` lists the keys that will read differently, so call it before `merge`. Merge also if it lists none.
+The other device reads both with `from_bytes`, which gives `None` for a message that was cut short, and merges them. `changed_by` lists the keys that will read differently, so call it before `merge`. Merge and save also if it lists none: a removal can arrive before its write.
+
+A file can't tell that it is an old copy. If it comes from a backup, a disk image, a synced folder or another device, claim a new id, and merge another device's whole state before the first edit, as the example does at its end. Under the old id, new edits can vanish. [What else your program has to do](docs/guarantees.md#your-part).
 
 The first byte is the number of the format, and a format never changes under its number: [`docs/format.md`](docs/format.md). The bytes have no checksum, aren't encrypted, and don't say what `K` and `V` are: read them as the type that wrote them.
 
@@ -192,10 +194,10 @@ Tests compare every type with a log of the updates. **[All promises](docs/guaran
 
 ## Limits
 
-- Every site needs an id of its own: draw 64 random bits from the system once, and save them beside the state. Sites that share one lose increments, adds and items without an error. A copied phone or an old backup needs a new id, and a whole state from another site before you edit.
-- Of two writes at once the later stays, and nothing tells of the other. `now` needs one unit on all sites and in all versions of your program: milliseconds win over seconds for good. A clock far ahead wins until the others pass it.
+- Every site needs an id of its own: draw 64 random bits from the system once, and save them beside the state. Sites that share one lose increments, adds and items without an error.
+- Of two writes at once the one with the greater time stays, and nothing tells of the other. `now` needs one unit on all sites and in all versions of your program: milliseconds win over seconds for good. A clock far ahead wins until the others pass it.
 - States are not signed. A hostile peer, or one flipped bit, can raise a count, empty your set, map or list, make coming edits of others vanish, or end yours for good, and it spreads. [Compare before you merge](docs/api.md#before-you-merge-what-somebody-sent).
-- A list keeps a mark for each removed item, and can grow by moves alone: three items took 330 KB after 10,000 moves, and so did the next change. 5,000 items took 0.7 MB.
+- A list keeps a mark for each removed item, and can grow by moves alone: three items took 330 KB after 10,000 moves, and so did the next change. 5,000 items took 0.7 MB. Don't rebuild it from its items: [a late message can delete a new one](docs/api.md#starting-afresh).
 - A map keeps an entry for each key ever used.
 - Registers and sets have only their whole state to send. Counters and sets keep every site's id for ever.
 - There is no text type.

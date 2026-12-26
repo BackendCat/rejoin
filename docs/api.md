@@ -42,8 +42,9 @@ same number. They return the change, a map with that one entry, and any site may
 
 - Of two writes that did not know of each other, the earlier is gone from every copy after the merges, and nobody is told. If both matter, give each site a key of its own, or use
   a set.
-- `now` needs the same unit and the same start on all sites, and in all versions of your program. A site that gives milliseconds wins over one that gives seconds for good, and so
-  does your new version over the old one, if it changed the unit.
+- `now` needs the same unit and the same start on all sites, and in all versions of your program. Of two writes that did not know of each other, the one in milliseconds wins over the one in
+  seconds, and so does your new version over the old one, if it changed the unit.
+- "Later" means the greater number. Somebody whose clock is behind can write last and still lose.
 
 - A change holds one key, and nothing about the others. A site that has the earlier writes needs no more. One that starts from nothing, or that missed a change,
   gets a whole state: `other.state()`, or its bytes. Send one now and then, since you may not notice a loss.
@@ -89,6 +90,8 @@ returns the change, a small list that any site may merge.
   the list that is left, so `to` is where it stands afterwards.
 - An `Item` has an `id`, a `Dot`, and `value`, a reference. The id stays when the item moves or gets another value. Between two edits a merge can shift every index, so a screen
   that waits for a user keeps the id, and asks `index_of(id)` when the user has chosen. It gives `None` if the item isn't shown now: it was removed, or its insert hasn't arrived.
+- A change can be merged twice, but an edit that is made twice is two edits: a second `remove(0)` removes the next item. So if a crash leaves you in doubt, read the file and look for the id before you
+  try again.
 - Two sites move one item: it stands where the later move put it, and only there. Two sites `set` one item: the later value stays. "Later" is by a number that the list counts itself,
   one past the greatest that the site has seen in any state or change, so there is no clock to pass in. At equal numbers the higher site id wins.
 - One site moves an item and another one gives it a new value: both are kept.
@@ -107,6 +110,7 @@ returns the change, a small list that any site may merge.
   move of 9 counts.
 - `EditError::OutOfRange` means that the index is not in the list, and `EditError::Overflow` that the list has seen the number 2^64 - 1. Then nothing changes. `OutOfRange` goes first, and `move_to(i, i)` and `remove` never overflow.
   That number can come from a list that shows nothing, so a hostile peer can end all edits but removals. `newest()` tells it.
+- `newest()` doesn't tell whether a message has arrived. A removal takes no number of its own, so two lists can have the same `newest()` although one of them lacks a removal.
 - A list compares and merges like the other types, so what was said of changes of a map holds: save the state, and the changes that wait, before you send one. A change that got lost comes
   with the next whole state of a site that has seen it, so send one now and then, and never restore a site from a change.
 - Changes that wait for a signal can be joined: keep one list of them, `waiting.merge(&change)`, and send that. Any site may merge it, once or twice, before or after others. A change alone spells
@@ -166,16 +170,16 @@ A change and a whole state have the same type and go through the same two calls,
 
 | | What | When |
 |---|---|---|
-| Save | the whole state, `site.state().to_bytes()` | after an edit, and before the change goes out |
+| Save | the whole state, `site.state().to_bytes()` | after each edit and each merge, before you send or show anything, or tell the sender that you have it |
 | Send | the change, `site.set(key, value, now)?.to_bytes()` or `site.change().to_bytes()` | after it is saved |
 
 - Never restore a site from a change. Nothing in the bytes tells them apart, and what is missing comes back wrong: a site that forgot a removal
   takes the older value again when it arrives late.
+- Save also after a merge that changes nothing that you can see. It can have brought a removal that is here before the write that it removes.
+- If `from_bytes` gives `None` for a message, nothing of it was taken. Tell the sender, or at least don't say that it arrived, so that it is sent again.
 - No part of the bytes says which site wrote them, though its id can be in them many times. Nor do they list who wrote: an id can be missing there though its site has written. Keep the id beside the file, and never choose a new one by
   looking at which are absent.
-- If the newest state is lost, an older one is not enough under the old id: the site would use counts and dots again that others have seen, and its new updates would be taken for
-  old ones. Claim a new id, and merge a whole state of another site before you edit.
-- To replace a file, write a new one, sync it and rename it, as [`examples/settings`](../examples/settings/src/main.rt) does. A file cut short is refused whole.
+- To replace a file, write a new one, sync it, rename it and sync the folder, as [`examples/settings`](../examples/settings/src/main.rt) does. A file cut short is refused whole.
 
 <!-- example: examples/restore/src/lib.rt 60-65 -->
 ```rattle
@@ -199,6 +203,38 @@ pub fn written_and_read<S: Stored>(state: &S) -> Option<S>
 - `None` can mean a file that was cut short, one of another type, or one by a newer version of this crate, if that has another format. To tell them apart, write a number of your own in
   front.
 
+### After a restart or a restore
+
+After an ordinary restart a site reads its file and claims the id that it always had. That is right if the file is the last one that this site saved.
+
+`from_bytes` can't check that, since an old copy is a good state too. So your program, or the person who uses it, has to assume an old copy in these cases:
+
+- the file or the whole disk was restored from a backup or an image;
+- the file lies in a folder that another program keeps in sync, which can put an older version there;
+- the file was copied to another device. Then the first device may still go on under the old id.
+
+Under the old id, a counter that others know as 15 and that went back to 10 would read 12 after `increment(2)`, and 15 again after the next merge: the 2 are lost. Do this instead:
+
+1. Claim a new id, and save it beside the state.
+2. Before the first edit, merge a whole state of another site, or of several if they have heard different things. That brings back all that this site had sent and they had merged.
+3. What it had never sent is lost. Tell the user how old the backup is.
+
+[`examples/settings`](../examples/settings/src/main.rt) has both cases: `reopen` with the old id, and `come_back_from_a_backup`.
+
+## Starting afresh
+
+A state remembers what was removed, and so it grows. If all sites show the same, it is tempting to make a new state from the values and to forget the rest. But an old message can still be on its
+way, or wait in a queue, in a backup or on a phone that is switched off. Merged into the new state, it does harm. If a site counts its items from 1 again, the old removal of its first item
+deletes the new first item. If it takes a new id, an old insert brings back an item that was removed, and an old counter is added to the new one. `agreement_does_not_retire_old_messages` in
+[`src/tests/lifetime.rt`](../src/tests/lifetime.rt) shows both for a list.
+
+So keep the state as it is while such a message can arrive. If it gets too large, start a new document:
+
+1. Put a number in front of every file and message, the *generation* of the document. Merge only what has the same generation as your state. What has no number is of the oldest one.
+2. Let all sites stop editing and exchange what they have. Edits of a site that you can't reach now can't be merged later: somebody has to make them again by hand.
+3. One site makes the new state from the values, and saves it with the next generation. The others take over this state. If each made its own, every item of a list would be there twice.
+4. Forget the ids of items that you kept elsewhere, such as the selected one. An old id can be that of another item now.
+
 ## Before you merge what somebody sent
 
 A state can speak for every site, also for yours, and a merge has no way back. So take states only from sites that you trust, or from a channel that signs them. What a
@@ -212,7 +248,7 @@ wrong one can do, and what to look at first:
 | `OrSet` | remove every value, by naming all adds as seen, and make the coming adds of any site vanish. With your count at 2^64 - 1, each `add` is `Overflow` | `context()`: your count must not be above the one in your state, and another's not above what it can have added: adds up to that number count as seen and removed. That values are removed looks like an honest removal |
 | `List` | remove every item, and some that others are just inserting. With the clock at 2^64 - 1, only `remove` works | `newest()` with that of your list: it grows by one at most for each edit that somebody made. That items are removed looks like an honest removal |
 
-If an honest state has a higher count for your id than your own state, then you are the one that was set back: claim a new id.
+If an honest state has a higher count for your id than your own state, then your file is an old copy, or somebody else uses your id: claim a new one. A lower or equal count doesn't show that your file is the last one, since the others may not have heard of your last edits.
 
 ## Building a state from its parts
 
@@ -235,6 +271,8 @@ pub fn save_and_load<T: Element + Drop>(set: &OrSet<T>) -> Option<OrSet<T>> {
 
 A state that you read from a peer or a disk may be wrong. `from_counts`, `from_parts` of a counter and `from_written` accept any parts. `OrSet::from_parts`
 refuses an entry whose add the context does not cover. States from `entries()` and `context()` are proved valid, so for them it returns `Some`.
+
+Read all parts from the same state, and save them together. Entries that are older than their context are accepted, and then each value that was added in between counts as removed, on every site that merges it.
 
 ## Proving something about your own function
 

@@ -101,6 +101,8 @@ the choice of a new one are checked apart from it: they are proved against `spec
 are not proved. `src/tests/bytes.rt` holds the bytes of a state of each type, of each kind of value and of the order of each key type, written
 without `Pack`. For a list it also has bytes that spell a shared way in another way, which are refused, and a file of 1.6 MB whose places have 200 million steps if each
 is spelled out. It cuts and mangles the bytes of random states: what is accepted has to give the same bytes again.
+`src/tests/lifetime.rt` has short histories of what goes wrong between the calls: a list that is rebuilt while old messages are on their way, a merge that was not saved, an edit that is repeated. They show
+what the library does then, and why `docs/guarantees.md` asks a program to avoid it.
 `src/tests/states/` holds what each version since 0.2.0 saved, written by the program `tests/states` when built with that version. This version has to read it, go on from it and
 save it as the same bytes.
 
@@ -116,8 +118,8 @@ save it as the same bytes.
 - Unique ids. Convergence does not need them; meaning does (lost increments, lost adds). `Replica::claim` says in its
   comment that no other site may use the id.
 - Restarts. A site restored from an old backup that keeps its id reuses counts and dots. Its new updates can be
-  lost, and so can older adds that other sites already hold. Save the whole state before you send a change, and restore from that. If
-  it is lost, come back under a new id and merge a whole state of another site before you edit. A change alone is not a backup: it lacks
+  lost, and so can older adds that other sites already hold. No call can notice that, since an old state is a valid one. [What a program has to do](api.md#after-a-restart-or-a-restore)
+  is to save the whole state after each edit and each merge, and to come back under a new id if its file may be an old copy. A change alone is not a backup: it lacks
   all else that the site knew, and an older write that arrives late then stays (`a_site_restored_from_its_last_change_forgets_a_removal`).
 - Growth. Each id stays in a counter and in a set's context for ever, and each key in a map. Entries of a set go when they are removed. A list keeps a mark
   for each removed item.

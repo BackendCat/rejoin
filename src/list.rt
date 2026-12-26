@@ -148,9 +148,9 @@ impl<T: Element + Drop> List<T> {
         None
     }
 
-    /// The greatest number that this list has seen. The next edit gets the one after it, and each edit counts one up from what its
-    /// site had seen, so a list has at most one for each edit. A number far above that is damage or malice, and at 2^64 - 1 all
-    /// edits but removals fail for good: look at a list from elsewhere before you merge it.
+    /// The greatest number that this list has seen. Each edit but a removal takes the next one, so a list has at most one for each
+    /// edit. A number far above that is damage or malice, and at 2^64 - 1 all edits but removals fail for good: look at a list from
+    /// elsewhere before you merge it. Two lists with the same number can still differ by a removal.
     pub fn newest(&self) -> u64
         ensures { result ≡ self.now.clock }
     {

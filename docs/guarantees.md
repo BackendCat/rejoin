@@ -1,6 +1,6 @@
 # What rejoin promises
 
-The rows are about version 0.3.1. *Proof*: AnTT checked the contract or lemma that is named, for every input, in a build with proofs. *Tests* are functions in
+The rows are about version 0.3.2. *Proof*: AnTT checked the contract or lemma that is named, for every input, in a build with proofs. *Tests* are functions in
 `src/tests.rt` and `src/tests/`. *Nothing*: we mean it, and no check of ours holds it.
 
 The contracts say what each call gives, also when it has to give an error, so a library that refuses everything does not keep them.
@@ -17,7 +17,7 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 | A message that got lost does no harm: the next whole state of a copy that has seen it brings it | proof that a state holds all that went into it; tests | `seen-below`; `a_deep_list_is_right_after_a_repair` |
 | The small change that an edit of a map or a list returns does the same as the whole state would, for whoever has seen the rest | proof, tests in any order, twice, and from nothing | `merges` of `Writes` and of `Edits`, `change-reaches`; `changes_alone_are_enough` |
 | `change()` of a counter brings this site's counts, also those of changes that got lost | proof, tests | `share-brings`; `a_change_of_a_counter_brings_that_site_alone` |
-| An old state, mine or another's, changes nothing that is newer here | proof, tests | `seen-below`; `an_older_state_does_not_bring_an_old_place_back`, `an_older_write_does_not_bring_a_removed_key_back` |
+| An old state, mine or another's, changes nothing that is newer here | proof, tests | `seen-below`; `an_older_state_does_not_bring_an_old_place_back`, `an_older_write_does_not_bring_a_removed_key_back`, `agreement_does_not_retire_old_messages` |
 
 **Two edits of one thing**
 
@@ -41,7 +41,7 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 | An edit that gives an error changes nothing, and the error says why | proof, tests | `outcome`; `an_edit_that_is_refused_changes_nothing`, `a_full_count_is_an_error_and_changes_nothing` |
 | A value that is removed stays away until somebody adds it who had not seen the removal, or does so again | proof, tests | `removal-stays-merged`, `removal-takes-seen`; `sets_agree_with_the_log` |
 | An item with a value and a place that nobody removed is shown, once | proof | `living-is-shown`, `shown-once` |
-| The id of an item stays when it moves or changes, and `index_of` finds it, or gives `None` | proof | `moves`, `sets`, `index_of` |
+| The id of an item stays when it moves or changes, and `index_of` finds it, or gives `None` | proof, tests | `moves`, `sets`, `index_of`; `resolve_a_selection_again_after_a_merge` |
 | `changed_by` lists each key that will read differently after the merge, and no other | proof, tests | `are-changed`; `changed_by_lists_the_keys_that_then_read_differently` |
 | The value of a counter doesn't wrap round | proof | `value` (`fits`) |
 
@@ -53,7 +53,7 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 | Bytes that are cut short, go on, or are of another of the six types give `None` | proof (cut and longer: by how the types are built), tests with each cut | `accepts`, `untagged`; the same test, `is_written_as` |
 | What is accepted can be merged, and all promises of merging hold for it | proof | `accepts` (`valid`) |
 | Equal states have equal bytes, on every machine | proof | `to_bytes` |
-| What 0.2.0 and 0.3.0 saved is read, edited further and saved as the same bytes. 0.1 had no bytes | tests with states that those versions wrote, and with fixed bytes for each type and order | `states_that_0_2_0_saved_are_read`, `states_that_0_3_0_saved_are_read`; `the_bytes_of_counters_stay` and its siblings |
+| What 0.2.0, 0.3.0 and 0.3.1 saved is read, edited further and saved as the same bytes. 0.1 had no bytes | tests with states that those versions wrote, and with fixed bytes for each type and order | `states_that_0_2_0_saved_are_read`, `states_that_0_3_0_saved_are_read`, `states_that_0_3_1_saved_are_read`; `the_bytes_of_counters_stay` and its siblings |
 
 **In any program**
 
@@ -69,17 +69,32 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 |---|---|---|
 | Copies that are saved, read back and merged in between are equal to ones that never were | proof | `back` with `converges` |
 | A move or a value that arrives before its item is kept, and shows once the item is there | tests | `changes_alone_are_enough` |
+| A removal of a key that arrives before the older write, and is saved, still wins over it after a restart | tests | `save_even_an_invisible_receive` |
+| A site that comes back from an old copy under a new id, and merges a state that has seen its later edits, has them again | proof that a state holds all that went into it; the output of an example | `seen-below`; the end of `examples/settings` |
 | Changes that wait can be merged into one, which does the same | proof, tests | `laws`; `a_deep_list_is_right_after_a_repair` |
 | Copies whose ids collide still end up equal, though edits are lost | proof, tests | `converges` (no premise on ids); `sites_that_share_an_id_still_converge` |
 | A key whose time is at the maximum stops that key alone, and a list whose clock is can still remove | proof, tests | `a_last_time_of_a_key_stops_that_key_alone`, `a_full_clock_of_a_list_is_an_error_and_changes_nothing` |
 
 ## What we rely on
 
-- **Each site has an id of its own.** If two share one, increments, adds and items vanish without an error. Draw 64 random bits from the system once, and keep them beside the state.
-- **Your store.** After a restart, a site needs the state after its last edit. With an older one it uses numbers again that others know, and new edits vanish. Save before
-  you send. If all you have is a backup, or a copied phone or machine, take a new id and merge a whole state of another site before you edit.
-- **Clocks, for registers and maps.** `now` has the same unit and start on every site and in every version of your program: one that gives milliseconds wins over one that gives
-  seconds, for good.
+### Your part
+
+The proofs are about the calls. What your program does between them is up to you, and a mistake there loses edits without an error.
+
+1. **Give each site an id of its own.** If two sites share one, they give the same numbers to different edits, and increments, adds and items vanish. Draw 64 random bits from the
+   system once, and keep them beside the state. Two windows that open one file are two sites as well: let only one of them edit it.
+2. **Save the whole state after each edit and each merge. Only then send it, show it, or tell the sender that you have it.** Otherwise a crash takes back what others already count on.
+   Save also if a merge changed nothing that you can see. A removal can arrive before the write that it removes, and a site that forgets the removal shows the write when it comes.
+3. **After a restart, keep the id only if the file is the last one that this site saved.** That is the everyday case. From an older file, the site would use numbers again that others
+   have seen, and its new edits would be taken for old ones. The file can't tell you: an old copy is as good a state as the last one. So your program or its user has to assume an old copy
+   after a restore from a backup or a disk image, and if the file comes from a synced folder or another device. [Then take a new id](api.md#after-a-restart-or-a-restore).
+4. **Don't rebuild a state from its values**, not even when all sites show the same. A message that is still on its way can delete what is new, or bring back what was removed.
+   If you have to, [make it a new document](api.md#starting-afresh).
+5. **Use one clock for registers and maps.** `now` has the same unit and start on every site and in every version of your program. Of two writes at once the greater number stays, so
+   milliseconds win over seconds, and a fast clock wins over somebody who wrote later.
+
+### The rest
+
 - **Your transport and disk for each bit.** There is no checksum. One changed bit can be another good state, and after a merge it spreads to all.
 - **AnTT and Rattle's compiler.**
 
@@ -91,10 +106,12 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
   [compare before you merge](api.md#before-you-merge-what-somebody-sent).
 - **That a removed text is gone from every disk.** It leaves the state, but old files and messages have it, and parts of places stay.
 - **That states get smaller.** Each id stays in counters and sets, each key in a map, 34 bytes for each removed item of a list. A list can also grow by moves alone: three items that
-  were moved 10,000 times to and fro took 330 KB, and each further move sent as much. To start afresh, make a new list from the values, once all sites have the same.
+  were moved 10,000 times to and fro took 330 KB, and each further move sent as much. The only way back to a small one is [a new document](api.md#starting-afresh).
 - **A bound on time or memory.** [Measured](api.md#how-large-a-list-can-be): a list is pleasant up to some thousand items. For strangers' lists take at most 1 MB.
 - **That two moves that belong together win together**, or that a moved item keeps its index or neighbour after a merge.
-- **That a state says what it holds.** Read it as the type that wrote it. A newer format, a broken file and a wrong type are all `None`. Put a number of your own in front.
+- **That an edit which you repeat counts once.** A change can be merged twice, but a second `remove(0)` removes the next item. If you don't know whether an edit was saved, read the file first.
+- **That a state says what it holds.** `None` doesn't tell a newer format from a broken file. A map of `u64` that is read as one of `i64` is accepted, with other values, and so is
+  a state of another document. Put a number of your own in front of the bytes, and look at it first.
 - **That two spellings of one letter are one key.** Texts are compared byte by byte. Normalize them first.
 - **A list on several threads.** `List` is not `Send`. Keep it on one thread and pass its bytes.
 - **Text that is edited letter by letter, undo, and small changes for registers and sets.**
