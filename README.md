@@ -67,7 +67,7 @@ steps: 12 and 12
 
 You need Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, an x86-64-v3 processor, and [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`. [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) has that Rattle already built, unofficially. [Building it yourself](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) takes hours.
 
-Then make a folder with five files. `.bazelversion` and `.bazelrc` are copies of this repository's, and `src/main.rt` is the example above. `MODULE.bazel`:
+Make a folder with five files. `.bazelversion` and `.bazelrc` are copies of this repository's, and `src/main.rt` is the example above. `MODULE.bazel`:
 
 ```starlark
 bazel_dep(name = "rejoin")
@@ -120,7 +120,7 @@ Each edit but `remove` of a set returns a `Result`. If a number no longer fits o
 
 ## Settings on two devices
 
-With `use rejoin::Stored`, every type has `to_bytes()` and `from_bytes(&[u8]) -> Option<Self>`. Use them to:
+With `use rejoin::Stored`, every type has `to_bytes()` and `from_bytes(&[u8]) -> Option<Self>`.
 
 - **Save** the whole state, `site.state().to_bytes()`, after each edit and each merge. After a restart, a device goes on from it.
 - **Send** the change that an edit of a map or a list returns: a small state with that one edit. `change()` on the replica of a counter gives this site's own counts.
@@ -202,6 +202,7 @@ The compiler proves the following in every proved build:
 - A map keeps an entry for each key ever used.
 - Registers and sets have only their whole state to send. Counters and sets keep every site's id for ever.
 - There is no text type.
+- Only x86-64 Linux, no phones.
 - Running out of memory aborts the program.
 - The Rattle compiler is not itself verified; its [threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md) lists what you trust.
 
