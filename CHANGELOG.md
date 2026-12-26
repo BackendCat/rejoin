@@ -13,6 +13,7 @@
   the others chose.
 - The comment at `List::newest()` said that each edit takes a number. A removal takes none, so the number doesn't tell whether a message arrived.
 - `docs/guarantees.md` said that bytes of a wrong type always give `None`. A map of `u64` that is read as one of `i64` is accepted.
+- README's recipe for a new project left out `proofs/Lib.antt`. Without it, the build refused a program at its first `x + 1`.
 - Eleven new tests in `src/tests/lifetime.rt` show what goes wrong if a program does otherwise. Tests also read what 0.3.1 saved.
 
 No call, clause or byte of 0.3.1 changed.

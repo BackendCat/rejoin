@@ -67,7 +67,7 @@ steps: 12 and 12
 
 You need Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, an x86-64-v3 processor, and [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`. [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) has that Rattle already built, unofficially. [Building it yourself](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) takes hours.
 
-Make a folder with five files. `.bazelversion` and `.bazelrc` are copies of this repository's, and `src/main.rt` is the example above. `MODULE.bazel`:
+Make a folder with six files. `.bazelversion` and `.bazelrc` are copies of this repository's, and `src/main.rt` is the example above. `proofs/Lib.antt` has [three lines](#prove-your-own-function), without which the build refuses even `x + 1`. `MODULE.bazel`:
 
 ```starlark
 bazel_dep(name = "rejoin")
@@ -169,7 +169,7 @@ After merging each other's changes, both hold eggs, rye bread and apples, the ap
 
 ## Prove your own function
 
-To prove something about code that merges, add `proofs/Lib.antt`:
+The `proofs/Lib.antt` of your program:
 
 ```antt
 from RattleGenerated.Prelude use ThisTarget
