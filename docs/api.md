@@ -166,16 +166,18 @@ A change and a whole state have the same type and go through the same two calls,
 
 | | What | When |
 |---|---|---|
-| Save | the whole state, `site.state().to_bytes()` | after an edit, and before the change goes out |
+| Save | the whole state, `site.state().to_bytes()` | after every edit or receipt, before acknowledging it or sending its effects |
 | Send | the change, `site.set(key, value, now)?.to_bytes()` or `site.change().to_bytes()` | after it is saved |
 
 - Never restore a site from a change. Nothing in the bytes tells them apart, and what is missing comes back wrong: a site that forgot a removal
   takes the older value again when it arrives late.
 - No part of the bytes says which site wrote them, though its id can be in them many times. Nor do they list who wrote: an id can be missing there though its site has written. Keep the id beside the file, and never choose a new one by
   looking at which are absent.
-- If the newest state is lost, an older one is not enough under the old id: the site would use counts and dots again that others have seen, and its new updates would be taken for
-  old ones. Claim a new id, and merge a whole state of another site before you edit.
-- To replace a file, write a new one, sync it and rename it, as [`examples/settings`](../examples/settings/src/main.rt) does. A file cut short is refused whole.
+- Follow the [commit and recovery rule](guarantees.md#commit-and-recovery). Replay enough genuine messages to cover the last
+  commit before resuming from an older checkpoint. If you cannot establish this, retire that writer and report the gap.
+  A new id prevents reuse of numbers. It cannot recover lost receipts.
+- The [settings example](../examples/settings/src/main.rt) writes, syncs and renames a file. Check what makes replacement
+  durable on your system, including the directory entry. A valid file can still be stale.
 
 <!-- example: examples/restore/src/lib.rt 60-65 -->
 ```rattle
@@ -212,7 +214,8 @@ wrong one can do, and what to look at first:
 | `OrSet` | remove every value, by naming all adds as seen, and make the coming adds of any site vanish. With your count at 2^64 - 1, each `add` is `Overflow` | `context()`: your count must not be above the one in your state, and another's not above what it can have added: adds up to that number count as seen and removed. That values are removed looks like an honest removal |
 | `List` | remove every item, and some that others are just inserting. With the clock at 2^64 - 1, only `remove` works | `newest()` with that of your list: it grows by one at most for each edit that somebody made. That items are removed looks like an honest removal |
 
-If an honest state has a higher count for your id than your own state, then you are the one that was set back: claim a new id.
+If an honest state has a higher count for your id than your own state, stop and check for rollback or another writer using your id.
+A matching count does not prove that you kept every receipt.
 
 ## Building a state from its parts
 

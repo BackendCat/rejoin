@@ -122,10 +122,10 @@ Each edit but `remove` of a set returns a `Result`. If a number no longer fits o
 
 With `use rejoin::Stored`, every type has `to_bytes()` and `from_bytes(&[u8]) -> Option<Self>`. Use them to:
 
-- **Save** the whole state, `site.state().to_bytes()`. After a restart, a device goes on from it.
+- **Save** the whole state, `site.state().to_bytes()`. Commit each edit and receipt before acknowledging it or sending its effects.
 - **Send** the change that an edit of a map or a list returns: a small state with that one edit. `change()` on the replica of a counter gives this site's own counts.
 
-Save first, then send. From [`examples/settings`](examples/settings/src/main.rt), where a phone and a laptop share settings:
+Follow the [commit and recovery rule](docs/guarantees.md#commit-and-recovery). This example shows call order only. From [`examples/settings`](examples/settings/src/main.rt), where a phone and a laptop share settings:
 
 <!-- example: examples/settings/src/main.rt 75-81 -->
 ```rust
@@ -181,7 +181,8 @@ The compiler proves the following in every proved build:
 
 - Sites that started alike and have seen the same updates hold equal states, whatever the order, the repeats and the route.
 - Merging commutes, associates and is idempotent.
-- Two sites with different ids that count on from one state lose no increment.
+- Each committed edit and receipt stays covered through every later step under the [recovery rule](docs/guarantees.md#commit-and-recovery).
+- From empty, counters count each covered increment or decrement once. Displayed values in registers, maps, sets and lists have sources in actual edits.
 - After an `add` that returned `Ok`, a set holds that value and what it held before. After `remove`, it holds the rest.
 - If each site has its own id, an add that the removing site had not seen survives the merge. A state that it had already merged cannot bring the value back.
 - `from_bytes` gives back the state that `to_bytes` was given. It accepts nothing but the exact bytes of the state that it returns, and that state is valid to merge.
@@ -192,7 +193,8 @@ Tests compare every type with a log of the updates. **[All promises](docs/guaran
 
 ## Limits
 
-- Every site needs an id of its own: draw 64 random bits from the system once, and save them beside the state. Sites that share one lose increments, adds and items without an error. A copied phone or an old backup needs a new id, and a whole state from another site before you edit.
+- Every site needs an id of its own: draw 64 random bits from the system once, and save them beside the state. Sites that share one lose increments, adds and items without an error. A second writer needs a fresh id.
+- Resume only when you can recover the last commit, including receipts, or a state that covers it through genuine replay. A fresh id cannot recover lost data.
 - Of two writes at once the later stays, and nothing tells of the other. `now` needs one unit on all sites and in all versions of your program: milliseconds win over seconds for good. A clock far ahead wins until the others pass it.
 - States are not signed. A hostile peer, or one flipped bit, can raise a count, empty your set, map or list, make coming edits of others vanish, or end yours for good, and it spreads. [Compare before you merge](docs/api.md#before-you-merge-what-somebody-sent).
 - A list keeps a mark for each removed item, and can grow by moves alone: three items took 330 KB after 10,000 moves, and so did the next change. 5,000 items took 0.7 MB.
