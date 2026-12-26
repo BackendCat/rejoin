@@ -1,6 +1,8 @@
 //! Whole checkpoints and packets for one document.
 
 mod edits;
+mod draft;
+pub use draft::{Draft, Left, Right};
 
 use std::marker::Model;
 use std::vec::Vec;

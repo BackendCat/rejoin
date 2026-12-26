@@ -1,0 +1,274 @@
+//! Move down one field and carry its sibling privately. Returning to the root is the way to a Save.
+//! A failed edit consumes the draft, so no partial edit can be saved by handling an error too late.
+
+use std::marker::Model;
+
+use crate::{Document, EditError, Element, GCounter, List, LwwMap, LwwRegister, OrSet, Overflow, PnCounter, Replica, Save, Scope, Stored};
+
+/// The current part and the rest of the document. The type remembers the way back.
+#[derive(Drop)]
+pub struct Draft<S, P> {
+    site: Replica<S>,
+    parent: P,
+}
+
+impl<S, P> Model for Draft<S, P> {
+    ghost Value = { specs.replica.Replica S × P };
+    ghost Draft = { λ site parent. (site, parent) };
+}
+
+#[derive(Drop)]
+pub struct Left<B, P>(B, P);
+
+#[derive(Drop)]
+pub struct Right<A, P>(A, P);
+
+impl<B, P> Model for Left<B, P> {
+    ghost Value = { B × P };
+    ghost Left = { λ b p. (b, p) };
+}
+
+impl<A, P> Model for Right<A, P> {
+    ghost Value = { A × P };
+    ghost Right = { λ a p. (a, p) };
+}
+
+impl<A, B> Document<(A, B)> {
+    pub fn draft(self) -> Draft<(A, B), Scope>
+        ensures { result ≡ (self.site, self.scope) }
+    {
+        Draft { site: self.site, parent: self.scope }
+    }
+}
+
+impl<A, B, P> Draft<(A, B), P> {
+    pub fn left(self) -> Draft<A, Left<B, P>>
+        ensures { result ≡ (record { id = self.0.id; state = self.0.state.0 }, (self.0.state.1, self.1)) }
+    {
+        let (a, b) = self.site.state;
+        Draft { site: Replica::claim(self.site.id, a), parent: Left(b, self.parent) }
+    }
+
+    pub fn right(self) -> Draft<B, Right<A, P>>
+        ensures { result ≡ (record { id = self.0.id; state = self.0.state.1 }, (self.0.state.0, self.1)) }
+    {
+        let (a, b) = self.site.state;
+        Draft { site: Replica::claim(self.site.id, b), parent: Right(a, self.parent) }
+    }
+}
+
+impl<A, B, P> Draft<A, Left<B, P>> {
+    pub fn up(self) -> Draft<(A, B), P>
+        ensures { result ≡ (record { id = self.0.id; state = (self.0.state, self.1.0) }, self.1.1) }
+    {
+        let Left(b, parent) = self.parent;
+        Draft { site: Replica::claim(self.site.id, (self.site.state, b)), parent }
+    }
+}
+
+impl<A, B, P> Draft<B, Right<A, P>> {
+    pub fn up(self) -> Draft<(A, B), P>
+        ensures { result ≡ (record { id = self.0.id; state = (self.1.0, self.0.state) }, self.1.1) }
+    {
+        let Right(a, parent) = self.parent;
+        Draft { site: Replica::claim(self.site.id, (a, self.site.state)), parent }
+    }
+}
+
+impl<S: Stored + Drop> Draft<S, Scope> {
+    pub fn finish(self) -> Save<S>
+        ensures { specs.document.New S-Stored.fits S-Stored.bytes self.1 self.0.id self.0.state result }
+    {
+        Document { scope: self.parent, site: self.site }.stage()
+    }
+}
+
+impl<P: Drop> Draft<GCounter, P> {
+    pub fn increment(mut self, by: u64) -> Result<Self, Overflow>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ (it.1 ≡ self.1) × (it.0.id ≡ self.0.id)
+                    × specs.counts.Increments self.0.id by self.0.state it.0.state
+                | Err _ ↦ (2 ^ 64 ≤ specs.counts.count_of self.0.id self.0.state + by)
+            ]
+        }
+    {
+        match self.site.increment(by) {
+            Ok(()) => Ok(self),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl<P: Drop> Draft<PnCounter, P> {
+    pub fn increment(mut self, by: u64) -> Result<Self, Overflow>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ (it.1 ≡ self.1) × (it.0.id ≡ self.0.id)
+                    × specs.counts.Increments self.0.id by self.0.state.added it.0.state.added
+                    × (it.0.state.taken ≡ self.0.state.taken)
+                | Err _ ↦ (2 ^ 64 ≤ specs.counts.count_of self.0.id self.0.state.added + by)
+            ]
+        }
+    {
+        match self.site.increment(by) {
+            Ok(()) => Ok(self),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn decrement(mut self, by: u64) -> Result<Self, Overflow>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ (it.1 ≡ self.1) × (it.0.id ≡ self.0.id)
+                    × specs.counts.Increments self.0.id by self.0.state.taken it.0.state.taken
+                    × (it.0.state.added ≡ self.0.state.added)
+                | Err _ ↦ (2 ^ 64 ≤ specs.counts.count_of self.0.id self.0.state.taken + by)
+            ]
+        }
+    {
+        match self.site.decrement(by) {
+            Ok(()) => Ok(self),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl<T: Element + Drop, P: Drop> Draft<LwwRegister<T>, P> {
+    pub fn write(mut self, value: T, now: u64) -> Result<Self, Overflow>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ (it.1 ≡ self.1) × (it.0.id ≡ self.0.id)
+                    × (it.0.state ≡ Some (specs.register.next self.0.id value now self.0.state))
+                | Err _ ↦ (specs.register.is_last self.0.state ≡ true)
+            ]
+        }
+    {
+        match self.site.write(value, now) {
+            Ok(()) => Ok(self),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl<T: Element + Drop, P: Drop> Draft<OrSet<T>, P> {
+    pub fn add(mut self, value: T) -> Result<Self, Overflow>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ (it.1 ≡ self.1) × (it.0.id ≡ self.0.id)
+                    × (it.0.state ≡ specs.or_set.added T-Ord.cmp self.0.id value self.0.state)
+                | Err _ ↦ (specs.counts.count_of self.0.id self.0.state.context ≡ 2 ^ 64 - 1)
+            ]
+        }
+    {
+        match self.site.add(value) {
+            Ok(()) => Ok(self),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn remove(mut self, value: &T) -> Self
+        ensures change { (result.1 ≡ self.1) × (result.0.id ≡ self.0.id) }
+        ensures removes { result.0.state ≡ specs.or_set.removed T-Ord.cmp value.now self.0.state }
+    {
+        self.site.remove(value);
+        self
+    }
+}
+
+impl<K: Element + Drop, V: Element + Drop, P: Drop> Draft<LwwMap<K, V>, P> {
+    pub fn set(mut self, key: K, value: V, now: u64) -> Result<Self, Overflow>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ (it.1 ≡ self.1) × (it.0.id ≡ self.0.id)
+                    × ((d : specs.lww_map.State K V) × specs.lww_map.Writes K-Ord.cmp V-Ord.cmp key (Some value)
+                        self.0.id now self.0.state d it.0.state)
+                | Err _ ↦ specs.lww_map.IsLast K-Ord.cmp key self.0.state
+            ]
+        }
+    {
+        match self.site.set(key, value, now) {
+            Ok(change) => Ok(self),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn remove(mut self, key: K, now: u64) -> Result<Self, Overflow>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ (it.1 ≡ self.1) × (it.0.id ≡ self.0.id)
+                    × ((d : specs.lww_map.State K V) × specs.lww_map.Writes K-Ord.cmp V-Ord.cmp key None
+                        self.0.id now self.0.state d it.0.state)
+                | Err _ ↦ specs.lww_map.IsLast K-Ord.cmp key self.0.state
+            ]
+        }
+    {
+        match self.site.remove(key, now) {
+            Ok(change) => Ok(self),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl<T: Element + Drop, P: Drop> Draft<List<T>, P> {
+    pub fn insert(mut self, index: usize, value: T) -> Result<Self, EditError>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ (it.1 ≡ self.1) × (it.0.id ≡ self.0.id)
+                    × ((d : specs.list.State T) × specs.list.Inserts T-Ord.cmp self.0.id index value self.0.state d it.0.state)
+                | Err error ↦ specs.list.Refused (length (specs.list.entries self.0.state) < index) self.0.state error
+            ]
+        }
+    {
+        match self.site.insert(index, value) {
+            Ok(change) => Ok(self),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn set(mut self, index: usize, value: T) -> Result<Self, EditError>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ (it.1 ≡ self.1) × (it.0.id ≡ self.0.id)
+                    × ((d : specs.list.State T) × specs.list.Sets T-Ord.cmp self.0.id index value self.0.state d it.0.state)
+                | Err error ↦ specs.list.Refused (length (specs.list.entries self.0.state) ≤ index) self.0.state error
+            ]
+        }
+    {
+        match self.site.set(index, value) {
+            Ok(change) => Ok(self),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn move_to(mut self, from: usize, to: usize) -> Result<Self, EditError>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ (it.1 ≡ self.1) × (it.0.id ≡ self.0.id)
+                    × ((d : specs.list.State T) × specs.list.Moves T-Ord.cmp self.0.id from to self.0.state d it.0.state)
+                | Err error ↦ specs.list.Refused ((length (specs.list.entries self.0.state) ≤ from) ⊎ (length (specs.list.entries self.0.state) ≤ to)) self.0.state error
+                    × (from ≡ to → error ≡ specs.list.OutOfRange)
+            ]
+        }
+    {
+        match self.site.move_to(from, to) {
+            Ok(change) => Ok(self),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn remove(mut self, index: usize) -> Result<Self, EditError>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ (it.1 ≡ self.1) × (it.0.id ≡ self.0.id)
+                    × ((d : specs.list.State T) × specs.list.Removes T-Ord.cmp index self.0.state d it.0.state)
+                | Err error ↦ (error ≡ specs.list.OutOfRange) × (length (specs.list.entries self.0.state) ≤ index)
+            ]
+        }
+    {
+        match self.site.remove(index) {
+            Ok(change) => Ok(self),
+            Err(error) => Err(error),
+        }
+    }
+}

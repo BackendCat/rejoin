@@ -20,6 +20,7 @@ mod stored;
 mod tests;
 
 pub use counter::{GCounter, PnCounter};
+pub use document::{Draft, Left, Right};
 pub use document::{Document, OpenError, Pending, Recovery, Refused, Save, Scope};
 pub use list::{EditError, Item, List};
 pub use lww_map::LwwMap;
