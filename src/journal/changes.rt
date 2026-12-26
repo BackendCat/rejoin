@@ -20,7 +20,32 @@ fn literal(data: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-/// Look for unchanged bytes at the same distance from either end. Small runs cost more to copy than to spell out.
+/// A list insertion moves values and seats by different distances. Try either end, the last displacement,
+/// and the bytes just beyond the last copy (a length field may have changed there).
+fn run(old: &[u8], rest: &[u8], index: usize, start: usize, copied: usize) -> Option<(usize, usize)> {
+    let shifted = old.len().saturating_sub(rest.len());
+    let previous = copied.saturating_add(index.saturating_sub(start));
+    for at in [index, shifted, previous] {
+        if at >= copied && let Some(from) = old.get(at..) {
+            let count = same(from, rest);
+            if count >= 32 {
+                return Some((at, count));
+            }
+        }
+    }
+    if index != shifted {
+        for at in copied..copied.saturating_add(9) {
+            let from = old.get(at..)?;
+            let count = same(from, rest);
+            if count >= 32 {
+                return Some((at, count));
+            }
+        }
+    }
+    None
+}
+
+/// A run below 32 bytes can cost more to copy than to spell out.
 pub(super) fn write(old: &[u8], new: &[u8], out: &mut Vec<u8>) {
     let mut copied = 0;
     let mut start = 0;
@@ -29,22 +54,13 @@ pub(super) fn write(old: &[u8], new: &[u8], out: &mut Vec<u8>) {
             continue;
         }
         let Some(rest) = new.get(i..) else { continue };
-        let shifted = old.len().saturating_sub(rest.len());
-        for at in [i, shifted] {
-            if at < copied {
-                continue;
+        if let Some((at, count)) = run(old, rest, i, start, copied) {
+            if let Some(gap) = new.get(start..i) {
+                literal(gap, out);
             }
-            let Some(from) = old.get(at..) else { continue };
-            let count = same(from, rest);
-            if count >= 32 {
-                if let Some(gap) = new.get(start..i) {
-                    literal(gap, out);
-                }
-                (at as u64, count as u64).pack(out);
-                copied = at.saturating_add(count);
-                start = i.saturating_add(count);
-                break;
-            }
+            (at as u64, count as u64).pack(out);
+            copied = at.saturating_add(count);
+            start = i.saturating_add(count);
         }
     }
     if let Some(rest) = new.get(start..) {

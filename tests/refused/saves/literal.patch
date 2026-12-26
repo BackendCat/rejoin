@@ -3,7 +3,7 @@ Refused: FAILED  rejoin::tests::journal::shifts_gaps_and_compaction: panicked
 
 --- a/src/journal/changes.rt
 +++ b/src/journal/changes.rt
-@@ -50,3 +50,2 @@
+@@ -66,3 +66,2 @@
      if let Some(rest) = new.get(start..) {
 -        literal(rest, out);
      }

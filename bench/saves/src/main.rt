@@ -189,5 +189,6 @@ fn insertions() {
         let (packet, _) = base.append(changed);
         let nanos = start.elapsed().as_nanos();
         println!("insert {count} {size} {} {nanos}", packet.len());
+        assert!(packet.len() < 512);
     }
 }
