@@ -69,8 +69,8 @@ steps: 12 and 12
 You need an x86-64-v3 processor, [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, and Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`. These lines fetch it [already built](https://github.com/BackendCat/rattle-prebuilt), unofficially, and run the example:
 
 ```sh
-curl -fL https://github.com/BackendCat/rejoin/archive/refs/tags/v0.5.0.tar.gz | tar -xz &&
-  cd rejoin-0.5.0 && mkdir -p .cache/upstream &&
+curl -fL https://github.com/BackendCat/rejoin/archive/refs/tags/v0.5.1.tar.gz | tar -xz &&
+  cd rejoin-0.5.1 && mkdir -p .cache/upstream &&
   curl -fL https://github.com/BackendCat/rattle-prebuilt/releases/download/rattle-3237c1496/rattle-3237c1496-linux-x86_64.tar.zst |
   tar --zstd -xC .cache/upstream &&
   bazel run //examples/hello
@@ -100,7 +100,7 @@ Then set up [a program of your own](docs/api.md#a-program-of-your-own): six shor
 
 One file, and one save for edits that belong together ([`examples/notes`](examples/notes/src/main.rt)):
 
-<!-- example: examples/notes/src/main.rt 138-143 -->
+<!-- example: examples/notes/src/main.rt 141-146 -->
 ```rust
         let Ok(draft) = self.note.draft().left().write(String::from(title), now()) else { return Err(Trouble::Edit) };
         let lines = draft.up().right().left();
@@ -114,6 +114,8 @@ One file, and one save for edits that belong together ([`examples/notes`](exampl
 > Each part merges by its own rule. If two people rewrite the note at once, it ends with one title and the lines of both. Put what must win together into one value: `LwwRegister<(String, String)>`.
 
 `finish()` gives the bytes of the new file, and a `Pending`. Replace the file, sync it, and call `saved()`: only that gives the document back. Then send `packet()`; the others `receive` it, and save too.
+
+Use a private folder and `umask 077`. On `Damaged`, `notes FOLDER repair [PACKET]` saves the original as `note.damaged` before replacement. Move a previous copy aside first. The 0.5.0 repair command overwrites it.
 
 For long notes, a [journal](docs/api.md#appending-saves) appends 300 bytes for a new line among 5,000, in place of 675 KB.
 
@@ -150,3 +152,5 @@ Proved in every build, for any number of devices, orders, repeats and crashes:
 ## License
 
 MIT, see [LICENSE](LICENSE). `check/src/core` and `check/src/std` come from Rattle under Apache-2.0: [`check/LICENSE-rattle`](check/LICENSE-rattle).
+
+AI agents (Claude and Codex) wrote the code, the proofs and the texts. [docs/guarantees.md](docs/guarantees.md) says what is proved, what is tested and what is trusted.

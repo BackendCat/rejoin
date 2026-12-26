@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1 - 2026-12-26
+
+The notes example stops before replacing a damaged journal if it cannot save a fresh recovery copy.
+It syncs the copy and the directory first. The library and the file format stay the same.
+Move `note.damaged` aside before going back. The 0.5.0 repair command overwrites it.
+
 ## 0.5.0 (2026-12-26)
 
 All calls of 0.4 stay, and so do the bytes of states, files and packets. You need not change anything.

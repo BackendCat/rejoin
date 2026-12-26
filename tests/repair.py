@@ -1,0 +1,44 @@
+"""Protect both journals on repair. Run with the path to examples/notes/notes."""
+from pathlib import Path
+import resource
+import subprocess
+import sys
+import tempfile
+
+program = Path(sys.argv[1]).resolve()
+
+
+def small_disk():
+    resource.setrlimit(resource.RLIMIT_FSIZE, (16, 16))
+
+
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    note = root / "note"
+    copy = root / "note.damaged"
+
+    def run(*args, ok=True, limit=False):
+        result = subprocess.run([program, root, *args], capture_output=True, timeout=10,
+                                preexec_fn=small_disk if limit else None)
+        assert (result.returncode == 0) == ok, (args, result)
+        return result.stdout
+
+    run("add", "title", "first", "tag")
+    run("add", "title", "second", "tag")
+    damaged = note.read_bytes() + bytes(16)
+    note.write_bytes(damaged)
+    run("show", ok=False)
+    assert note.read_bytes() == damaged and not copy.exists()
+    run("repair", ok=False, limit=True)
+    assert note.read_bytes() == damaged
+    copy.rename(root / "short")
+    assert b"first" in run("repair")
+    assert copy.read_bytes() == damaged
+    before = note.read_bytes() + bytes(17)
+    note.write_bytes(before)
+    run("repair", ok=False)
+    assert copy.read_bytes() == damaged and note.read_bytes() == before
+    copy.rename(root / "previous")
+    assert b"second" in run("repair")
+    assert copy.read_bytes() == before
+    print("read refusal, short copy, first repair, occupied name, retry passed")
