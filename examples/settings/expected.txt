@@ -15,3 +15,9 @@ phone:
 laptop:
   font = large
   theme = dark
+the laptop lost its file, and an old backup takes its place:
+  beta is gone
+  font is now large
+  theme is now dark
+the phone hears what the laptop writes next:
+  theme is now light

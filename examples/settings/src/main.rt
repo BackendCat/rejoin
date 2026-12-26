@@ -1,6 +1,7 @@
 #![targets("x86_64-linux")]
 
-//! A phone and a laptop share settings. The laptop is offline for a while, and restarts from its file.
+//! A phone and a laptop share settings. The laptop is offline for a while, and starts again from its file. Later that file is
+//! lost, and the laptop comes back from a backup.
 
 use std::env;
 use std::fs::{self, File};
@@ -18,6 +19,8 @@ enum Trouble {
     File(io::Error),
     /// The file isn't one that `save` wrote.
     Damaged,
+    /// A message that isn't a whole `Settings`. Nothing of it is taken, so its sender has to send it again.
+    Refused,
     NoLaterTime,
 }
 
@@ -52,6 +55,8 @@ impl Device {
         Ok(device)
     }
 
+    /// For every later start. If the file is as this device left it, `id` is the one that it always had. A file can't tell that it
+    /// is an old copy, so whoever puts one there has to give a new id: see `come_back_from_a_backup`.
     #[unconfined]
     fn reopen(id: u64, folder: &str, name: &'static str) -> Result<Device, Trouble> {
         let bytes = fs::read(format!("{folder}/{name}"))?;
@@ -60,8 +65,8 @@ impl Device {
     }
 
     /// Under another name first, so a crash leaves the old file or the new one. The syncs put the file and then its
-    /// name on the disk before anything is sent. This was not tried with a real power cut, and two programs that save
-    /// to one file at once are not covered.
+    /// name on the disk before anything is sent or shown. After an error, start again from the file. This was not tried
+    /// with a real power cut, and two programs that save to one file at once are not covered.
     #[unconfined]
     fn save(&self) -> io::Result<()> {
         let (folder, name) = (&self.folder, self.name);
@@ -87,24 +92,23 @@ impl Device {
         Ok(change.to_bytes())
     }
 
-    /// Takes a change or a whole state: both are a `Settings`.
+    /// Takes a change or a whole state: both are a `Settings`. `Ok` means that it is saved, so that the sender may forget it.
     #[unconfined]
     fn receive(&mut self, bytes: &[u8]) -> Result<(), Trouble> {
-        let Some(other) = Settings::from_bytes(bytes) else {
-            println!("  refused {} bytes", bytes.len());
-            return Ok(());
-        };
+        let other = Settings::from_bytes(bytes).ok_or(Trouble::Refused)?;
         // A clock that is far ahead would win over every later write of the others, so a real program checks
         // `other.newest_time()` against its own clock here.
-        for key in self.site.state().changed_by(&other) {
+        let changed = self.site.state().changed_by(&other);
+        // Merge and save also if no key reads differently: a removal of a key that isn't here yet stops an older write
+        // of it that is still on its way.
+        self.site.merge(&other);
+        self.save()?;
+        for key in changed {
             match other.get(key) {
                 Some(value) => println!("  {key} is now {value}"),
                 None => println!("  {key} is gone"),
             }
         }
-        // Also if no key reads differently: a later write of an equal value still wins over older writes.
-        self.site.merge(&other);
-        self.save()?;
         Ok(())
     }
 
@@ -130,6 +134,7 @@ fn share_settings(folder: &str) -> Result<(), Trouble> {
     println!("the laptop is new, so it gets the phone's whole state:");
     let mut laptop = Device::create(2, folder, "laptop")?;
     laptop.receive(&phone.site.state().to_bytes())?;
+    fs::write(format!("{folder}/backup"), fs::read(format!("{folder}/laptop"))?)?;
     laptop.set("font", "large", 150)?;
 
     let dark = phone.set("theme", "dark", 160)?;
@@ -142,14 +147,29 @@ fn share_settings(folder: &str) -> Result<(), Trouble> {
     laptop.receive(&dark)?;
     println!("a message that lost its last byte:");
     if let Some((_, cut)) = dark.split_last() {
-        laptop.receive(cut)?;
+        match laptop.receive(cut) {
+            Err(Trouble::Refused) => println!("  refused {} bytes", cut.len()),
+            other => other?,
+        }
     }
 
     println!("the phone hears of the font in the laptop's whole state:");
     phone.receive(&laptop.site.state().to_bytes())?;
     phone.print_all();
     laptop.print_all();
-    Ok(())
+    come_back_from_a_backup(folder, &mut phone)
+}
+
+/// Under its old id the laptop would use numbers again that the phone has seen, and new edits could vanish. So it takes an id
+/// that nobody had, and before it edits, it gets back from the phone what it had sent. What it never sent is lost.
+#[unconfined]
+fn come_back_from_a_backup(folder: &str, phone: &mut Device) -> Result<(), Trouble> {
+    println!("the laptop lost its file, and an old backup takes its place:");
+    fs::rename(format!("{folder}/backup"), format!("{folder}/laptop"))?;
+    let mut laptop = Device::reopen(3, folder, "laptop")?;
+    laptop.receive(&phone.site.state().to_bytes())?;
+    println!("the phone hears what the laptop writes next:");
+    phone.receive(&laptop.set("theme", "light", 200)?)
 }
 
 /// Works in a new folder, named by the first argument, so it can't write over a file that was there.
@@ -170,6 +190,7 @@ fn main() -> ExitCode {
         }
         Err(Trouble::File(error)) => eprintln!("{folder}: {error}"),
         Err(Trouble::Damaged) => eprintln!("a file in {folder} is damaged"),
+        Err(Trouble::Refused) => eprintln!("a message was cut short or is of another type"),
         Err(Trouble::NoLaterTime) => eprintln!("no later time is left"),
     }
     ExitCode::FAILURE
