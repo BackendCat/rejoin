@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_test")
+
+rattle_binary(
+    name = "saves",
+    o3 = True,
+    proved = False,
+    deps = [
+        "//:rejoin",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "times",
+    crate = ":saves",
+    o3 = True,
+    proved = False,
+)

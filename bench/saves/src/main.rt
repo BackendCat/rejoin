@@ -1,0 +1,81 @@
+#![targets("x86_64-linux")]
+
+use std::hint::black_box;
+use std::string::String;
+use std::time::Instant;
+use std::vec::Vec;
+
+use rejoin::{Document, List, LwwMap, OrSet, Pack, Save, Scope, Stored};
+
+type Notes = (LwwMap<u64, String>, (List<String>, OrSet<String>));
+
+/// One step per place. Avoid measuring repeated insertions when preparing the large sample.
+fn sample(count: u64) -> List<String> {
+    let mut raw = Vec::new();
+    raw.push(6);
+    (count, count).pack(&mut raw);
+    for index in 1..=count {
+        (1u64, index).pack(&mut raw);
+        raw.push(1);
+        (index, 1u64).pack(&mut raw);
+        format!("item {index:07}").pack(&mut raw);
+    }
+
+    count.pack(&mut raw);
+    for index in 1..=count {
+        (1u64, index).pack(&mut raw);
+        raw.push(1);
+        (index, 1u64).pack(&mut raw);
+        (0u64, 1u64).pack(&mut raw);
+        raw.push(1);
+        (index, 1u64).pack(&mut raw);
+        (1u64, index).pack(&mut raw);
+    }
+
+    let lines = List::<String>::from_bytes(&raw).unwrap();
+    assert!(lines.to_bytes() == raw);
+    lines
+}
+
+fn change(doc: Document<Notes>, index: usize, turn: u64) -> Save<Notes> {
+    let title = format!("note {turn:07}");
+    let line = format!("line {turn:07}");
+    let draft = doc.draft().left().set(1, title, turn).unwrap().up();
+    draft.right().left().set(index, line).unwrap().up().up().finish()
+}
+
+fn measure(count: u64, rounds: u64) {
+    let label = Scope { document: 7, generation: 1, schema: 1 };
+    let notes = (LwwMap::new(), (sample(count), OrSet::new()));
+    let doc = Document::adopt(label, 2, notes).1.saved();
+    let tagged = doc.draft().right().right().add(format!("work")).unwrap().up().up().finish();
+    let index = count as usize / 2;
+    let (seed, pending) = change(tagged.1.saved(), index, 1);
+    let mut doc = pending.saved();
+    let mut bytes = 0;
+    let start = Instant::now();
+    for turn in 2..rounds + 2 {
+        let (file, next) = change(doc, index, turn);
+        bytes += black_box(file).len();
+        doc = next.saved();
+    }
+    let nanos = start.elapsed().as_nanos() / rounds as u128;
+    println!("snapshot {count} {rounds} {} {nanos} {}", seed.len(), bytes / rounds as usize);
+    assert_eq!(doc.view().1.0.len(), count as usize);
+}
+
+fn run() {
+    measure(100, 1000);
+    measure(5000, 100);
+    measure(100000, 10);
+}
+
+#[test]
+#[unconfined]
+fn times() {
+    run();
+}
+
+fn main() {
+    run();
+}
