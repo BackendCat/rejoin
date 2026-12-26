@@ -584,8 +584,8 @@ pub from Rattle.rejoin.specs.Lemmas.Auto use with_states as default_tactic
 ```
 
 With it, [`examples/agree`](../examples/agree/src/lib.rt) proves `one.new.state ≡ other.new.state` after `one.merge(other.state());
-other.merge(one.state());` for `GCounter`, `PnCounter`, registers, sets and lists of unsigned numbers or `String`, and maps in which
-keys and values are both unsigned numbers or both `String`. With plain `auto`, the same functions
+other.merge(one.state());` for both counters, lists of `String`, sets and registers of `u64` or `String`,
+and maps using one of those types for both keys and values. With plain `auto`, the same functions
 stop at open goals for counters, sets and lists (`has goals that its tactic doesn't prove`). The rule set has the instances of `exchanged` and
 `values-added` for these types. For another type, write the same line: `exchanged (set_lemmas.laws order exact)`.
 
