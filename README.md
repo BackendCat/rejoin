@@ -17,7 +17,7 @@ Rattle is a Rust-like language whose compiler checks proofs. It is a research pr
 
 ## Example
 
-A phone and a laptop count steps while they are apart. If the later file replaced the other, the steps of one would be lost. Merged, both count. In the set example, the phone removes 7 before seeing the laptop add it again. The new 7 stays after the merge.
+This example simulates a phone and a laptop on one x86-64 Linux computer. Each counts steps offline. If the later file replaced the other, the steps of one would be lost. Merged, both count. In the set example, the phone removes 7 before seeing the laptop add it again. The new 7 stays after the merge.
 
 <!-- example: examples/hello/src/main.rt 1-38 -->
 ```rust
