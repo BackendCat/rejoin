@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+- Optional `Document<S>` for all six states. A successful edit or receive
+  gives a whole file and a pending handle. Save before calling `saved()`
+  to read, send or edit again.
+- Files and packets carry a document, generation, schema and writer.
+  A different scope is refused. Open with a fresh id and a known latest
+  file or a backup with a covering packet. The program still supplies
+  durable storage, recovery evidence and unique ids.
+- Proofs now cover histories, including a crash between saving and
+  sending. Each saved edit stays covered after an exchange of all
+  current states. Counters count each event once.
+- `examples/settings` uses Document. Tests replay the losses in
+  `src/tests/lifetime.rt`. Eight more planted bugs check the proofs.
+
+All 0.3 calls and the six bare state formats stay the same.
+
 ## 0.3.2 (2026-12-26)
 
 - `docs/guarantees.md` said that you can make a new list from the values once all sites have the same. That was wrong: a message that is still on its way can delete a new item, or bring back a

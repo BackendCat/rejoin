@@ -1,18 +1,16 @@
 # One document between saves
 
-Use a Document when a site has a file and sends whole states. Keep
-Replica for small changes or a program that does its own checks.
+Use Document for a file and whole packets. Keep Replica for small
+changes or a program that does its own checks.
 
-| What went wrong | Rule | What you pay |
+| Loss | Rule | Cost to the program |
 |---|---|---|
-| A late delete erased a new line. Another map replaced a title. Signed bytes read as unsigned. | Give the document, generation and schema a number each. Check all three and the kind of message before reading the state. | Agree on three u64s, including order and clock policy in the schema. Change generation when rebuilding. Upgrade both ends. |
-| Two copies spent one count. | Start empty or open a whole local checkpoint under a fresh writer. Refuse its last writer. | Allocate a new id at every start. Lock from read to replacement. Counters and sets keep old ids. |
-| A restored laptop lost its only copy of a font choice. | Open only a known latest checkpoint or supply a whole packet known to cover the missing work. | Keep independent evidence. Stop if neither is available. A file cannot prove its own age. |
-| A crash forgot an invisible removal. A failed save slipped into the next edit. | Creation, opening, edits and receives give checkpoint bytes and a pending handle. Only after durable replacement call saved to get back a Document. | Save the whole state even for an invisible change. Reopen on uncertain writes. The store must tell the truth. |
-| The last change lacked a removal. A clock missed two deletes. | Send whole packets. After a crash send again from disk. | More bytes. Keep a source until each intended peer has saved the join. |
+| A late delete erased a new line. A different map replaced a title. Unsigned bytes read as -1. | Check document, generation, schema and packet kind before decoding. | Agree on three u64s. Include order and clock policy in the schema. Change generation on rebuild. Upgrade both ends. |
+| Two copies spent one count. | Start empty or open a whole file under a fresh writer. Refuse its last writer. | Lock before reading. Allocate an id each start. Counters and sets keep old ids. |
+| A restored laptop lost a font choice. | Require a known latest file or a backup and a covering packet. | Keep independent evidence. Stop without it. |
+| A crash forgot an invisible removal. A failed edit slipped into the next save. | Only saved returns a usable handle. | Replace the whole file after every change and receipt. Reopen after uncertain writes. The store must tell the truth. |
+| The last change lacked a removal. One clock missed two deletes. | Send whole packets. Resend after a crash. | More bytes. Keep a source until peers save the join. |
 
-There is no queue to clear, so no batch numbers or receipt API. No
-writer handover or in-place reset. The program still knows which
-command was meant, which clock to trust and which edits to make.
-Automerge Repo handles storage and sync too. Like Yjs and Loro we
-keep writer identity separate from document identity.
+No queue to clear, so no batch numbers or receipts. No writer handover
+or in-place reset. Automerge Repo also handles storage and sync. Like
+Yjs and Loro we separate writer and document identity.

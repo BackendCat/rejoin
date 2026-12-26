@@ -120,14 +120,14 @@ Each edit but `remove` of a set returns a `Result`. If a number no longer fits o
 
 ## Settings on two devices
 
-If each device has a file, [Document](docs/api.md#document) can keep the
+In 0.4 (unreleased), if each device has a file, [Document](docs/api.md#document) can keep the
 file and the packets apart. Agree on a document number, generation and
 schema. Give each start a fresh writer id. An edit or a receipt consumes
 the document. You get bytes for the whole file and a Pending. Save the
 bytes durably before calling `saved()`. Only then can you see, edit or
 send the new state.
 
-From [settings](examples/settings/src/main.rt), under the device's lock:
+Here is how [settings](examples/settings/src/main.rt) saves under the device lock.
 
 <!-- example: examples/settings/src/main.rt 64-74 -->
 ```rust
@@ -196,6 +196,7 @@ The compiler proves the following in every proved build:
 - Sites that started alike and have seen the same updates hold equal states, whatever the order, the repeats and the route.
 - Merging commutes, associates and is idempotent.
 - Each committed edit and receipt stays covered through every later step under the [recovery rule](docs/guarantees.md#commit-and-recovery).
+- A Document refuses packets from other scopes. With fresh writer ids and durable saves, a site that merges all current copies covers every saved edit, even across a crash before sending.
 - From empty, counters count each covered increment or decrement once. Displayed values in registers, maps, sets and lists have sources in actual edits.
 - After an `add` that returned `Ok`, a set holds that value and what it held before. After `remove`, it holds the rest.
 - If each site has its own id, an add that the removing site had not seen survives the merge. A state that it had already merged cannot bring the value back.

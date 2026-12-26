@@ -4,7 +4,7 @@ Every call with its types and what the compiler has proved about it. For a stran
 
 ## Who calls what
 
-A state is a plain value: `GCounter`, `PnCounter`, `LwwRegister<T>`, `LwwMap<K, V>`, `OrSet<T>` or `List<T>`. Edits go through a `Replica`, which pairs a state with
+A state is a plain value: `GCounter`, `PnCounter`, `LwwRegister<T>`, `LwwMap<K, V>`, `OrSet<T>` or `List<T>`. [Document](#document) owns a replica and controls when you can edit or send. You can also work directly with a `Replica`, which pairs a state with
 the id of its site, so `OrSet::new().add(5)` finds no method `add`. `merge` also works on a bare state, through the trait `Merge`.
 
 | Type | Make | Edit (on a `Replica`) | Read |
@@ -33,6 +33,76 @@ None has `Debug` or `Display`: print what you read. The proof of `==` is `same_s
 - `String` compares byte by byte, so a letter that is spelled in two ways in Unicode makes two keys or two values. Normalize texts first.
 - `Overflow` is a unit struct with `Debug`. A list has `EditError` instead. An update whose number no longer fits returns it and changes nothing, so do not drop the
   `Result`: the compiler does not warn.
+
+## Document
+
+Use `Document<S>` when you save a file on each device and can send a
+whole state after a change. The [settings example](../examples/settings/src/main.rt)
+uses a map. The same six states and the same rules for winning an edit
+apply. Keep using Replica for bare files or small messages.
+
+Choose a `Scope { document, generation, schema }`. All three fields are
+u64s. Get them from your application. Never copy the expected scope out
+of incoming bytes. Give a rebuild a new generation. Use a different
+schema for different types, sort order or clock policy. Treat the
+[33-byte header](format.md#document) as a label. Authenticate peers and
+protect files separately.
+
+### Start and save
+
+1. Lock the file before reading it. Keep the lock as long as you own the
+   document. Allocate a fresh u64 writer id for every start. Stop if you
+   cannot get one. The file remembers only the last writer.
+2. For a **new site** use `Document::<S>::new(scope, fresh)`. It starts
+   empty. Never use it as a fallback for an unreadable file.
+3. For a **returning site** use
+   `Document::<S>::open(scope, fresh, &file, Recovery::Latest)` if you
+   know the file is current. For a backup, pass
+   `Recovery::Covering(&packet)` when you know the two together
+   [cover the last commit](guarantees.md#commit-and-recovery).
+   Otherwise stop. Opening returns `None` on bad bytes, wrong role or
+   scope, or reuse of the writer in the file.
+4. Both starts give a `Save<S>` on success. Split it into
+   `(bytes, pending)`. Replace the file durably with exactly those
+   bytes. Only then call `pending.saved()` to get the document.
+   This call is your word that the save succeeded. It does no IO.
+   Repeat this step after **every** successful edit and receive.
+
+After a failed save, drop the candidate. Reopen the latest file. The
+save may have reached disk. Work out whether a command took effect
+before issuing it again. A second `Remove(0)` removes the next line.
+
+### Read, send and receive
+
+- `doc.view() -> &S` lends the saved state. After a merge, look up a
+  selected list item again by id. Its index can change.
+- `doc.packet() -> Vec<u8>` gives a whole state for another device.
+  Send it again after a crash. Keep a source until the peer has saved
+  the join. A clock cannot tell you that.
+- `doc.receive(&packet) -> Result<Save<S>, Document<S>>` consumes
+  the document. On refusal you get the same document back. On success
+  save before acknowledging, even when no key reads differently.
+  A removal can precede the write. Packets, files and bare 0.3 states
+  each have their own role. Upgrade both ends together.
+
+### Edit a document
+
+Each edit takes ownership. On success you get `Ok((bytes, pending))`.
+On overflow you get `Err(doc)` with the old state. List edits give
+`Err((doc, reason))` with the same `EditError` as Replica.
+
+| State | Call |
+|---|---|
+| GCounter | `doc.increment(by: u64)` |
+| PnCounter | `doc.adjust(Adjustment::Add(by))` or `Adjustment::Subtract(by)`, with a u64 |
+| LwwRegister | `doc.write(value: T, now: u64)` |
+| LwwMap | `doc.update(key: K, value: Option<V>, now: u64)`, with None to remove |
+| OrSet | `doc.membership(value: T, present: bool)`, true to add and false to remove |
+| List | `doc.edit(op)` with `ListEdit::Insert(index, value)`, `Set(index, value)`, `Move(from, to)` or `Remove(index)`. Indices are usize |
+
+An edit that failed can drop its arguments. Keep your own copy of
+anything you may need again. As with Replica, writing a default can
+replace a choice on another site.
 
 ## Maps
 
@@ -224,8 +294,10 @@ Under the old id, a counter that others know as 15 and that went back to 10 woul
 1. Claim a new id. If you keep ids, save it beside the state.
 2. Before the first edit, merge a whole state of another site, or of several if they have heard different things. That brings back all that this site had sent and they had merged. A write to a
    register or a map, and a `set` or `move_to` in a list, needs this step also under a new id: made to the old state, it can get an earlier time than a write that the state has forgotten, and lose to it.
-   Increments, adds and inserts need only the new id, so they can go on if nobody can be reached.
-3. What it had never sent is lost. Tell the user how old the backup is.
+   A new id prevents collisions on increments, adds and inserts. Keeping
+   all the old work also requires [coverage](guarantees.md#commit-and-recovery).
+3. Stop if the missing work cannot be recovered. Tell the user what is missing.
+   If the only copy of an unsent edit was on a lost disk, no merge can recover it.
 
 An id that lies beside the state is restored and copied with it. So a program can also draw a new id at each start, and keep none. Then an old file needs no more than step 2. It
 costs this:
@@ -236,7 +308,7 @@ costs this:
 | `GCounter`, `OrSet` | 16 bytes for ever for each id that edited, and twice that for a `PnCounter` that went up and down. `change()` of a counter has only the counts of the new id, so send the whole state once after a start |
 | `List` | no bytes. But what you put into one gap before and after a start counts as put there by two sites, so items of a third can land between |
 
-[`examples/settings`](../examples/settings/src/main.rt) does so, since it has a map. `come_back_from_a_backup` shows step 2. It also locks its file: a program that is started twice would write over
+[`examples/settings`](../examples/settings/src/main.rt) does so, since it has a map. `Device::laptop` with `Recovery::Covering` shows step 2. It also locks its file: a program that is started twice would write over
 what it saved itself.
 
 ## Starting afresh

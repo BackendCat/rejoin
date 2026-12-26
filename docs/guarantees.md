@@ -78,11 +78,36 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 | Copies whose ids collide still end up equal, though edits are lost | proof, tests | `converges` (no premise on ids); `sites_that_share_an_id_still_converge` |
 | A key whose time is at the maximum stops that key alone, and a list whose clock is can still remove | proof, tests | `a_last_time_of_a_key_stops_that_key_alone`, `a_full_clock_of_a_list_is_an_error_and_changes_nothing` |
 
+## A file per device
+
+With [Document](api.md#document), a site can crash just after saving
+and before sending anything. Open the file under a new writer and
+send its whole packet. A peer that merges all current copies covers
+every saved edit. It can still show a later value or hide a removed
+one. A counter includes each saved increment exactly once.
+
+| Promise | Checked by |
+|---|---|
+| The file and the handle returned by `saved()` have the same state, scope and writer | `Staged`, `saved`, [Ready](../specs/Lemmas/Document.antt) |
+| A file cannot replace a packet. A different document, generation or schema gives back the old handle unchanged. A foreign file or repair cannot open. | `receive.foreign`, `open.file_scope`, `open.repair_scope` |
+| Open refuses the writer recorded in the file. Given fresh ids, no session reuses one, including after a crash | `open.reuse`, `once`, `unused`, `retired` |
+| Each committed edit has a source among the current writers, including after a covered restore. A final exchange needs no retired writer. | [source, repaired, settled, merged-all](../specs/Lemmas/Sessions.antt), [after-exchange and both-after-exchange](../specs/Lemmas/SavedCounts.antt) |
+
+These results assume a genuine history. The program gives each
+session a fresh writer, protects the file and sends genuine packets.
+It calls `saved()` only after durable replacement with the paired
+bytes. It knows the file is current or supplies a covering repair.
+A handle cannot establish those facts from bytes. See
+[the history proof](verification.md#document-histories).
+
 ## What we rely on
 
 ### Your part
 
-The history proofs rely on [commit and recovery](#commit-and-recovery). What your program does between them is up to you, and a mistake there loses edits without an error.
+The history proofs rely on [commit and recovery](#commit-and-recovery).
+With Replica, do all six yourself. Document checks scope and file roles,
+keeps the writer fixed and requires a save decision. You still supply
+fresh ids, exclusive storage, recovery evidence, clocks and intent.
 
 1. **Give each site an id of its own.** If two sites share one, increments, adds and items vanish. Take 64 random bits from the system, and keep them beside the state or draw
    new ones at each start. A program that is started twice is two sites as well, and each writes over the file of the other: lock it.
@@ -158,8 +183,8 @@ does no disk or network IO. The caller must supply the commit boundaries.
 - **A bound on time or memory.** [Measured](api.md#how-large-a-list-can-be): a list is pleasant up to some thousand items. For strangers' lists take at most 1 MB.
 - **That two moves that belong together win together**, or that a moved item keeps its index or neighbour after a merge.
 - **That an edit which you repeat counts once.** A change can be merged twice, but a second `remove(0)` removes the next item. If you don't know whether an edit was saved, read the file first.
-- **That a state says what it holds.** `None` doesn't tell a newer format from a broken file. A map of `u64` that is read as one of `i64` is accepted, with other values, and so is
-  a state of another document. Put a number of your own in front of the bytes, and look at it first.
+- **That a bare state says what it holds.** `None` doesn't tell a newer format from a broken file. A map of `u64` that is read as one of `i64` is accepted, with other values, and so is
+  a state of another document. Use Document with an agreed schema or put your own label on the bytes and check it first.
 - **That two spellings of one letter are one key.** Texts are compared byte by byte. Normalize them first.
 - **A list on several threads.** `List` is not `Send`. Keep it on one thread and pass its bytes.
 - **Text that is edited letter by letter, undo, and small changes for registers and sets.**
