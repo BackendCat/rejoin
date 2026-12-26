@@ -6,7 +6,7 @@
 mod counter;
 mod counts;
 mod document;
-mod journal;
+pub mod journal;
 mod list;
 mod lww_map;
 mod merge;

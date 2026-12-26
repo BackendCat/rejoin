@@ -1,5 +1,7 @@
 //! Append whole saves as changes to a local byte string.
 
+mod changes;
+
 use std::vec::Vec;
 
 use crate::Pack;
@@ -50,4 +52,94 @@ fn read(raw: &[u8]) -> Option<Option<(&[u8], &[u8])>>
     }
     let pair = crate::pair::parts(rest, size)?;
     Some(Some(pair))
+}
+
+/// The base of the next append. Keep it with the file it came from.
+#[derive(Drop)]
+pub struct Journal {
+    file: Vec<u8>,
+    bytes: u64,
+    chain: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// No complete checkpoint, or a short append. The number is the length of the complete prefix.
+    Incomplete(usize),
+    /// A bad frame, checksum, position or change. The number is where that frame started.
+    Damaged(usize),
+}
+
+impl Journal {
+    /// Replace the journal with these bytes. Do the same to compact, passing the current file.
+    pub fn start(file: Vec<u8>) -> (Vec<u8>, Self) {
+        Self::empty().append(file)
+    }
+
+    fn empty() -> Self {
+        Self { file: Vec::new(), bytes: 0, chain: 0 }
+    }
+
+    /// Append the bytes and sync before keeping the returned base and acknowledging the Save.
+    pub fn append(self, file: Vec<u8>) -> (Vec<u8>, Self) {
+        let mut body = Vec::new();
+        body.push(10);
+        self.bytes.pack(&mut body);
+        changes::write(&self.file, &file, &mut body);
+        let chain = checksum(self.chain, &body);
+        chain.pack(&mut body);
+        let raw = frame(&body);
+        let bytes = self.bytes.saturating_add(raw.len() as u64);
+        (raw, Self { file, bytes, chain })
+    }
+
+    /// The entire local file for Document::open.
+    pub fn file(&self) -> &[u8] {
+        &self.file
+    }
+
+    /// Inspect every frame. Never accept an incomplete suffix as a clean end.
+    pub fn open(raw: &[u8]) -> Result<Self, Error> {
+        let mut here = Self::empty();
+        let mut rest = raw;
+        for _ in 0..raw.len() {
+            if rest.is_empty() {
+                return Ok(here);
+            }
+            let at = here.bytes as usize;
+            let Some(next) = read(rest) else { return Err(Error::Damaged(at)) };
+            let Some((body, after)) = next else { return Err(Error::Incomplete(at)) };
+            let Some(file) = here.apply(body) else { return Err(Error::Damaged(at)) };
+            here = file;
+            rest = after;
+        }
+        if raw.is_empty() {
+            return Err(Error::Incomplete(0));
+        }
+        if rest.is_empty() { Ok(here) } else { Err(Error::Damaged(here.bytes as usize)) }
+    }
+
+    fn apply(self, body: &[u8]) -> Option<Self> {
+        let (data, end) = body.split_at_checked(body.len().checked_sub(8)?)?;
+        let (chain, _) = u64::unpack(end)?;
+        if checksum(self.chain, data) != chain {
+            return None;
+        }
+        let (tag, rest) = data.split_first()?;
+        let (offset, commands) = u64::unpack(rest)?;
+        if *tag != 10 || offset != self.bytes {
+            return None;
+        }
+        let bytes = offset.checked_add(16)?.checked_add(body.len() as u64)?;
+        let file = changes::apply(&self.file, commands)?;
+        Some(Self { file, bytes, chain })
+    }
+}
+
+/// FNV-1a with the preceding checksum as seed. Detects accidental errors, no authentication.
+fn checksum(mut value: u64, bytes: &[u8]) -> u64 {
+    for byte in bytes.iter() {
+        value = (value ^ *byte as u64).wrapping_mul(1099511628211);
+    }
+    value
 }

@@ -1,0 +1,80 @@
+//! Copy disjoint runs from the old file. Literal bytes fill the gaps. Replay cannot grow by more than the packet size.
+
+use std::vec::Vec;
+
+use crate::Pack;
+
+fn same(old: &[u8], new: &[u8]) -> usize {
+    for i in 0..new.len() {
+        if old.get(i) != new.get(i) {
+            return i;
+        }
+    }
+    new.len()
+}
+
+fn literal(data: &[u8], out: &mut Vec<u8>) {
+    if !data.is_empty() {
+        (u64::MAX, data.len() as u64).pack(out);
+        out.extend_from_copies(data);
+    }
+}
+
+/// Look for unchanged bytes at the same distance from either end. Small runs cost more to copy than to spell out.
+pub(super) fn write(old: &[u8], new: &[u8], out: &mut Vec<u8>) {
+    let mut copied = 0;
+    let mut start = 0;
+    for i in 0..new.len() {
+        if i < start || old.is_empty() {
+            continue;
+        }
+        let Some(rest) = new.get(i..) else { continue };
+        let shifted = old.len().saturating_sub(rest.len());
+        for at in [i, shifted] {
+            if at < copied {
+                continue;
+            }
+            let Some(from) = old.get(at..) else { continue };
+            let count = same(from, rest);
+            if count >= 32 {
+                if let Some(gap) = new.get(start..i) {
+                    literal(gap, out);
+                }
+                (at as u64, count as u64).pack(out);
+                copied = at.saturating_add(count);
+                start = i.saturating_add(count);
+                break;
+            }
+        }
+    }
+    if let Some(rest) = new.get(start..) {
+        literal(rest, out);
+    }
+}
+
+pub(super) fn apply(old: &[u8], mut raw: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut copied = 0;
+    for _ in 0..raw.len() {
+        if raw.is_empty() {
+            return Some(out);
+        }
+        let ((at, count), rest) = <(u64, u64)>::unpack(raw)?;
+        if count == 0 {
+            return None;
+        }
+        if at == u64::MAX {
+            let (literal, after) = rest.split_at_checked(count as usize)?;
+            out.extend_from_copies(literal);
+            raw = after;
+        } else {
+            if at < copied {
+                return None;
+            }
+            copied = at.checked_add(count)?;
+            out.extend_from_copies(old.get(at as usize..copied as usize)?);
+            raw = rest;
+        }
+    }
+    if raw.is_empty() { Some(out) } else { None }
+}
