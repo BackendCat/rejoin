@@ -1,0 +1,402 @@
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+//! Documents for `tests/years.py`, which keeps the files and decides when a device crashes. One command in a line, one answer in a line.
+//! Between a save and its `saved` the document is only pending, so whatever the test drops there is what a crash would lose.
+
+use std::collections::BTreeMap;
+use std::env;
+use std::io::{self, BufRead, Write};
+
+// from 0.5.0
+use rejoin::journal::{Error, Journal};
+// end
+// from 0.4.0
+use rejoin::{Document, Pending, Recovery, Save, Scope};
+// end
+use rejoin::{List, LwwMap, LwwRegister, OrSet, PnCounter, Replica, Stored};
+
+// from 0.4.0
+const HERE: Scope = Scope { document: 7, generation: 1, schema: 1 };
+// end
+
+fn hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(2 * bytes.len());
+    for byte in bytes {
+        for digit in [byte >> 4, byte & 15] {
+            text.push(char::from_digit(digit as u32, 16).unwrap());
+        }
+    }
+    text
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    let digit = |at: u8| (at as char).to_digit(16).unwrap() as u8;
+    let mut bytes = Vec::with_capacity(text.len() / 2);
+    for pair in text.as_bytes().chunks(2) {
+        if pair.len() == 2 {
+            bytes.push(digit(pair[0]) * 16 + digit(pair[1]));
+        }
+    }
+    bytes
+}
+
+fn number(words: &[&str], at: usize) -> u64 {
+    words[at].parse().unwrap()
+}
+
+/// `edit` and `edit_bare` give nothing if the library refused it. The latter gives the bytes of the change, or none for a type without changes.
+trait Kept: Stored + Drop {
+    fn empty() -> Self;
+    // from 0.4.0
+    fn edit(doc: Document<Self>, words: &[&str]) -> Option<Save<Self>>;
+    // end
+    fn edit_bare(site: &mut Replica<Self>, words: &[&str]) -> Option<Vec<u8>>;
+    fn show(&self) -> String;
+}
+
+impl Kept for PnCounter {
+    fn empty() -> PnCounter {
+        PnCounter::new()
+    }
+
+    // from 0.4.0
+    fn edit(doc: Document<PnCounter>, words: &[&str]) -> Option<Save<PnCounter>> {
+        if words[0] == "more" { doc.increment(number(words, 1)).ok() } else { doc.decrement(number(words, 1)).ok() }
+    }
+    // end
+
+    fn edit_bare(site: &mut Replica<PnCounter>, words: &[&str]) -> Option<Vec<u8>> {
+        if words[0] == "more" {
+            site.increment(number(words, 1)).ok()?;
+        } else {
+            site.decrement(number(words, 1)).ok()?;
+        }
+        Some(site.change().to_bytes())
+    }
+
+    fn show(&self) -> String {
+        format!("{}", self.value())
+    }
+}
+
+impl Kept for LwwRegister<u64> {
+    fn empty() -> LwwRegister<u64> {
+        LwwRegister::new()
+    }
+
+    // from 0.4.0
+    fn edit(doc: Document<LwwRegister<u64>>, words: &[&str]) -> Option<Save<LwwRegister<u64>>> {
+        doc.write(number(words, 1), number(words, 2)).ok()
+    }
+    // end
+
+    fn edit_bare(site: &mut Replica<LwwRegister<u64>>, words: &[&str]) -> Option<Vec<u8>> {
+        site.write(number(words, 1), number(words, 2)).ok()?;
+        Some(Vec::new())
+    }
+
+    fn show(&self) -> String {
+        match self.value() {
+            Some(value) => format!("{value}"),
+            None => String::from("-"),
+        }
+    }
+}
+
+impl Kept for LwwMap<u64, u64> {
+    fn empty() -> LwwMap<u64, u64> {
+        LwwMap::new()
+    }
+
+    // from 0.4.0
+    fn edit(doc: Document<LwwMap<u64, u64>>, words: &[&str]) -> Option<Save<LwwMap<u64, u64>>> {
+        if words[0] == "set" {
+            doc.set(number(words, 1), number(words, 2), number(words, 3)).ok()
+        } else {
+            doc.remove(number(words, 1), number(words, 2)).ok()
+        }
+    }
+    // end
+
+    fn edit_bare(site: &mut Replica<LwwMap<u64, u64>>, words: &[&str]) -> Option<Vec<u8>> {
+        if words[0] == "set" {
+            Some(site.set(number(words, 1), number(words, 2), number(words, 3)).ok()?.to_bytes())
+        } else {
+            Some(site.remove(number(words, 1), number(words, 2)).ok()?.to_bytes())
+        }
+    }
+
+    fn show(&self) -> String {
+        let mut text = String::from("m");
+        for (key, _) in self.entries() {
+            if let Some(value) = self.get(key) {
+                text.push_str(&format!(" {key}={value}"));
+            }
+        }
+        text
+    }
+}
+
+impl Kept for OrSet<u64> {
+    fn empty() -> OrSet<u64> {
+        OrSet::new()
+    }
+
+    // from 0.4.0
+    fn edit(doc: Document<OrSet<u64>>, words: &[&str]) -> Option<Save<OrSet<u64>>> {
+        if words[0] == "add" { doc.add(number(words, 1)).ok() } else { Some(doc.remove(&number(words, 1))) }
+    }
+    // end
+
+    fn edit_bare(site: &mut Replica<OrSet<u64>>, words: &[&str]) -> Option<Vec<u8>> {
+        if words[0] == "add" {
+            site.add(number(words, 1)).ok()?;
+        } else {
+            site.remove(&number(words, 1));
+        }
+        Some(Vec::new())
+    }
+
+    fn show(&self) -> String {
+        let mut text = String::from("s");
+        for value in self.values() {
+            text.push_str(&format!(" {value}"));
+        }
+        text
+    }
+}
+
+impl Kept for List<u64> {
+    fn empty() -> List<u64> {
+        List::new()
+    }
+
+    // from 0.4.0
+    fn edit(doc: Document<List<u64>>, words: &[&str]) -> Option<Save<List<u64>>> {
+        let at = number(words, 1) as usize;
+        match words[0] {
+            "insert" => doc.insert(at, number(words, 2)).ok(),
+            "put" => doc.set(at, number(words, 2)).ok(),
+            "move" => doc.move_to(at, number(words, 2) as usize).ok(),
+            _ => doc.remove(at).ok(),
+        }
+    }
+    // end
+
+    fn edit_bare(site: &mut Replica<List<u64>>, words: &[&str]) -> Option<Vec<u8>> {
+        let at = number(words, 1) as usize;
+        let change = match words[0] {
+            "insert" => site.insert(at, number(words, 2)),
+            "put" => site.set(at, number(words, 2)),
+            "move" => site.move_to(at, number(words, 2) as usize),
+            _ => site.remove(at),
+        };
+        Some(change.ok()?.to_bytes())
+    }
+
+    fn show(&self) -> String {
+        let mut text = String::from("l");
+        for item in self.items() {
+            text.push_str(&format!(" {}:{}:{}", item.id.site, item.id.count, item.value));
+        }
+        text
+    }
+}
+
+// from 0.5.0
+type Note = ((LwwMap<u64, u64>, List<u64>), (PnCounter, OrSet<u64>));
+
+/// Edits of several parts, with `/` between them, are one draft and one save.
+impl Kept for Note {
+    fn empty() -> Note {
+        ((LwwMap::new(), List::new()), (PnCounter::new(), OrSet::new()))
+    }
+
+    fn edit(doc: Document<Note>, words: &[&str]) -> Option<Save<Note>> {
+        let mut draft = doc.draft();
+        for words in words.split(|word| *word == "/") {
+            draft = match words[0] {
+                "set" => draft.left().left().set(number(words, 1), number(words, 2), number(words, 3)).ok()?.up().up(),
+                "unset" => draft.left().left().remove(number(words, 1), number(words, 2)).ok()?.up().up(),
+                "insert" => draft.left().right().insert(number(words, 1) as usize, number(words, 2)).ok()?.up().up(),
+                "put" => draft.left().right().set(number(words, 1) as usize, number(words, 2)).ok()?.up().up(),
+                "move" => draft.left().right().move_to(number(words, 1) as usize, number(words, 2) as usize).ok()?.up().up(),
+                "cut" => draft.left().right().remove(number(words, 1) as usize).ok()?.up().up(),
+                "more" => draft.right().left().increment(number(words, 1)).ok()?.up().up(),
+                "less" => draft.right().left().decrement(number(words, 1)).ok()?.up().up(),
+                "add" => draft.right().right().add(number(words, 1)).ok()?.up().up(),
+                _ => draft.right().right().remove(&number(words, 1)).up().up(),
+            };
+        }
+        Some(draft.finish())
+    }
+
+    fn edit_bare(site: &mut Replica<Note>, words: &[&str]) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn show(&self) -> String {
+        let ((map, list), (count, set)) = self;
+        format!("{}|{}|{}|{}", map.show(), list.show(), count.show(), set.show())
+    }
+}
+// end
+
+// from 0.4.0
+enum Slot<S> {
+    Ready(Document<S>),
+    Waits(Pending<S>),
+}
+
+struct Desk<S> {
+    slots: BTreeMap<u64, Slot<S>>,
+    // from 0.5.0
+    journals: BTreeMap<u64, Journal>,
+    // end
+}
+
+impl<S: Kept> Desk<S> {
+    fn waits(&mut self, slot: u64, save: Save<S>) -> String {
+        let (bytes, pending) = save;
+        self.slots.insert(slot, Slot::Waits(pending));
+        format!("ok {}", hex(&bytes))
+    }
+
+    fn document(&mut self, slot: u64) -> Document<S> {
+        match self.slots.remove(&slot) {
+            Some(Slot::Ready(doc)) => doc,
+            _ => panic!("no document"),
+        }
+    }
+
+    fn answer(&mut self, words: &[&str]) -> String {
+        let slot = number(words, 1);
+        match words[0] {
+            "new" => self.waits(slot, Document::adopt(HERE, number(words, 2), S::empty())),
+            "adopt" => match S::from_bytes(&unhex(words[3])) {
+                Some(state) => self.waits(slot, Document::adopt(HERE, number(words, 2), state)),
+                None => String::from("no bare state"),
+            },
+            "open" => match Document::<S>::open(HERE, number(words, 2), &unhex(words[3]), Recovery::Latest) {
+                Ok(save) => self.waits(slot, save),
+                Err(why) => format!("no {why:?}"),
+            },
+            "recover" => match Document::<S>::open(HERE, number(words, 2), &unhex(words[3]), Recovery::OldCopy(&unhex(words[4]))) {
+                Ok(save) => self.waits(slot, save),
+                Err(why) => format!("no {why:?}"),
+            },
+            "saved" => {
+                let Some(Slot::Waits(pending)) = self.slots.remove(&slot) else { panic!("nothing waits") };
+                let doc = pending.saved();
+                let shown = doc.view().show();
+                self.slots.insert(slot, Slot::Ready(doc));
+                shown
+            }
+            "crash" => {
+                self.slots.remove(&slot);
+                // from 0.5.0
+                self.journals.remove(&slot);
+                // end
+                String::from("ok")
+            }
+            "edit" => {
+                let doc = self.document(slot);
+                match S::edit(doc, &words[2..]) {
+                    Some(save) => self.waits(slot, save),
+                    None => String::from("no edit"),
+                }
+            }
+            "receive" => {
+                let doc = self.document(slot);
+                match doc.receive(&unhex(words[2])) {
+                    Ok(save) => self.waits(slot, save),
+                    Err((same, why)) => {
+                        self.slots.insert(slot, Slot::Ready(same));
+                        format!("no {why:?}")
+                    }
+                }
+            }
+            "packet" => match self.slots.get(&slot) {
+                Some(Slot::Ready(doc)) => hex(&doc.packet()),
+                _ => panic!("no document"),
+            },
+            // from 0.5.0
+            "start" => {
+                let (bytes, journal) = Journal::start(unhex(words[2]));
+                self.journals.insert(slot, journal);
+                hex(&bytes)
+            }
+            "append" => {
+                let (bytes, journal) = self.journals.remove(&slot).unwrap().append(unhex(words[2]));
+                self.journals.insert(slot, journal);
+                hex(&bytes)
+            }
+            "latest" => match Journal::latest(&unhex(words[2])) {
+                Ok(file) => format!("ok {}", hex(&file)),
+                Err(Error::Cut(file)) => format!("cut {}", hex(&file)),
+                Err(Error::Damaged(file)) => format!("damaged {}", hex(&file)),
+            },
+            // end
+            other => panic!("{other}"),
+        }
+    }
+}
+// end
+
+/// `bare ID STATE edit ...` and `join ID STATE OTHER`: one step of a program that keeps bare states, as all did with 0.3.
+fn bare<S: Kept>(words: &[&str]) -> String {
+    let state = if words[2] == "-" { S::empty() } else { S::from_bytes(&unhex(words[2])).unwrap() };
+    let mut site = Replica::claim(number(words, 1), state);
+    let mut change = Vec::new();
+    if words[0] == "join" {
+        let Some(other) = S::from_bytes(&unhex(words[3])) else { return String::from("no bare state") };
+        site.merge(&other);
+    } else if words.len() > 3 {
+        match S::edit_bare(&mut site, &words[3..]) {
+            Some(bytes) => change = bytes,
+            None => return String::from("no edit"),
+        }
+    }
+    format!("ok {} {} {}", hex(&site.state().to_bytes()), hex(&change), site.state().show())
+}
+
+#[unconfined]
+fn serve<S: Kept>() {
+    // from 0.4.0
+    let mut desk: Desk<S> = Desk {
+        slots: BTreeMap::new(),
+        // from 0.5.0
+        journals: BTreeMap::new(),
+        // end
+    };
+    // end
+    for line in io::stdin().lock().lines() {
+        let line = line.unwrap();
+        let words: Vec<&str> = line.split(' ').collect();
+        if words[0] == "bare" || words[0] == "join" {
+            println!("{}", bare::<S>(&words));
+        } else {
+            // from 0.4.0
+            println!("{}", desk.answer(&words));
+            // end
+        }
+        io::stdout().flush().unwrap();
+    }
+}
+
+#[unconfined]
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    match args[1].as_str() {
+        "count" => serve::<PnCounter>(),
+        "register" => serve::<LwwRegister<u64>>(),
+        "map" => serve::<LwwMap<u64, u64>>(),
+        "set" => serve::<OrSet<u64>>(),
+        "list" => serve::<List<u64>>(),
+        // from 0.5.0
+        "note" => serve::<Note>(),
+        // end
+        other => panic!("{other}"),
+    }
+}
