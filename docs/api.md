@@ -42,12 +42,14 @@ same number. They return the change, a map with that one entry, and any site may
 
 - Of two writes that did not know of each other, the earlier is gone from every copy after the merges, and nobody is told. If both matter, give each site a key of its own, or use
   a set.
+- `set` is a write also if the value stays the same. A new device that sets its defaults, or a form that sets every field, writes later than the others did, and so replaces what they chose. Set only what
+  somebody changed, and show a default where `get` gives `None`.
 - `now` needs the same unit and the same start on all sites, and in all versions of your program. Of two writes that did not know of each other, the one in milliseconds wins over the one in
   seconds, and so does your new version over the old one, if it changed the unit.
 - "Later" means the greater number. Somebody whose clock is behind can write last and still lose.
 
 - A change holds one key, and nothing about the others. A site that has the earlier writes needs no more. One that starts from nothing, or that missed a change,
-  gets a whole state: `other.state()`, or its bytes. Send one now and then, since you may not notice a loss.
+  gets a whole state: `other.state()`, or its bytes. Send one after each start and now and then: a crash can come between saving and sending, and you may not notice a loss.
 - A counter's `change()` holds only the counts of the site that made it. To pass on what a site heard from others, send its whole state.
 - `remove` writes that the key has no value, so an older `set` that arrives later does not bring it back. The entry stays for ever, and `entries()` shows
   it with `value: None`. `get` gives `None` for it, as for a key that was never used.
@@ -215,11 +217,23 @@ After an ordinary restart a site reads its file and claims the id that it always
 
 Under the old id, a counter that others know as 15 and that went back to 10 would read 12 after `increment(2)`, and 15 again after the next merge: the 2 are lost. Do this instead:
 
-1. Claim a new id, and save it beside the state.
-2. Before the first edit, merge a whole state of another site, or of several if they have heard different things. That brings back all that this site had sent and they had merged.
+1. Claim a new id. If you keep ids, save it beside the state.
+2. Before the first edit, merge a whole state of another site, or of several if they have heard different things. That brings back all that this site had sent and they had merged. A write to a
+   register or a map, and a `set` or `move_to` in a list, needs this step also under a new id: made to the old state, it can get an earlier time than a write that the state has forgotten, and lose to it.
+   Increments, adds and inserts need only the new id, so they can go on if nobody can be reached.
 3. What it had never sent is lost. Tell the user how old the backup is.
 
-[`examples/settings`](../examples/settings/src/main.rt) has both cases: `reopen` with the old id, and `come_back_from_a_backup`.
+An id that lies beside the state is restored and copied with it. So a program can also draw a new id at each start, and keep none. Then an old file needs no more than step 2. It
+costs this:
+
+| Type | What a new id at each start costs |
+|---|---|
+| `LwwRegister`, `LwwMap` | nothing |
+| `GCounter`, `OrSet` | 16 bytes for ever for each id that edited, and twice that for a `PnCounter` that went up and down. `change()` of a counter has only the counts of the new id, so send the whole state once after a start |
+| `List` | no bytes. But what you put into one gap before and after a start counts as put there by two sites, so items of a third can land between |
+
+[`examples/settings`](../examples/settings/src/main.rt) does so, since it has a map. `come_back_from_a_backup` shows step 2. It also locks its file: a program that is started twice would write over
+what it saved itself.
 
 ## Starting afresh
 
@@ -230,7 +244,7 @@ deletes the new first item. If it takes a new id, an old insert brings back an i
 
 So keep the state as it is while such a message can arrive. If it gets too large, start a new document:
 
-1. Put a number in front of every file and message, the *generation* of the document. Merge only what has the same generation as your state. What has no number is of the oldest one.
+1. Put a mark of your own, such as four letters, and a number in front of every file and message: the *generation* of the document. Merge only what has the same generation as your state. What has no mark is of the oldest one. A number alone can't be told from the first byte of a state, which is a small number too.
 2. Let all sites stop editing and exchange what they have. Edits of a site that you can't reach now can't be merged later: somebody has to make them again by hand.
 3. One site makes the new state from the values, and saves it with the next generation. The others take over this state. If each made its own, every item of a list would be there twice.
 4. Forget the ids of items that you kept elsewhere, such as the selected one. An old id can be that of another item now.
@@ -368,6 +382,6 @@ your order is total, which `auto` does not find; the library has them for number
 - A missing `ghost { from Rattle.rejoin.specs ... }`, or `specs.X` in its place, gives `... is not in scope`.
 - A `proofs/Lib.antt` without the `default_tactic` line leaves every `ensures` of yours open.
 - `one.merge(&two)` on replicas: `expected &GCounter, found &Replica<GCounter>`. Pass `two.state()`.
-- Two sites with one id converge, but lose increments, adds and items. An id that counts the installs, or is 1 in every new one, does that. Draw 64 random bits from the system once, and
-  save them beside the state.
+- Two sites with one id converge, but lose increments, adds and items. An id that counts the installs, or is 1 in every new one, does that. Draw 64 random bits from the system: `new_id` in
+  [`examples/settings`](../examples/settings/src/main.rt) does.
 - ``has no method `to_bytes` in scope``, ``has no member `from_bytes` ``: `use rejoin::Stored` is missing.

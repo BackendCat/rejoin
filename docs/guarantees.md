@@ -81,17 +81,19 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 
 The proofs are about the calls. What your program does between them is up to you, and a mistake there loses edits without an error.
 
-1. **Give each site an id of its own.** If two sites share one, they give the same numbers to different edits, and increments, adds and items vanish. Draw 64 random bits from the
-   system once, and keep them beside the state. Two windows that open one file are two sites as well: let only one of them edit it.
+1. **Give each site an id of its own.** If two sites share one, increments, adds and items vanish. Take 64 random bits from the system, and keep them beside the state or draw
+   new ones at each start. A program that is started twice is two sites as well, and each writes over the file of the other: lock it.
 2. **Save the whole state after each edit and each merge. Only then send it, show it, or tell the sender that you have it.** Otherwise a crash takes back what others already count on.
-   Save also if a merge changed nothing that you can see. A removal can arrive before the write that it removes, and a site that forgets the removal shows the write when it comes.
-3. **After a restart, keep the id only if the file is the last one that this site saved.** That is the everyday case. From an older file, the site would use numbers again that others
-   have seen, and its new edits would be taken for old ones. The file can't tell you: an old copy is as good a state as the last one. So your program or its user has to assume an old copy
-   after a restore from a backup or a disk image, and if the file comes from a synced folder or another device. [Then take a new id](api.md#after-a-restart-or-a-restore).
+   Save also if a merge changed nothing that you can see: a removal can arrive before the write that it removes.
+3. **After a restart, keep the id only if the file is the last one that this site saved.** From an older file, the site would give out numbers again that others
+   have seen, and new edits would be taken for old ones. The file can't tell you, so your program or its user has to assume an old copy
+   after a restore from a backup or a disk image, and if the file comes from a synced folder or another device. Then [take a new id, and merge before you edit](api.md#after-a-restart-or-a-restore). In
+   doubt, do so too.
 4. **Don't rebuild a state from its values**, not even when all sites show the same. A message that is still on its way can delete what is new, or bring back what was removed.
    If you have to, [make it a new document](api.md#starting-afresh).
 5. **Use one clock for registers and maps.** `now` has the same unit and start on every site and in every version of your program. Of two writes at once the greater number stays, so
    milliseconds win over seconds, and a fast clock wins over somebody who wrote later.
+6. **Write only what somebody changed.** A default that a new device sets, or a field that a form sets again, is the latest write, and wins over what others chose.
 
 ### The rest
 
@@ -105,8 +107,8 @@ The proofs are about the calls. What your program does between them is up to you
   items vanish that others have yet to send. With a number at its maximum it ends your increments, adds, writes, or all edits of a list but removals. Take states only from sites that you trust, and
   [compare before you merge](api.md#before-you-merge-what-somebody-sent).
 - **That a removed text is gone from every disk.** It leaves the state, but old files and messages have it, and parts of places stay.
-- **That states get smaller.** Each id stays in counters and sets, each key in a map, 34 bytes for each removed item of a list. A list can also grow by moves alone: three items that
-  were moved 10,000 times to and fro took 330 KB, and each further move sent as much. The only way back to a small one is [a new document](api.md#starting-afresh).
+- **That states get smaller.** Each id stays in counters and sets, each key in a map, 34 bytes for each removed item of a list. A list can also [grow by moves alone](api.md#how-large-a-list-can-be).
+  The only way back to a small one is [a new document](api.md#starting-afresh).
 - **A bound on time or memory.** [Measured](api.md#how-large-a-list-can-be): a list is pleasant up to some thousand items. For strangers' lists take at most 1 MB.
 - **That two moves that belong together win together**, or that a moved item keeps its index or neighbour after a merge.
 - **That an edit which you repeat counts once.** A change can be merged twice, but a second `remove(0)` removes the next item. If you don't know whether an edit was saved, read the file first.

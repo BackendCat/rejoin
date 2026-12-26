@@ -7,6 +7,10 @@
 - The documents say to save after each merge too, also if nothing that you show has changed. Before, they only said it of edits, and a removal could be forgotten.
 - They say that a file can't tell that it is an old copy, when your program has to assume it, and how it then comes back under a new id.
 - `examples/settings` printed what it had received before that was saved, and took a message that it had refused for a success. Both are repaired. At its end, the laptop comes back from a backup.
+- `examples/settings` had fixed ids, and said that a program has to keep them. Now it draws a new one at each start, so an old or copied file brings back none. It locks its file against a second start, and a
+  crash in the first start no longer leaves an empty file that it can neither open nor replace.
+- The documents say what a new id at each start costs, that a write to an old copy of a map can lose under a new id too if you don't merge first, and that a new device which sets its defaults replaces what
+  the others chose.
 - The comment at `List::newest()` said that each edit takes a number. A removal takes none, so the number doesn't tell whether a message arrived.
 - `docs/guarantees.md` said that bytes of a wrong type always give `None`. A map of `u64` that is read as one of `i64` is accepted.
 - Eleven new tests in `src/tests/lifetime.rt` show what goes wrong if a program does otherwise. Tests also read what 0.3.1 saved.
