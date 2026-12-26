@@ -99,3 +99,15 @@ fn every_nested_boundary_is_exact() {
     raw[8] = 255;
     assert!(Notes::from_bytes(&raw).is_none());
 }
+
+#[test]
+fn the_whole_merge_can_have_different_winners() {
+    let phone = add(Document::adopt(OLD, 1, blank()).1.saved(), 7).1.saved();
+    let laptop = Document::adopt(OLD, 2, blank()).1.saved();
+    let other = laptop.draft().left().set(7, 8, 2).unwrap().up().finish().1.saved();
+    let Ok((_, pending)) = other.receive(&phone.packet()) else { panic!() };
+    let result = pending.saved();
+    assert_eq!(result.view().0.get(&7), Some(&8));
+    assert_eq!(result.view().1.0.get(0), Some(&7));
+    assert!(result.view().1.1.contains(&7));
+}

@@ -136,3 +136,16 @@ fn a_file_and_a_packet_that_0_4_0_wrote_are_read() {
     let Ok((_, pending)) = there.receive(&packet) else { panic!() };
     assert!(pending.saved().view() == here.view());
 }
+
+#[test]
+fn journal_takes_over_a_file_from_0_4_0() {
+    let scope = Scope { document: 0xfedc_ba98_7654_3210, generation: 2, schema: 3 };
+    let file = from_hex(v0_4_0::DOCUMENT_FILE);
+    let (mut log, journal) = crate::journal::Journal::start(file.clone());
+    let back = crate::journal::Journal::open(&log).unwrap();
+    assert!(back.file() == file.as_slice());
+    let (opened, _) = Document::<OrSet<u64>>::open(scope, 5, back.file(), Recovery::Latest).unwrap();
+    let (change, _) = journal.append(opened.clone());
+    log.extend_from_copies(&change);
+    assert!(crate::journal::Journal::open(&log).unwrap().file() == opened.as_slice());
+}
