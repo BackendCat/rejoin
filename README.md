@@ -9,19 +9,9 @@ Counters, last-writer-wins registers and maps, sets, and lists that several peop
 
 Rattle is a Rust-like language whose compiler checks proofs about the code. It is a research preview.
 
-## Which one you need
-
-| Your program | Use |
-|---|---|
-| keeps a file on each device, and can send its whole state | [`Document<S>`](#settings-on-two-devices). It makes you save before you send, and refuses what belongs elsewhere |
-| sends small changes, or stores the bytes in its own way | `Replica<S>`. [Seven rules](docs/guarantees.md#your-part) are then yours |
-| only reads or merges | the state `S`, such as `LwwMap<K, V>` |
-
-All hold the same six types, and the first two have the same edits. In doubt, take `Document`.
-
 ## Example
 
-Without files, so with `Replica`. Hearing something twice counts once, and an add survives a removal that didn't know of it:
+A phone and a laptop count steps while they are apart. If the later file replaced the other, the steps of one would be lost. Merged, both count, also if the two hear each other twice. And when one removes a 7 that the other has just added again, the 7 stays:
 
 <!-- example: examples/hello/src/main.rt 1-38 -->
 ```rust
@@ -73,11 +63,25 @@ steps: 12 and 12
 7 is in the set: true
 ```
 
+This is without files, so with `Replica`. [Which one you need](#which-one-you-need) says when to take `Document`.
+
 ## Install
 
 You need Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, an x86-64-v3 processor, and [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`. [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) has that Rattle already built, unofficially. [Building it yourself](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) takes hours.
 
-Make a folder with six files. `.bazelversion` and `.bazelrc` are copies of this repository's, and `src/main.rt` is the example above. `proofs/Lib.antt` has [three lines](#prove-your-own-function), without which the build refuses even `x + 1`. `MODULE.bazel`:
+These lines fetch the prebuilt one and run the example above:
+
+```sh
+curl -fL https://github.com/BackendCat/rejoin/archive/refs/tags/v0.4.0.tar.gz | tar -xz &&
+  cd rejoin-0.4.0 && mkdir -p .cache/upstream &&
+  curl -fL https://github.com/BackendCat/rattle-prebuilt/releases/download/rattle-3237c1496/rattle-3237c1496-linux-x86_64.tar.zst |
+  tar --zstd -xC .cache/upstream &&
+  bazel run //examples/hello
+```
+
+The first run also checks Rattle's library: 6 minutes in a test with empty caches, and up to 14 GiB of memory.
+
+For a program of your own, make a folder with six files. `.bazelversion` and `.bazelrc` are copies of the two in `rejoin-0.4.0`, and `src/main.rt` is the example above. `proofs/Lib.antt` has [three lines](#prove-your-own-function), without which the build refuses even `x + 1`. `MODULE.bazel`:
 
 ```starlark
 bazel_dep(name = "rejoin")
@@ -109,7 +113,17 @@ rattle_binary(
 )
 ```
 
-`bazel run //:program` proves, compiles and runs it. The first run also checks Rattle's library: minutes, up to 14 GiB.
+`bazel run //:program` proves, compiles and runs it.
+
+## Which one you need
+
+| Your program | Use |
+|---|---|
+| keeps a file on each device, and can send its whole state | [`Document<S>`](#settings-on-two-devices). It makes you save before you send, and refuses what belongs elsewhere |
+| sends small changes, or stores the bytes in its own way | `Replica<S>`. [Seven rules](docs/guarantees.md#your-part) are then yours |
+| only reads or merges | the state `S`, such as `LwwMap<K, V>` |
+
+All hold the same six types, and the first two have the same edits. In doubt, take `Document`.
 
 ## Library
 
