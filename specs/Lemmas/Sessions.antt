@@ -4,8 +4,9 @@ from Prim.Native.Nat use ℕ
 from Rattle.rejoin.specs.History use
     Copy, Run, World, change, combined, commit, more, publish, put, send as post, single, stop, whole
 from Rattle.rejoin.specs.Lemmas.Convergence use
-    at-most-trans, in-back, in-front, reached-valid, seen-below
+    in-back, in-front, reached-valid, seen-below
 from Rattle.rejoin.specs.Lemmas.History use at-site, grows, keeps, online, safe
+from Rattle.rejoin.specs.Lemmas.Recovery use restore-iff
 from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice, Reached, merges
 from Rattle.rejoin.specs.Sessions use
     Active, Calls, Fresh, Writers, begin, crash, create, merge, reopen, save, send, take
@@ -19,6 +20,11 @@ pub disjoint : (i : ℕ) (r : Writers) → Active i r → Fresh i r → ⊥
 disjoint _ [] live _ = absurd live
 disjoint _ (_ ∷ _) (inl same) fresh = fresh.0 same
 disjoint i (_ ∷ rows) (inr older) fresh = disjoint i rows older.1 fresh.1
+
+pub retired : (r : Writers) (old i : ℕ) → Active old r → Fresh i r
+    → Active old ((i, some old) ∷ r) → ⊥
+retired r old i live fresh (inl same) = disjoint i r (subst (λ k. Active k r) same live) fresh
+retired r old i live fresh (inr older) = older.0 refl
 
 abbrev pub Unique : Writers → Type 0
 Unique [] = Unit {0}
@@ -86,7 +92,7 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
       → (old i : ℕ) → Active old r → Fresh i r
       → (p : Copy A) → Among p w.sent
       → (backup : A) → valid backup → join backup (w.disk old).state ≡ (w.disk old).state
-      → join (w.disk old).state p.state ≡ p.state
+      → join (w.disk old).state (join backup p.state) ≡ join backup p.state
       → ((reopen join (take join w old p) old i).disk i).state ≡ join backup p.state
   repaired {w = w} past old i live fresh p sent backup vbk earlier covers =
       let ok = safe laws vb (history past) in
@@ -94,7 +100,7 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
       let vp = reached-valid laws (ok.network p sent).reached in
       restarted (merge past old live p sent) old i fresh
       ∙ ap (λ c. c.state) (at-site w.disk old (combined join (w.disk old) p))
-      ∙ covers ∙ sym (at-most-trans laws backup _ _ vbk vo vp earlier covers)
+      ∙ sym ((restore-iff laws _ backup _ vo vbk vp earlier).0 covers)
 
   abbrev Held : Writers → World A → A → Type 0
   Held r w d = (i : ℕ) × Active i r × Among d (w.disk i).seen

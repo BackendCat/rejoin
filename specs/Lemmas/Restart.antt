@@ -1,0 +1,52 @@
+-- Save five. Crash before sending. Open as writer two and add two.
+-- Send twice to a third writer.
+from Rattle.rejoin.specs.Counts use Counts, joined, share_of, stored, total, valid
+from Rattle.rejoin.specs.History use World, commit, initial, publish
+from Rattle.rejoin.specs.Lemmas.CounterHistory use Edit
+from Rattle.rejoin.specs.Lemmas.Counts use increments, share-valid
+from Rattle.rejoin.specs.Sessions use
+    Calls, Writers, begin, crash, create, merge, reopen, save, send, take
+from std.List use [], ◌∷◌
+from std.Logic use inl
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+abbrev five : Counts
+five = stored 1 5 []
+
+abbrev recovered : World Counts
+recovered = reopen joined (commit joined (initial []) 1 (share_of 1 five)) 1 2
+
+abbrev seven : Counts
+seven = stored 2 2 five
+
+abbrev added : World Counts
+added = commit joined recovered 2 (share_of 2 seven)
+
+abbrev writers : Writers
+writers = (2, some 1) ∷ (1, none) ∷ []
+
+pub resumed : Calls valid joined Edit [] writers added
+unfolding native.Decide.ℕ_discrete
+resumed =
+    let first = save (create begin 1 tt) 1 (inl refl) (share_of 1 five)
+        (5, five, increments 1 5 [] omega, refl) (share-valid 1 five) in
+    let next = crash first 1 2 (inl refl) (λ eq. omega, tt) in
+    save next 2 (inl refl) (share_of 2 seven)
+        (2, seven, increments 2 2 five omega, refl) (share-valid 2 seven)
+
+abbrev posted : World Counts
+posted = publish added (added.disk 2)
+
+abbrev twice : World Counts
+twice = take joined (take joined posted 3 (added.disk 2)) 3 (added.disk 2)
+
+pub delivered : Calls valid joined Edit [] ((3, none) ∷ writers) twice
+delivered =
+    let peer = create (send resumed 2 (inl refl)) 3 (λ eq. omega, (λ eq. omega, tt)) in
+    let once = merge peer 3 (inl refl) (added.disk 2) (inl refl) in
+    merge once 3 (inl refl) (added.disk 2) (inl refl)
+
+pub kept-both : total (twice.disk 3).state ≡ 7
+unfolding native.Decide.ℕ_discrete
+kept-both = refl

@@ -3,6 +3,7 @@ pub mod Convergence
 pub mod Recovery
 pub mod History
 pub mod Sessions
+pub mod Restart
 pub mod Rollback
 pub mod Origins
 pub mod SetHistory
