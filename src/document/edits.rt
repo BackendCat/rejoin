@@ -1,0 +1,84 @@
+//! Only empty states can start without a file. Keep the changes
+//! returned by Replica private so they cannot pass for checkpoints.
+
+use std::marker::Model;
+
+use crate::{Document, GCounter, PnCounter, Replica, Save, Scope};
+
+impl Document<GCounter> {
+    /// Start empty at a new site with a fresh writer id.
+    pub fn new(scope: Scope, fresh: u64) -> Save<GCounter>
+        ensures { specs.document.New specs.stored.counts_fits specs.stored.g_counter_bytes scope fresh [] result }
+    {
+        Document { scope, site: Replica::claim(fresh, GCounter::new()) }.stage()
+    }
+
+    /// On overflow you get the unchanged document back.
+    pub fn increment(mut self, by: u64) -> Result<Save<GCounter>, Document<GCounter>>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ specs.document.Change specs.stored.counts_fits specs.stored.g_counter_bytes self it
+                    × specs.counts.Increments self.site.id by self.site.state it.1.site.state
+                | Err old ↦ (2 ^ 64 ≤ specs.counts.count_of self.site.id self.site.state + by) × (old ≡ self)
+            ]
+        }
+    {
+        match self.site.increment(by) {
+            Ok(()) => Ok(self.stage()),
+            Err(_) => Err(self),
+        }
+    }
+}
+
+#[derive(Drop)]
+pub enum Adjustment {
+    Add(u64),
+    Subtract(u64),
+}
+
+impl Model for Adjustment {
+    ghost Value = { specs.document.Adjustment };
+    ghost Add = { λ by. specs.document.Add by };
+    ghost Subtract = { λ by. specs.document.Subtract by };
+}
+
+impl Document<PnCounter> {
+    /// Start empty at a new site with a fresh writer id.
+    pub fn new(scope: Scope, fresh: u64) -> Save<PnCounter>
+        ensures {
+            specs.document.New specs.stored.pn_counter_fits specs.stored.pn_counter_bytes
+                scope fresh (record { added = []; taken = [] }) result
+        }
+    {
+        Document { scope, site: Replica::claim(fresh, PnCounter::new()) }.stage()
+    }
+
+    /// On overflow you get the unchanged document back.
+    pub fn adjust(mut self, change: Adjustment) -> Result<Save<PnCounter>, Document<PnCounter>>
+        ensures outcome {
+            let s = self.site.state in
+            elim result [
+                | Ok it ↦ specs.document.Change specs.stored.pn_counter_fits specs.stored.pn_counter_bytes self it
+                    × (let new = it.1.site.state in elim change [
+                        | specs.document.Add by ↦ specs.counts.Increments self.site.id by s.added new.added
+                            × (new.taken ≡ s.taken)
+                        | specs.document.Subtract by ↦ specs.counts.Increments self.site.id by s.taken new.taken
+                            × (new.added ≡ s.added)
+                    ])
+                | Err old ↦ (old ≡ self) × elim change [
+                    | specs.document.Add by ↦ 2 ^ 64 ≤ specs.counts.count_of self.site.id s.added + by
+                    | specs.document.Subtract by ↦ 2 ^ 64 ≤ specs.counts.count_of self.site.id s.taken + by
+                ]
+            ]
+        }
+    {
+        let result = match change {
+            Adjustment::Add(by) => self.site.increment(by),
+            Adjustment::Subtract(by) => self.site.decrement(by),
+        };
+        match result {
+            Ok(()) => Ok(self.stage()),
+            Err(_) => Err(self),
+        }
+    }
+}

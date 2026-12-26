@@ -45,3 +45,14 @@ mod _ {S : Type 0} (fits-state : S → Type 0) (bytes : S → List ℕ) where
   Opened join scope fresh file recovery new = (writer : ℕ) × (state : S)
       × Input 7 scope file writer state × (fresh ≢ writer)
       × elim recovery [ none ↦ new ≡ state | some raw ↦ Received join scope raw state new ]
+
+  abbrev pub New : Scope → ℕ → S → List ℕ × Document S → Type 0
+  New scope fresh base pair = Staged pair × (pair.1.scope ≡ scope)
+      × (pair.1.site.id ≡ fresh) × (pair.1.site.state ≡ base)
+
+  abbrev pub Change : Document S → List ℕ × Document S → Type 0
+  Change old pair = Staged pair × (pair.1.scope ≡ old.scope) × (pair.1.site.id ≡ old.site.id)
+
+pub data Adjustment : Type 0 where
+  Add : ℕ → Adjustment
+  Subtract : ℕ → Adjustment
