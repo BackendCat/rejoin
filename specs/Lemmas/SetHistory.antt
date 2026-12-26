@@ -1,0 +1,70 @@
+-- A set transmits its whole state. An unrelated remove may be the
+-- message that brought a value, but it cannot have originated it.
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering, is_eq
+from Rattle.rejoin.specs.History use Run, World
+from Rattle.rejoin.specs.Lemmas.Exact use IsExact
+from Rattle.rejoin.specs.Lemmas.Origins use introduced
+from Rattle.rejoin.specs.Lemmas.OrSet use
+    empty-valid, holds-joined, joined-valid, laws, no-value, value-of-held
+from Rattle.rejoin.specs.Lemmas.Values use values-added, values-removed
+from Rattle.rejoin.specs.OrSet use Entry, IsValid, State, added, has_value, holds, joined, removed
+from Rattle.rejoin.specs.Semilattice use Among
+from std.Bool use Bool, false, false≢true, not, true, true≢false, ◌&&◌, ◌||◌
+from std.List use []
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Edit : {T : Type 0} → (T → T → Ordering) → ℕ → State T → State T → Type 0
+Edit {T} cmp i old d =
+    ((x : T) × (d ≡ added cmp i x old)) ⊎ ((x : T) × (d ≡ removed cmp x old))
+
+abbrev pub empty : {T : Type 0} → State T
+empty = record { entries = []; context = [] }
+
+mod _ {T : Type 0} {cmp : T → T → Ordering} (order : IsTotalOrder cmp) (exact : IsExact cmp) (v : T) where
+  abbrev Has : State T → Type 0
+  Has x = has_value cmp v x.entries ≡ true
+
+  inherits : (x y : State T) → IsValid cmp x → IsValid cmp y → Has (joined cmp x y) → Has x ⊎ Has y
+  inherits x y vx vy present = choose (has_value cmp v x.entries) refl (has_value cmp v y.entries) refl
+    where
+      absent : (s : State T) → has_value cmp v s.entries ≡ false
+          → (e : Entry T) → cmp v e.value ≡ Equal → holds cmp s e ≡ false
+      absent s missing e tie = by_test (holds cmp s e) refl
+        where
+          by_test : (b : Bool) → holds cmp s e ≡ b → b ≡ false
+          by_test false _ = refl
+          by_test true is = absurd (true≢false
+            (sym (value-of-held order exact v e s.entries tie is) ∙ missing))
+
+      choose : (a : Bool) → has_value cmp v x.entries ≡ a
+          → (b : Bool) → has_value cmp v y.entries ≡ b → Has x ⊎ Has y
+      choose true yes_x _ _ = inl yes_x
+      choose false _ true yes_y = inr yes_y
+      choose false no_x false no_y =
+          let gone = no-value order exact v (joined cmp x y).entries
+                (joined-valid order exact x y vx vy).ascends λ e tie.
+                  holds-joined order exact x y vx vy e ∙ rw (absent x no_x e tie, absent y no_y e tie) refl in
+          absurd (true≢false (sym present ∙ gone))
+
+  birth : (i : ℕ) (old d : State T) → Edit cmp i old d → Has d → (d ≡ added cmp i v old) ⊎ Has old
+  birth i old d (inl (x, is)) fact =
+      let seen = sym (values-added order i x v old) ∙ sym (ap (λ s. has_value cmp v s.entries) is) ∙ fact in
+      choose (cmp x v) refl seen
+    where
+      choose : (place : Ordering) → cmp x v ≡ place
+          → (is_eq place || has_value cmp v old.entries) ≡ true → (d ≡ added cmp i v old) ⊎ Has old
+      choose Less _ has = inr has
+      choose Equal tie _ = inl (is ∙ ap (λ t. added cmp i t old) (exact x v tie))
+      choose Greater _ has = inr has
+  birth i old d (inr (x, is)) fact =
+      let seen = sym (values-removed order x v old) ∙ sym (ap (λ s. has_value cmp v s.entries) is) ∙ fact in
+      inr (grind only seen)
+
+  pub added-somewhere : {w : World (State T)} → Run (IsValid cmp) (joined cmp) (Edit cmp) empty w
+      → (j : ℕ) → has_value cmp v (w.disk j).state.entries ≡ true
+      → (i : ℕ) × (old : State T) × (d : State T) × Among (i, old, d) w.made × (d ≡ added cmp i v old)
+  added-somewhere run =
+      introduced (laws order exact) (empty-valid order exact) Has false≢true inherits
+        (λ i old d. d ≡ added cmp i v old) birth run

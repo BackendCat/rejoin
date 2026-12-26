@@ -4,6 +4,7 @@ pub mod Recovery
 pub mod History
 pub mod Rollback
 pub mod Origins
+pub mod SetHistory
 pub mod Exact
 pub mod Entries
 pub mod Counts
