@@ -1,18 +1,16 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Journal ⦃this_target : ThisTarget⦄ where
 from Rattle.rejoin.crate.needs use
+    journal-frames-returns-else-next-goal, journal-frames-loop-rest-preserved-goal,
     journal-read-returns-in_err-size-clause-back-goal, journal-read-returns-in_err-size-clause-short-goal
 from Rattle.rejoin.crate.proofs.Stored use Gives
-from Rattle.rejoin.specs.Journal use header
-from native.List use length
-from std.List use append_assoc, map, map-append, [], ◌∷◌, ◌++◌
-from std.Path use subst, ◌∙◌
-from Rattle.rejoin.crate.needs use journal-frames-returns-else-next-goal, journal-frames-loop-rest-preserved-goal
-from Rattle.rejoin.specs.Journal use Bytes
+from Rattle.rejoin.specs.Journal use Bytes, header
 from Rattle.rejoin.specs.Lemmas.Journal use advance, done
 from RattleOwnership.References use RefValue
+from native.List use length
+from std.List use append_assoc, map, map-append, [], ◌∷◌, ◌++◌
 from std.Option use Option, some, none
-from std.Path use ap, ◌≡◌
+from std.Path use ap, subst, ◌∙◌, ◌≡◌
 
 pub journal-read-returns-in_err-size-clause-short {𝓁} : journal-read-returns-in_err-size-clause-short-goal {𝓁}
 journal-read-returns-in_err-size-clause-short k n rest fits _ is =

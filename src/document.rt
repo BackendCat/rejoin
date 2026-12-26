@@ -1,8 +1,7 @@
 //! Whole checkpoints and packets for one document.
 
 mod edits;
-mod draft;
-pub use draft::{Draft, Left, Right};
+pub mod draft;
 
 use std::marker::Model;
 use std::vec::Vec;
@@ -160,7 +159,7 @@ impl<S> Model for Pending<S> {
     ghost Pending = { λ next. next };
 }
 
-/// Replace the whole local file with these bytes before calling saved.
+/// Make these bytes durable by replacement or journal append before calling saved.
 pub type Save<S> = (Vec<u8>, Pending<S>);
 
 impl<S> Pending<S> {

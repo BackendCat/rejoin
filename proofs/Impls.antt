@@ -164,7 +164,6 @@ mod _ {𝓁} (K V : Type 0) (K-PartialEq : core.cmp-PartialEq-Members {𝓁} K)
   lww_map-impl-Merge-for-LwwMap-K-V-laws =
       map_lemmas.laws K-Ord.total K-Element.exact V-Ord.total V-Element.exact
 
-
 mod _ {𝓁} (A B : Type 0) (A-Merge : declared.merge-Merge-Members {𝓁} A)
     (B-Merge : declared.merge-Merge-Members {𝓁} B) where
   pub pair-impl-Merge-for-A-B-laws :
