@@ -327,8 +327,7 @@ same number. They return the change, a map with that one entry, and any site may
 
 - Of two writes that did not know of each other, the earlier is gone from every copy after the merges, and nobody is told. If both matter, give each site a key of its own, or use
   a set.
-- `set` is a write also if the value stays the same. A new device that sets its defaults, or a form that sets every field, writes later than the others did, and so replaces what they chose. Set only what
-  somebody changed, and show a default where `get` gives `None`.
+- `set` writes even unchanged values. It supersedes choices already seen. Unseen writes compete by time, site and value. Show defaults when `get` gives `None`.
 - Use one unit and epoch for `now` across sites and versions. A write stores at least one past the last time seen for this key. It can overtake a future time unless that time is already at the maximum.
 - "Later" means the greater number. Somebody whose clock is behind can write last and still lose.
 

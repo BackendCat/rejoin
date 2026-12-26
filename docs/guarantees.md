@@ -131,7 +131,7 @@ A Document holds rule 4 and the order in rule 2, if you tell the truth about sav
 5. **Don't rebuild a state from its values**, not even when all sites show the same. A message that is still on its way can delete what is new, or bring back what was removed.
    If you have to, [make it a new document](api.md#starting-afresh).
 6. **Use one clock for registers and maps.** Keep one unit and epoch across sites and versions. A future time can hide concurrent writes. A new write advances past the time seen for that key or overflows. If you change units, [change the schema](api.md#a-new-version-of-your-program).
-7. **Write only what somebody changed.** A default that a new device sets, or a field that a form sets again, is the latest write, and wins over what others chose.
+7. **Write only what somebody changed.** Defaults overwrite choices already seen. Unseen writes compete by time, site and value.
 
 With several parts in one document, also:
 
