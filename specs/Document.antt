@@ -1,9 +1,12 @@
 -- Outside the unchanged Stored bytes. The tag selects file or packet.
-from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.core.specs.Traits.Cmp use Ordering
+use Rattle.rejoin.specs.List as list
+from native.List use length
 from Rattle.rejoin.specs.Replica use Replica
 from std.List use List, ◌++◌, ◌∷◌
-from std.Logic use ◌≢◌
+from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -56,3 +59,28 @@ mod _ {S : Type 0} (fits-state : S → Type 0) (bytes : S → List ℕ) where
 pub data Adjustment : Type 0 where
   Add : ℕ → Adjustment
   Subtract : ℕ → Adjustment
+
+pub data ListEdit (T : Type 0) : Type 0 where
+  Insert : ℕ → T → ListEdit T
+  Set : ℕ → T → ListEdit T
+  Move : ℕ → ℕ → ListEdit T
+  Remove : ℕ → ListEdit T
+
+mod _ {T : Type 0} where
+  abbrev pub Edits : (T → T → Ordering) → ℕ → ListEdit T → list.State T → list.State T → Type 0
+  Edits cmp i op old new = (d : list.State T) × elim op [
+      | Insert k v ↦ list.Inserts cmp i k v old d new
+      | Set k v ↦ list.Sets cmp i k v old d new
+      | Move a b ↦ list.Moves cmp i a b old d new
+      | Remove k ↦ list.Removes cmp k old d new
+  ]
+
+  abbrev pub Refused : ListEdit T → list.State T → list.EditError → Type 0
+  Refused op old error =
+      let len = length (list.entries old) in elim op [
+        | Insert k _ ↦ list.Refused (len < k) old error
+        | Set k _ ↦ list.Refused (len ≤ k) old error
+        | Move a b ↦ list.Refused ((len ≤ a) ⊎ (len ≤ b)) old error
+            × (a ≡ b → error ≡ list.OutOfRange)
+        | Remove k ↦ (error ≡ list.OutOfRange) × (len ≤ k)
+      ]

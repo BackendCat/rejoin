@@ -3,7 +3,7 @@
 
 use std::marker::Model;
 
-use crate::{Document, Element, GCounter, LwwMap, LwwRegister, OrSet, Pack, PnCounter, Replica, Save, Scope};
+use crate::{Document, EditError, Element, GCounter, List, LwwMap, LwwRegister, OrSet, Pack, PnCounter, Replica, Save, Scope};
 
 impl Document<GCounter> {
     /// Start empty at a new site with a fresh writer id.
@@ -182,6 +182,59 @@ impl<K: Element + Pack + Drop, V: Element + Pack + Drop> Document<LwwMap<K, V>> 
         match result {
             Ok(change) => Ok(self.stage()),
             Err(_) => Err(self),
+        }
+    }
+}
+
+/// Indices refer to the current view. Resolve a selected item again
+/// by id after receiving a packet.
+#[derive(Drop)]
+pub enum ListEdit<T> {
+    Insert(usize, T),
+    Set(usize, T),
+    Move(usize, usize),
+    Remove(usize),
+}
+
+impl<T> Model for ListEdit<T> {
+    ghost Value = { specs.document.ListEdit T };
+    ghost Insert = { λ k v. specs.document.Insert k v };
+    ghost Set = { λ k v. specs.document.Set k v };
+    ghost Move = { λ a b. specs.document.Move a b };
+    ghost Remove = { λ k. specs.document.Remove k };
+}
+
+impl<T: Element + Pack + Drop> Document<List<T>> {
+    /// Start empty at a new site with a fresh writer id.
+    pub fn new(scope: Scope, fresh: u64) -> Save<List<T>>
+        ensures {
+            specs.document.New (specs.stored.list_state_fits T-Pack.fits)
+                (specs.stored.list_state_bytes T-Pack.bytes) scope fresh specs.list.nothing result
+        }
+    {
+        Document { scope, site: Replica::claim(fresh, List::new()) }.stage()
+    }
+
+    /// A refused edit gives the unchanged document and the reason.
+    pub fn edit(mut self, op: ListEdit<T>) -> Result<Save<List<T>>, (Document<List<T>>, EditError)>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ specs.document.Change (specs.stored.list_state_fits T-Pack.fits)
+                    (specs.stored.list_state_bytes T-Pack.bytes) self it
+                    × specs.document.Edits T-Ord.cmp self.site.id op self.site.state it.1.site.state
+                | Err pair ↦ (pair.0 ≡ self) × specs.document.Refused op self.site.state pair.1
+            ]
+        }
+    {
+        let result = match op {
+            ListEdit::Insert(k, v) => self.site.insert(k, v),
+            ListEdit::Set(k, v) => self.site.set(k, v),
+            ListEdit::Move(a, b) => self.site.move_to(a, b),
+            ListEdit::Remove(k) => self.site.remove(k),
+        };
+        match result {
+            Ok(change) => Ok(self.stage()),
+            Err(error) => Err((self, error)),
         }
     }
 }
