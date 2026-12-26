@@ -142,7 +142,7 @@ other's packets with `Scope`, and lose nothing by it. This works because the old
 ### Appending saves
 
 A save writes the whole file. If that is too much for each edit, a `rejoin::journal::Journal` appends what changed: 300 bytes for a new line in a note of 5,000 lines, in place of 675 KB. It takes the file of any
-`Save`, with one part or several. It saves writing, not computing: your program still builds the whole file for each save, and keeps a copy of the last one. Packets stay as they are.
+`Save`, with one part or several. It saves writing, not computing: your program still builds the whole file for each save, and keeps a copy of the last one. With a sync, a save took 4 ms in place of 9 for 5,000 lines, and gained nothing for 100,000. Packets stay as they are.
 
 | Call | Gives |
 |---|---|
