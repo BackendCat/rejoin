@@ -3,6 +3,7 @@ mod document;
 mod lifetime;
 mod model;
 mod pair;
+mod journal;
 mod states;
 mod subjects;
 mod years;

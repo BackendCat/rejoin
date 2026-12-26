@@ -1,0 +1,78 @@
+use std::vec::Vec;
+
+use crate::journal::{Error, Journal};
+use super::model::Random;
+
+fn reject(raw: &[u8], error: Error) {
+    let Err(why) = Journal::open(raw) else { panic!() };
+    assert_eq!(why, error);
+}
+
+#[test]
+fn damaged_middle_is_never_a_clean_end() {
+    let (mut log, base) = Journal::start(vec![1, 2, 3]);
+    let (middle, base) = base.append(vec![2, 3, 4]);
+    let (end, _) = base.append(vec![4, 5, 6]);
+    let start = log.len();
+    let mut lost = log.clone();
+    lost.extend_from_copies(&end);
+    reject(&lost, Error::Damaged(start));
+    log.extend_from_copies(&middle);
+    log.extend_from_copies(&end);
+    for at in start..start + middle.len() {
+        for bit in 0..8 {
+            let mut bad = log.clone();
+            bad[at] ^= 1 << bit;
+            reject(&bad, Error::Damaged(start));
+        }
+    }
+    let mut last = log.clone();
+    last[start + middle.len() + 16] ^= 1;
+    reject(&last, Error::Damaged(start + middle.len()));
+
+    // Two damaged lengths can look like a crash. Recovery still has to ask the caller.
+    log[start + 2] ^= 1;
+    log[start + 10] ^= 1;
+    reject(&log, Error::Incomplete(start));
+}
+
+#[test]
+fn cannot_splice_histories_at_the_same_offset() {
+    let (mut log, _) = Journal::start(vec![1, 2, 3]);
+    let (_, other) = Journal::start(vec![1, 2, 4]);
+    let (next, _) = other.append(vec![2, 3, 4]);
+    let offset = log.len();
+    log.extend_from_copies(&next);
+    reject(&log, Error::Damaged(offset));
+}
+
+#[test]
+fn shifts_gaps_and_compaction() {
+    let mut random = Random(222);
+    let mut file = Vec::new();
+    for i in 0..4096 {
+        file.push(i as u8);
+    }
+    let (mut raw, mut base) = Journal::start(file.clone());
+    for i in 0..250 {
+        let at = random.below(file.len() as u64) as usize;
+        let mut changed = Vec::new();
+        changed.extend_from_copies(&file[..at]);
+        changed.push(random.below(256) as u8);
+        let after = (at + random.below(3) as usize).min(file.len());
+        changed.extend_from_copies(&file[after..]);
+        file = changed;
+        let (append, next) = base.append(file.clone());
+        assert!(append.len() < 200);
+        raw.extend_from_copies(&append);
+        base = next;
+        let recovered = Journal::open(&raw).unwrap();
+        assert!(recovered.file() == file.as_slice());
+        if i % 30 == 0 {
+            (raw, base) = Journal::start(file.clone());
+        }
+    }
+    let (clear, _) = base.append(Vec::new());
+    raw.extend_from_copies(&clear);
+    assert!(Journal::open(&raw).unwrap().file().is_empty());
+}
