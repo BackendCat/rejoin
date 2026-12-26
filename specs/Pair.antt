@@ -1,13 +1,15 @@
 -- The two components may have unrelated representations and validity predicates.
 from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.rejoin.specs.Document use Document, New, Scope
+from Rattle.rejoin.specs.Lemmas.Document use Ready, saved
 from Rattle.rejoin.specs.History use World
 from Rattle.rejoin.specs.Lemmas.Sessions use merged-all
 from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice
 from Rattle.rejoin.specs.Sessions use Active, Calls, Effect, Writers, exchange
 from native.List use length
 from std.List use List, ◌++◌, ◌∷◌
-from std.Path use ap, ◌≡◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {A B : Type 0} where
   abbrev pub both : (A → Type 0) → (B → Type 0) → A × B → Type 0
@@ -52,3 +54,40 @@ mod _ {A B : Type 0} {p : A → Type 0} {q : B → Type 0} {f : A → A → A} {
   covered l r valid past j ids all e made =
       let eq = merged-all (laws l r) valid past j ids all e made in
       (ap (λ x. x.0) eq, ap (λ x. x.1) eq)
+
+  -- Adding a part at a common initial value preserves all the old joins.
+  pub upgrade : (r : IsSemilattice q g) (empty : B) → q empty → (x y : A) →
+      joined f g (x, empty) (y, empty) ≡ (f x y, empty)
+  upgrade r empty ok x y i = (f x y, r.repeats empty ok i)
+
+  -- The exact output of finish, with the two component effects, adds a single durable event.
+  pub commit : (fit : A × B → Type 0) (encode : A × B → List ℕ) (scope : Scope)
+      → {left : ℕ → A → A → Type 0} {right : ℕ → B → B → Type 0}
+      → {base : A × B} {rows : Writers} {w : World (A × B)}
+      → Calls (both p q) (joined f g) (edits left right) base rows w
+      → (i : ℕ) → Active i rows → (y : A × B) (file : List ℕ × Document (A × B))
+      → New fit encode scope i y file
+      → let x = (w.disk i).state in
+        Effect p f left i x.0 y.0 → Effect q g right i x.1 y.1 →
+        (next : World (A × B)) × Calls (both p q) (joined f g) (edits left right) base rows next
+          × Ready fit encode scope next i file
+          × (d : A × B) × Among (i, x, d) next.made × (joined f g x d ≡ file.1.site.state)
+  commit fit encode scope {left} {right} {w = w} past i live y file (staged, label, id, state) a b =
+      saved fit encode scope past i live file (staged, label, id)
+        (subst (Effect (both p q) (joined f g) (edits left right) i (w.disk i).state)
+          (sym state) (together {left = left} {right = right} i (w.disk i).state y a b))
+
+-- Any number of edits per part, including zero. The joint contribution is valid at every step.
+mod _ {A : Type 0} (p : A → Type 0) (f : A → A → A) (edit : ℕ → A → A → Type 0) where
+  pub data Batch (i : ℕ) (old : A) : A → Type 0 where
+    keep : Batch i old old
+    more : {d : A} → Batch i old d → (e : A) → edit i (f old d) e → p e → Batch i old (f d e)
+
+  pub unchanged : IsSemilattice p f → (i : ℕ) (x : A) → p x → Effect p f Batch i x x
+  unchanged l i x v = (x, keep, (v, l.repeats x v))
+
+  pub extend : IsSemilattice p f → (i : ℕ) (x y z : A) → p x →
+      Effect p f Batch i x y → Effect p f edit i y z → Effect p f Batch i x z
+  extend l i x y z vx (d, past, (vd, before)) (e, step, (ve, after)) =
+      (f d e, more past e (subst (λ s. edit i s e) (sym before) step) ve,
+       (l.closed d e vd ve, sym (l.associates x d e vx vd ve) ∙ ap (λ s. f s e) before ∙ after))
