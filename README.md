@@ -12,9 +12,12 @@ To use it in your own Rattle project, copy the [complete example](docs/first-use
 
 Rattle is a Rust-like language whose compiler checks proofs. It is a research preview.
 
+> [!WARNING]
+> Give each writer a distinct id. Sharing one can silently lose edits. Save every merge before acknowledging it. An old copy can look current. Files and packets from a `Document` have no checksum. Keep a separate record of the last save and a backup.
+
 ## Example
 
-A phone and a laptop count steps while they are apart. If the later file replaced the other, the steps of one would be lost. Merged, both count. And when one removes a 7 that the other has just added again, the 7 stays:
+A phone and a laptop count steps while they are apart. If the later file replaced the other, the steps of one would be lost. Merged, both count. In the set example, the phone removes 7 before seeing the laptop add it again. The new 7 stays after the merge.
 
 <!-- example: examples/hello/src/main.rt 1-38 -->
 ```rust
@@ -68,7 +71,7 @@ steps: 12 and 12
 
 ## Install
 
-You need an x86-64-v3 processor, [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, and Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`. These lines fetch it [already built](https://github.com/BackendCat/rattle-prebuilt), unofficially, and run the example:
+Start in an empty directory on Linux. You need an x86-64-v3 processor, Bash, Git, GCC, Python 3, curl, GNU tar, zstd, [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, and Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`. These lines fetch it [already built](https://github.com/BackendCat/rattle-prebuilt), unofficially, and run the example:
 
 ```sh
 curl -fL https://github.com/BackendCat/rejoin/archive/refs/tags/v0.5.1.tar.gz | tar -xz &&
@@ -86,7 +89,7 @@ Then set up [a program of your own](docs/api.md#a-program-of-your-own): six shor
 
 | Your program | Use |
 |---|---|
-| keeps a file on each device and can send its whole state | `Document<S>`. It makes you save before you send, and refuses what belongs elsewhere |
+| keeps a file on each device and can send its whole state | `Document<S>`. It requires a save confirmation before sending and checks the document id, generation and schema |
 | sends small changes, or stores bytes in its own way | `Replica<S>`, as above. [Seven rules](docs/guarantees.md#your-part) are then yours |
 
 `S` is one of these, or a pair such as `(LwwRegister<String>, List<String>)`:
@@ -94,13 +97,13 @@ Then set up [a program of your own](docs/api.md#a-program-of-your-own): six shor
 | State | Of two edits at once |
 |---|---|
 | `GCounter`, `PnCounter` | both count |
-| `LwwRegister<T>`, `LwwMap<K, V>` | the later write stays, for each key. The other one is gone, and nobody is told |
+| `LwwRegister<T>`, `LwwMap<K, V>` | the higher timestamp wins for each key. A slow clock can lose the last human edit without warning |
 | `OrSet<T>` | an add beats a removal that didn't know of it |
 | `List<T>` | both lines stay, a moved one stands once, a removal is final |
 
 ## A note with a title, lines and tags
 
-One file, and one save for edits that belong together ([`examples/notes`](examples/notes/src/main.rt)):
+The example stores all three parts in one file and saves them together ([`examples/notes`](examples/notes/src/main.rt)):
 
 <!-- example: examples/notes/src/main.rt 153-158 -->
 ```rust
@@ -117,7 +120,11 @@ One file, and one save for edits that belong together ([`examples/notes`](exampl
 
 `finish()` gives the bytes of the new file, and a `Pending`. Replace the file, sync it, and call `saved()`: only that gives the document back. Then send `packet()`; the others `receive` it, and save too.
 
-If the journal reports damage, `notes FOLDER repair [PACKET]` saves the original as `note.damaged`. Move a previous copy aside first. Keep notes and packets private. Send to a separate file outside the note folder. The command replaces its contents. If there is no note to repair, use `receive FILE` to start from a packet. Set `umask 077` before going back to 0.5.1 or earlier. Repair in 0.5.0 overwrites the copy.
+The example treats every folder as a copy of the same document. Exchange packets only between trusted copies of one note. Use different document ids for unrelated notes.
+
+**In 0.5.1**, `send` can overwrite the note or its repair copy. Use a new packet path outside all note folders. Keep the folder private and set `umask 077` before any command. Even showing a note replaces its file. If the note is missing, `repair` can report success with an empty note. Use `receive FILE` to start from a packet.
+
+If the journal reports damage, `notes FOLDER repair [PACKET]` saves the original as `note.damaged`. Move a previous copy aside first. In the current source, `send` guards its own files but can still replace another folder's note. Repair in 0.5.0 overwrites the copy.
 
 For long notes, a [journal](docs/api.md#appending-saves) appends 300 bytes for a new line among 5,000, in place of 675 KB.
 
@@ -135,12 +142,13 @@ Proved under the [storage and delivery assumptions](docs/guarantees.md):
 
 ## Limits
 
-- Each start of a program needs a new id: 64 random bits, not the time. Devices that share one lose edits without an error.
-- The library does no IO, so `saved()` takes your word. Nor can it tell that a file is an [old copy](docs/api.md#an-old-copy-of-the-file).
+- Give a `Document` a fresh writer id at each start. Draw 64 random bits from the system. After a restore or a fork, give a `Replica` a fresh id too. Never run two writers on one file.
+- Retry by merging the same state. Performing the edit again can count it twice. Keep the whole state, including deletion marks. A change alone can look like a complete state.
+- The caller writes the file. The library trusts `saved()`. Nor can it tell that a file is an [old copy](docs/api.md#an-old-copy-of-the-file).
 - Sync the file and, after replacement, its folder before showing "saved".
 - A document file or packet has no checksum. One changed bit can turn 5 into 4 and spread to every device. Keep an independent record and a backup. Trust only known senders.
 - `now` needs one unit everywhere: milliseconds always beat seconds.
-- Removed lines, used keys and old ids leave marks for ever. [Sizes](docs/api.md#how-large-a-list-can-be).
+- The state keeps records of removed lines, used keys and old ids. [Sizes](docs/api.md#how-large-a-list-can-be).
 - No text type for typing together: take Yjs, Automerge or Loro for that.
 - Only x86-64 Linux. Out of memory aborts.
 - Rattle's compiler is [not verified](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md).
