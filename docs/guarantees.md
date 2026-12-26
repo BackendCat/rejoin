@@ -113,7 +113,7 @@ fresh ids, exclusive storage, recovery evidence, clocks and intent.
    new ones at each start. A program that is started twice is two sites as well, and each writes over the file of the other: lock it.
 2. **Save the whole state after each edit and each merge. Only then send it, show it, or tell the sender that you have it.** Otherwise a crash takes back what others already count on.
    Save also if a merge changed nothing that you can see: a removal can arrive before the write that it removes.
-3. **After a restart, keep the id only if the file is the last one that this site saved.** From an older file, the site would give out numbers again that others
+3. **On restart give Document a fresh id. With Replica keep the old id only with the latest file and exclusive use.** From an older file, the site would give out numbers again that others
    have seen, and new edits would be taken for old ones. The file can't tell you, so your program or its user has to assume an old copy
    after a restore from a backup or a disk image, and if the file comes from a synced folder or another device. Then [take a new id, and merge before you edit](api.md#after-a-restart-or-a-restore). In
    doubt, do so too.

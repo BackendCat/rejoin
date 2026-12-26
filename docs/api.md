@@ -229,6 +229,9 @@ put there, that way gets longer with every edit. The rows with a change of 33 KB
 
 ## Saving and loading a state
 
+This section covers bare states and Replica. For a [Document](#start-and-save),
+keep the whole file returned with the pending handle.
+
 `Stored` is a trait. With `use rejoin::Stored`, every type here has `to_bytes(&self) -> Vec<u8>` and `from_bytes(&[u8]) -> Option<Self>`. [`format.md`](format.md) has the bytes.
 
 ```rust
@@ -281,7 +284,9 @@ pub fn written_and_read<S: Stored>(state: &S) -> Option<S>
 
 ### After a restart or a restore
 
-After an ordinary restart a site reads its file and claims the id that it always had. That is right if the file is the last one that this site saved.
+For [Document](#start-and-save), always open under a fresh id.
+With Replica, you may claim the previous id after a restart if you
+have exclusive use of it and the last file this site saved.
 
 `from_bytes` can't check that, since an old copy is a good state too. So your program, or the person who uses it, has to assume an old copy in these cases:
 
@@ -299,8 +304,7 @@ Under the old id, a counter that others know as 15 and that went back to 10 woul
 3. Stop if the missing work cannot be recovered. Tell the user what is missing.
    If the only copy of an unsent edit was on a lost disk, no merge can recover it.
 
-An id that lies beside the state is restored and copied with it. So a program can also draw a new id at each start, and keep none. Then an old file needs no more than step 2. It
-costs this:
+An id that lies beside the state is restored and copied with it. So a program can also draw a new id at each start, and keep none. You still need steps 2 and 3 for an old file. A new id costs this much.
 
 | Type | What a new id at each start costs |
 |---|---|
