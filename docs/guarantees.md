@@ -68,7 +68,7 @@ can still hide earlier values.
 | Every committed local change and every delivered contribution stays covered through all later steps, including recovery under the rule below | proof | `made-here`, `delivered`, `retained`, `grows` |
 | A site that comes back from an older copy and the messages of others is as if nothing had happened exactly if they cover what it had saved last | proof | `covers-history`, `restore-iff`, `resume-iff`, `restart-iff` |
 | `from_bytes(to_bytes())` is the same state, and goes on as it would have | proof, tests | `back` of `Stored`; `cut_and_altered_bytes_are_refused_or_read_as_what_they_say` |
-| Bytes that are cut short, go on, or are of another of the six types give `None` | proof (cut and longer: by how the types are built), tests with each cut | `accepts`, `untagged`; the same test, `is_written_as` |
+| For the six built-in single states, a truncated encoding, extra bytes or a different state tag give `None` | proof (cut and longer: by how the types are built), tests with each cut | `accepts`, `untagged`; the same test, `is_written_as` |
 | What is accepted can be merged, and all promises of merging hold for it | proof | `accepts` (`valid`) |
 | Equal states have equal bytes, on every machine | proof | `to_bytes` |
 | Bare states from 0.2.0 on read back and save as the same bytes, and a Document takes them over. 0.1 had no bytes | tests with states that those versions wrote, and with fixed bytes for each type and order | `states_that_0_2_0_saved_are_read`, `states_that_0_3_0_saved_are_read`, and so on for each version, `a_file_and_a_packet_that_0_4_0_wrote_are_read`, `devices_go_over_from_0_3_one_after_the_other`, `the_bytes_of_counters_stay` and its siblings |
@@ -77,7 +77,7 @@ can still hide earlier values.
 
 | Promise | Held by | Where |
 |---|---|---|
-| No input makes a call panic or run for ever. Not if memory runs out, and not if code of your own type does | proof | `#![total]` in `src/lib.rt` |
+| Library calls terminate without panic given sufficient resources and total implementations of your own types | proof | `#![total]` in `src/lib.rt` |
 | Reading bytes reserves nothing for a length that they only claim | tests | `a_length_beyond_the_input_is_refused`, `a_small_file_stays_small_in_memory` |
 | Nothing is printed, opened or sent | proof | `#![total]`, which allows no IO, and no function is `#[unconfined]` |
 
@@ -121,7 +121,7 @@ Rows two to four take for granted that you keep rules 1 to 3 below, and that eve
 
 A Document holds rule 4 and the order in rule 2, if you tell the truth about saving. The rest is yours with both.
 
-1. **Give each site an id of its own.** If two sites share one, increments, adds and items vanish. Take 64 random bits from the system, not the time. With a Document draw new ones at each start; with a `Replica` you may keep them beside
+1. **Give each site an id of its own.** If two sites share one, increments, adds and items vanish. Reserve ids [outside backups](stable.md). With a Document use a new one at each start; with a `Replica` you may keep them beside
    the state. A program that is started twice is two sites as well, and each writes over the file of the other: lock it.
 2. **Save the whole state after each edit and each merge. Only then send it, show it, or tell the sender that you have it.** Otherwise a crash takes back what others already count on.
    Save also if a merge changed nothing that you can see: a removal can arrive before the write that it removes.
@@ -172,7 +172,7 @@ With a journal, also:
 
 ## Using another release
 
-The [caller](first-use.md) pins v0.5.1. Within 0.x, public types, error cases
-and proof imports may change between minor releases. Rebuild the caller
-and its proofs before upgrading. Check any file compatibility promises
-separately.
+The [caller](first-use.md) pins v1.0.0. In 1.x the [public API, named proof imports and stored bytes](stable.md) stay compatible.
+Rebuild your program and its proofs with the stated compiler. Keep the same scope and writer allocation when upgrading from 0.5.1. No conversion is needed.
+
+If you copied the 0.5 notes example, replace it. Older versions could overwrite the note on `send` or report a repair without a note.

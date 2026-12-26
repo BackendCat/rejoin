@@ -58,6 +58,9 @@ jobs:
       - name: Proved build
         run: bazel build --jobs=4 --local_resources=memory=12288 //:rejoin //examples/... //tests/states
 
+      - name: Replay the saved notes and compare current bytes
+        run: python3 tests/stable.py bazel-bin/examples/notes/notes bazel-bin/tests/states/states
+
       - name: Preserve both journals on repair
         run: python3 tests/repair.py bazel-bin/examples/notes/notes
 

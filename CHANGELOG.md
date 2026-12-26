@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 - 2026-12-26
+
+The [1.x contract](docs/stable.md) keeps the public calls, types, error cases,
+named proof imports and byte formats. Rebuild with the new pin. No migration
+is needed from 0.5.1. Tests reopen earlier files and replay packets.
+
+In the 0.5 notes example, sending to the note could destroy the journal.
+Repair could report success on a missing note and ignore a supplied packet.
+Replace copied examples when upgrading.
+
 
 Repair stops if the note is missing. Use `receive FILE` to start from a packet.
 It also refuses extra arguments. A short tail warning describes the bytes seen.

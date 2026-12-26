@@ -1,6 +1,6 @@
 # Merge offline book returns
 
-This caller uses the public rejoin tag `v0.5.1`. The two writer numbers belong to this one run. Allocate distinct numbers outside any backup you might restore. Use a fresh writer after a fork or restore. The decrement records one return. Retry the merge, never the decrement. Handle overflow before reporting success.
+This caller uses the public rejoin tag `v1.0.0`. The two writer numbers belong to this one run. Allocate distinct numbers outside any backup you might restore. Use a fresh writer after a fork or restore. The decrement records one return. Retry the merge, never the decrement. Handle overflow before reporting success.
 
 Start in an empty directory on x86-64 Linux with AVX2. Use Bash, Git, GCC, Python 3, curl,
 GNU tar, zstd, sha256sum and Bazelisk installed as `bazel`. The compiler
@@ -30,7 +30,7 @@ bazel_dep(name = "rejoin")
 git_override(
     module_name = "rejoin",
     remote = "https://github.com/BackendCat/rejoin.git",
-    tag = "v0.5.1",
+    tag = "v1.0.0",
 )
 
 bazel_dep(name = "rattle")

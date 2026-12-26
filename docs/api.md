@@ -13,13 +13,13 @@ bazel_dep(name = "rejoin")
 git_override(
     module_name = "rejoin",
     remote = "https://github.com/BackendCat/rejoin.git",
-    tag = "v0.5.1",
+    tag = "v1.0.0",
 )
 
 bazel_dep(name = "rattle")
 local_path_override(
     module_name = "rattle",
-    # the rattle/ folder in the checkout, such as rejoin-0.5.1/.cache/upstream/rattle
+    # the rattle/ folder in the checkout, such as rejoin-1.0.0/.cache/upstream/rattle
     path = "/path/to/rattle/rattle",
 )
 ```
@@ -98,8 +98,7 @@ or if you store and label the bytes yourself, use a `Replica`. Both hold the sam
 ### Start and save
 
 1. Lock the file, before you read it and for as long as you have the document.
-2. Draw a new id for this start: 64 random bits from the system. Don't take the time: two devices that start in the same moment would share it, and lose edits without an error. If you count the ids
-   yourself, never go back.
+2. [Reserve a new id](stable.md) for this start across all copies, outside any backup you might restore. Two devices that share an id can lose edits without an error.
 3. Start in one of three ways:
 
    | You have | Call |
@@ -124,7 +123,7 @@ one, so look before you make the edit again: a second `remove(0)` removes the ne
 | `Kind` | a packet in place of a file, a file in place of a packet, a bare state, or nothing at all | look which bytes you gave. A device that still runs 0.3 sends such packets |
 | `Damaged` | cannot decode under this label. A one-bit change can also decode as a different valid document without any error | a packet: have it sent again. A file: take the backup, [as an old copy](#an-old-copy-of-the-file) |
 
-`open` gives an `OpenError`: `File(why)`, `Repair(why)` if the file is good and the packet isn't, or `UsedWriter` if the id is that of the last writer in the file. Then draw another one.
+`open` gives an `OpenError`: `File(why)`, `Repair(why)` if the file is good and the packet isn't, or `UsedWriter` if the id is that of the last writer in the file. Reserve another one. This check cannot detect reuse of an earlier id.
 Never answer an error of `open` with `new`: the next save would replace the file by an empty one.
 
 ### Read, send and receive
@@ -270,11 +269,10 @@ And at the start of the program:
   packet of another device. If no other device has the document, `Recovery::Latest` opens it. After a good frame, even one to fifteen zero bytes count as a short header (`Cut`). Sixteen zero bytes give an invalid empty body (`Damaged`). An empty journal and a file of `Document` give `Damaged` with an empty file.
   The notes example creates and syncs `note.damaged` and syncs the folder before replacing `note`.
   If that name is taken, repair stops. Keep both files. Move the earlier copy aside before retrying.
-  After a failed write the copy may be short. Before going back to 0.5.0 move it aside. Its repair command overwrites that name.
-  All folders in this example use the same document id, generation and schema. Exchange packets only between copies of the same document.
-  In 0.5.1, `send` can overwrite the note and its repair copy. A missing note can make `repair` succeed without recovering anything. Use `receive FILE` in a new folder.
-  Keep packets outside all journal folders. Use a fresh packet name. In the current source, `send` replaces its destination. It refuses the current note, lock and recovery copy, even under another name. It also refuses dangling links and reserves `note.new` and `note.damaged` in that folder even when absent. Use a private folder. Even a read replaces the note. The example requests mode `0600` for the new note, repair copy and new packets.
-  An existing packet keeps its permissions. For 0.5.1 or earlier set `umask 077` or even a read can make a private note readable by others. In the current source, repair stops if the note is missing. Other commands start with an empty note.
+  After a failed write the copy may be short. Repair refuses a missing note. Use `receive FILE` to start from a packet.
+  All folders in this example use the same scope. Exchange packets only between copies of one note.
+  Use a new packet path outside all note folders. `send` refuses its own store files and dangling links. It can still overwrite other files.
+  Use a private folder. Even a read replaces the note. New notes, recovery copies and packets request mode `0600`. An existing packet keeps its permissions.
 - **If a write fails**, drop everything and start again. The edit may be there or not.
 - **One program at a time.** Hold a lock on a file of its own while you use the journal. Two programs that append to one journal damage it.
 - A journal that lost whole appends at its end looks like a shorter journal. As with any file, it can't tell that it is an old copy.
@@ -670,6 +668,5 @@ your order is total, which `auto` does not find; the library has them for number
 - A missing `ghost { from Rattle.rejoin.specs ... }`, or `specs.X` in its place, gives `... is not in scope`.
 - A `proofs/Lib.antt` without the `default_tactic` line leaves every `ensures` of yours open.
 - `one.merge(&two)` on replicas: `expected &GCounter, found &Replica<GCounter>`. Pass `two.state()`.
-- Two sites with one id converge, but lose increments, adds and items. An id that counts the installs, or is 1 in every new one, does that. Draw 64 random bits from the system: `new_id` in
-  [`examples/settings`](../examples/settings/src/main.rt) does.
+- Two sites with one id converge, but lose increments, adds and items. An id that counts the installs, or is 1 in every new one, does that. The [settings example](../examples/settings/src/main.rt) draws 64 random bits. These can collide.
 - ``has no method `to_bytes` in scope``, ``has no member `from_bytes` ``: `use rejoin::Stored` is missing.

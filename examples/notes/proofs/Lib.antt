@@ -1,3 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub from Rattle.rejoin.specs.Lemmas.Auto use with_states as default_tactic
+from Rattle.rejoin.specs.Lemmas.List use removed-for-good
+from Rattle.rejoin.specs.Lemmas.History use saved-before-send, restart-iff
+from Rattle.rejoin.specs.Journal use Written, prefix

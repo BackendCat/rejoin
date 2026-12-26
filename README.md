@@ -74,8 +74,8 @@ steps: 12 and 12
 Start in an empty directory on Linux. You need an x86-64-v3 processor, Bash, Git, GCC, Python 3, curl, GNU tar, zstd, [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, and Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`. These lines fetch it [already built](https://github.com/BackendCat/rattle-prebuilt), unofficially, and run the example:
 
 ```sh
-curl -fL https://github.com/BackendCat/rejoin/archive/refs/tags/v0.5.1.tar.gz | tar -xz &&
-  cd rejoin-0.5.1 && mkdir -p .cache/upstream &&
+curl -fL https://github.com/BackendCat/rejoin/archive/refs/tags/v1.0.0.tar.gz | tar -xz &&
+  cd rejoin-1.0.0 && mkdir -p .cache/upstream &&
   curl -fL https://github.com/BackendCat/rattle-prebuilt/releases/download/rattle-3237c1496/rattle-3237c1496-linux-x86_64.tar.zst |
   tar --zstd -xC .cache/upstream &&
   bazel run //examples/hello
@@ -122,9 +122,9 @@ The example stores all three parts in one file and saves them together ([`exampl
 
 The example treats every folder as a copy of the same document. Exchange packets only between trusted copies of one note. Use different document ids for unrelated notes.
 
-**In 0.5.1**, `send` can overwrite the note or its repair copy. Use a new packet path outside all note folders. Keep the folder private and set `umask 077` before any command. Even showing a note replaces its file. If the note is missing, `repair` can report success with an empty note. Use `receive FILE` to start from a packet.
+Use a private folder. Even showing a note replaces the file. `send` refuses its own store files but can overwrite another note. Choose a new packet path outside all note folders.
 
-If the journal reports damage, `notes FOLDER repair [PACKET]` saves the original as `note.damaged`. Move a previous copy aside first. In the current source, `send` guards its own files but can still replace another folder's note. Repair in 0.5.0 overwrites the copy.
+`notes FOLDER repair [PACKET]` refuses a missing note. Use `receive FILE` to start from a packet. Repair saves a damaged journal as `note.damaged`. Move a previous copy aside first.
 
 For long notes, a [journal](docs/api.md#appending-saves) appends 300 bytes for a new line among 5,000, in place of 675 KB.
 
@@ -142,7 +142,7 @@ Proved under the [storage and delivery assumptions](docs/guarantees.md):
 
 ## Limits
 
-- Give a `Document` a fresh writer id at each start. Draw 64 random bits from the system. After a restore or a fork, give a `Replica` a fresh id too. Never run two writers on one file.
+- Give a `Document` a fresh writer id at each start. Reserve ids [outside restored files](docs/stable.md). Random ids can collide. After a restore or a fork, give a `Replica` a fresh id too. Never run two writers on one file.
 - Retry by merging the same state. Performing the edit again can count it twice. Keep the whole state, including deletion marks. A change alone can look like a complete state.
 - The caller writes the file. The library trusts `saved()`. Nor can it tell that a file is an [old copy](docs/api.md#an-old-copy-of-the-file).
 - Sync the file and, after replacement, its folder before showing "saved".
@@ -155,6 +155,7 @@ Proved under the [storage and delivery assumptions](docs/guarantees.md):
 
 ## Documentation
 
+- [What stays compatible in 1.x](docs/stable.md)
 - [`docs/api.md`](docs/api.md): every call, saving, upgrading, your own types
 - [`docs/guarantees.md`](docs/guarantees.md): promises, and your part
 - [`docs/verification.md`](docs/verification.md): theorems and checks
