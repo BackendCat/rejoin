@@ -14,12 +14,16 @@ from Rattle.rejoin.specs.Lemmas.Place use dot-total, place-exact, place-total
 from Rattle.rejoin.specs.List use Kept, Removed, Slot, slot_cmp
 from Rattle.rejoin.specs.OrSet use Dot
 from Rattle.rejoin.specs.Place use Place, place_cmp
-from Rattle.restore.crate.needs use same_lists-returns-goal
+from Rattle.rejoin.specs.Journal use Written
+from Rattle.rejoin.types use Cut
+from RattleGenerated.Prelude use Err, Ok, inl, inr, ◌<◌, ◌^◌, ◌≤◌, ◌⊎◌
+from native.List use length, take, take_of_length-le
+from Rattle.restore.crate.needs use after_a_crash-returns-goal, same_lists-returns-goal
 from Rattle.std.specs.Collections.BTree use entry_cmp, entry_eq, map_cmp
 from Rattle.std.specs.Lemmas.BTree use total as map-total
 from std.Bool use Bool, true, ◌&&◌
-from std.List use List
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.List use List, append-nil, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (with_lists)
 
@@ -80,3 +84,34 @@ same_lists-returns g known =
         reads ∙ ap (λ it. (list-List-impl-PartialEq-members g.T.Value g.T-ExactClone g.T-PartialEq).eq it known.args.other.now) same
           ∙ λ i. clock_itself i && (list_eq_itself same_items known.args.other.now.items (λ it. item_itself it.0 it.1) i
               && (seats-themselves known.args.other.now.seats i && true)))
+
+-- What is on the disk is the first journal and `n` bytes of the frame, for some `n`.
+pub after_a_crash-returns {𝓁} : after_a_crash-returns-goal {𝓁}
+after_a_crash-returns k =
+    let (body, framed, fit) = k.append-append.ensures.framed in
+    let start = k.start-disk.result.0 in
+    let n = k.if-written-len.written in
+    let small : length start < 2 ^ 64 = grind (k.start-disk.range-field-0-facts, k.wide_words.address_space) in
+    let began = k.start-disk.ensures.written small in
+    let size : k.len.result ≡ length k.append-append.result.0 = grind (k.len.ensures.value) in
+    let within : n ≤ length k.append-append.result.0 = grind (k.if-written-len.branch, size) in
+    let disk : k.borrow-extend_from_copies.new ≡ start ++ take n k.append-append.result.0 =
+      grind (k.extend_from_copies.ensures.value, k.index.ensures.value) in
+    let raw : k.deref-2.result.now ≡ start ++ take n k.append-append.result.0 = grind (k.deref-2.ensures.value, disk) in
+    let short : length k.deref-2.result.now < 2 ^ 64 = omega (k.deref-2.range-length, k.wide_words.address_space) in
+    let cases : (n ≡ 0) ⊎ (n ≡ length k.append-append.result.0) ⊎ ((0 < n) × (n < length k.append-append.result.0)) = omega (within) in
+    elim cases [
+      | inl none ↦
+          let is : k.deref-2.result.now ≡ start = raw ∙ ap (λ i. start ++ take i k.append-append.result.0) none ∙ append-nil start in
+          inr (inl (k.latest.ensures.whole _ (subst (λ it. Written it k.start-disk.result.1) (sym is) began)
+            ∙ ap Ok k.start-disk.ensures.file))
+      | inr (inl all) ↦
+          let is : k.deref-2.result.now ≡ start ++ k.append-append.result.0 =
+            raw ∙ ap (λ it. start ++ it) (ap (λ i. take i k.append-append.result.0) all ∙ take_of_length-le k.append-append.result.0 (omega)) in
+          inl (k.latest.ensures.whole _ (subst (λ it. Written it k.append-append.result.1) (sym is)
+            (k.append-append.ensures.written start began (subst (λ it. length it < 2 ^ 64) is short)))
+            ∙ ap Ok k.append-append.ensures.file)
+      | inr (inr (some_written, less)) ↦
+          inr (inr (k.latest.ensures.cut start k.start-disk.result.1 body n began fit some_written (subst (λ it. n < length it) framed less)
+            (raw ∙ ap (λ it. start ++ take n it) framed) ∙ ap (λ it. Err (Cut it)) k.start-disk.ensures.file))
+    ]

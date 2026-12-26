@@ -4,9 +4,12 @@
 #![targets("x86_64-linux")]
 
 ghost { from Rattle.rejoin.specs.OrSet use IsValid };
+ghost { from Rattle.rejoin.types use Cut };
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::vec::Vec;
 
+use rejoin::journal::{Error, Journal};
 use rejoin::{Element, Entry, GCounter, List, LwwMap, LwwRegister, OrSet, PnCounter, Stored};
 
 /// A set that was rebuilt from its saved parts is one that the laws speak of, before any merge.
@@ -71,4 +74,15 @@ pub fn received<S: Stored>(message: &[u8]) -> Option<S>
     }
 {
     S::from_bytes(message)
+}
+
+/// Whatever part of an append a crash leaves, the journal gives the new file or the one before it.
+pub fn after_a_crash(before: Vec<u8>, after: Vec<u8>, written: usize) -> Result<Vec<u8>, Error>
+    ensures { (result ≡ Ok after) ⊎ (result ≡ Ok before) ⊎ (result ≡ Err (Cut before)) }
+{
+    let (mut disk, journal) = Journal::start(before);
+    let (append, _) = journal.append(after);
+    let written = if written < append.len() { written } else { append.len() };
+    disk.extend_from_copies(&append[..written]);
+    Journal::latest(&disk)
 }
