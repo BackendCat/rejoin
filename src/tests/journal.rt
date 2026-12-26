@@ -2,6 +2,7 @@ use std::vec::Vec;
 
 use crate::journal::{Error, Journal};
 use super::model::Random;
+use crate::{Document, OrSet, Recovery, Scope};
 
 /// The bytes are refused as damaged, and what could be read before that is still there.
 fn damaged(raw: &[u8], last: &[u8]) {
@@ -73,6 +74,61 @@ fn shifts_gaps_and_compaction() {
     let (clear, _) = base.append(Vec::new());
     raw.extend_from_copies(&clear);
     assert!(Journal::latest(&raw).unwrap().is_empty());
+}
+
+/// A disk that lost a block it said was written: zeros, somewhere in the middle or at the end.
+#[test]
+fn a_block_of_zeros_is_never_a_clean_end() {
+    let mut file: Vec<u8> = Vec::new();
+    for i in 0..500 {
+        file.push(1 + (i % 250) as u8);
+    }
+    let (mut raw, mut base) = Journal::start(file.clone());
+    let mut ends = vec![(0, Vec::new()), (raw.len(), file.clone())];
+    for i in 0..40 {
+        file[i * 11] = 255;
+        let (packet, after) = base.append(file.clone());
+        raw.extend_from_copies(&packet);
+        base = after;
+        ends.push((raw.len(), file.clone()));
+    }
+    for size in [16, 64, 512] {
+        for at in 0..raw.len() / size {
+            let mut bad = raw.clone();
+            for i in at * size..(at + 1) * size {
+                bad[i] = 0;
+            }
+            let mut last = Vec::new();
+            for (end, before) in ends.iter() {
+                if *end <= at * size {
+                    last = before.clone();
+                }
+            }
+            damaged(&bad, &last);
+        }
+    }
+}
+
+#[test]
+fn a_file_of_0_4_or_nothing_is_no_journal() {
+    let scope = Scope { document: 1, generation: 1, schema: 1 };
+    let (file, _) = Document::<OrSet<u64>>::new(scope, 5);
+    damaged(&file, &[]);
+    damaged(&[], &[]);
+    // And no journal is taken for a file, whatever its length.
+    for length in 0..600 {
+        let (journal, _) = Journal::start(vec![1; length]);
+        assert!(Document::<OrSet<u64>>::open(scope, 6, &journal, Recovery::Latest).is_err());
+    }
+}
+
+/// Two programs without a lock: each made its own journal, and one of them appends to that of the other.
+#[test]
+fn an_append_to_the_journal_of_another_start_is_seen() {
+    let (_, first) = Journal::start(vec![1, 2, 3]);
+    let (mut disk, _) = Journal::start(vec![1, 2, 5]);
+    disk.extend_from_copies(&first.append(vec![1, 2, 3, 4]).0);
+    damaged(&disk, &[1, 2, 5]);
 }
 
 /// Few different bytes and short texts, so that runs repeat, overlap and end anywhere.
