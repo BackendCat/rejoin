@@ -163,8 +163,7 @@ With a journal, also:
 - **A bound on time or memory.** [Measured](api.md#how-large-a-list-can-be): a list is pleasant up to some thousand items. For strangers' lists take at most 1 MB.
 - **That two moves that belong together win together**, or that a moved item keeps its index or neighbour after a merge.
 - **That an edit which you repeat counts once.** A change can be merged twice, but a second `remove(0)` removes the next item. If you don't know whether an edit was saved, read the file first.
-- **That a bare state says what it holds.** `None` doesn't tell a newer format from a broken file. A map of `u64` that is read as one of `i64` is accepted, with other values, and so is
-  a state of another document. The label of a Document says so, as long as you choose its numbers well. For bare states, put one of your own in front.
+- **That a bare state says what it holds.** `None` can mean a new format or damage. Reading `u64` as `i64` can silently change values. Changed key order causes refusal. Label bare states yourself.
 - **That two spellings of one letter are one key.** Texts are compared byte by byte. Normalize them first.
 - **A list on several threads.** `List` is not `Send`. Keep it on one thread and pass its bytes.
 - **Text that is edited letter by letter, undo, and small changes for registers and sets.**
