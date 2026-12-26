@@ -1,5 +1,8 @@
 #![targets("x86_64-linux")]
 
+use std::env;
+use std::fs::{self, File};
+use std::io::Write;
 use std::hint::black_box;
 use std::string::String;
 use std::time::Instant;
@@ -105,4 +108,67 @@ fn times() {
 
 fn main() {
     run();
+}
+
+/// Use a private test directory. Measure the same edit through the sync that precedes saved().
+#[unconfined]
+fn durable(folder: &str, count: u64, rounds: u64) {
+    let label = Scope { document: 7, generation: 1, schema: 1 };
+    let notes = (LwwMap::new(), (sample(count), OrSet::new()));
+    let doc = Document::adopt(label, 2, notes).1.saved();
+    let tagged = doc.draft().right().right().add(format!("work")).unwrap().up().up().finish();
+    let index = count as usize / 2;
+    let (seed, pending) = change(tagged.1.saved(), index, 1);
+    let mut doc = pending.saved();
+    let initial = doc.view().clone();
+    let dir = File::open(folder).unwrap();
+    let name = format!("{folder}/notes-{count}");
+    let temp = format!("{folder}/working-{count}");
+    let mut original = File::create(&name).unwrap();
+    original.write_all(&seed).unwrap();
+    original.sync_all().unwrap();
+    dir.sync_all().unwrap();
+    let start = Instant::now();
+    for turn in 2..rounds + 2 {
+        let (bytes, pending) = change(doc, index, turn);
+        let mut file = File::create(&temp).unwrap();
+        file.write_all(&bytes).unwrap();
+        file.sync_all().unwrap();
+        fs::rename(&temp, &name).unwrap();
+        dir.sync_all().unwrap();
+        doc = pending.saved();
+    }
+    let nanos = start.elapsed().as_nanos() / rounds as u128;
+    println!("replace-sync {count} {rounds} {nanos}");
+
+    let mut doc = Document::adopt(label, 2, initial).1.saved();
+    let (checkpoint, mut journal) = Journal::start(seed);
+    let path = format!("{folder}/journal-{count}");
+    let mut file = File::create(&path).unwrap();
+    file.write_all(&checkpoint).unwrap();
+    file.sync_all().unwrap();
+    dir.sync_all().unwrap();
+    let start = Instant::now();
+    for turn in 2..rounds + 2 {
+        let (bytes, pending) = change(doc, index, turn);
+        let (packet, base) = journal.append(bytes);
+        file.write_all(&packet).unwrap();
+        file.sync_all().unwrap();
+        journal = base;
+        doc = pending.saved();
+    }
+    let nanos = start.elapsed().as_nanos() / rounds as u128;
+    println!("append-sync {count} {rounds} {nanos}");
+    let log = fs::read(&path).unwrap();
+    let full = fs::read(&name).unwrap();
+    assert!(Journal::open(&log).unwrap().file() == full.as_slice());
+}
+
+#[test]
+#[unconfined]
+fn synced() {
+    let folder = env::var("TEST_TMPDIR").unwrap();
+    durable(&folder, 100, 50);
+    durable(&folder, 5000, 20);
+    durable(&folder, 100000, 5);
 }
