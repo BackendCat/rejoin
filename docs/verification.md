@@ -257,7 +257,7 @@ and splice frames. A checksum can miss changes. A document file or packet has
 no checksum at all.
 
 [Crash tests](../tests/crashes.py) vary file size limits on saves and sample recovery interruptions on two [notes](../examples/notes/src/main.rt) devices.
-They check acknowledged lines as a set and matching tags. Titles, order, duplicates and whole incoming packets go unchecked. [Random histories](../src/tests/pair/crashes.rt) exercise two and three devices in memory with an upgrade.
+The recovered display must match the whole note before or after the step. [Random histories](../src/tests/pair/crashes.rt) exercise two and three devices in memory with an upgrade.
 
 ## Outside the proofs
 

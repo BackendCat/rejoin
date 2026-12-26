@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""crashes.py PROGRAM HISTORIES SEED: runs `examples/notes` on two devices, and stops it at every byte of each save.
+"""crashes.py PROGRAM HISTORIES SEED: runs `examples/notes` on two devices, and limits the size of each save.
 
 A limit on the file size makes the kernel write the bytes before it, and then kill the program or refuse the rest, as a
 full disk does. After each stop, a new start has to show every edit that was acknowledged, and besides those at most the
@@ -38,11 +38,17 @@ def check(folder, acked, tried, why):
     assert acked <= shown <= acked | tried, (why, "lost", acked - shown, "extra", shown - acked - tried)
     assert {"t" + it for it in shown} == tags(out), (why, "half an edit")
     kept += shown != acked
+    return out
 
 def step(folder, acked, tried, args, rng, root):
     """Every cut of this step on a copy, then the step itself."""
     global kills
     trial = root + "/trial"
+    before = ""
+    if args:
+        code, before, err = run(None, False, folder)
+        assert code == 0, (args, err)
+    recovered = []
     cut = 0
     while True:
         shutil.rmtree(trial, ignore_errors=True)
@@ -53,11 +59,18 @@ def step(folder, acked, tried, args, rng, root):
         kills += 1
         if rng.random() < .2:  # The start that recovers is stopped as well.
             run(rng.randrange(cut + 200), rng.random() < .5, trial)
-        check(trial, acked, tried, (args, cut, err))
+        recovered.append(check(trial, acked, tried, (args, cut, err)))
         cut += 1
     code, out, err = run(None, False, folder, *args)
     assert code == 0, (args, err)
-    return acked | tried
+    expected = acked | tried
+    assert lines(out) == expected and tags(out) == {"t" + it for it in expected}, (args, out)
+    assert len(out.splitlines()) == 2 * len(expected) + bool(expected), (args, out)
+    if args and args[0] == "add":
+        assert out.startswith("# " + args[1] + "\n"), (args, out)
+    for cut, shown in enumerate(recovered):
+        assert shown in (before, out), (args, cut, "partial save", shown, before, out)
+    return expected
 
 for history in range(seed, seed + count):
     rng = random.Random(history)
