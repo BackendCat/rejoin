@@ -119,11 +119,11 @@ one, so look before you make the edit again: a second `remove(0)` removes the ne
 
 | `Refused` | What it is | What to do |
 |---|---|---|
-| `Scope(found)` | a good file or packet of another document, generation or schema, namely `found` | keep the file. A greater generation or schema in a packet tells that the others have gone on: update, and take over the new document |
+| `Scope(found)` | the label differs. State checks come later | keep the file. Confirm the document and upgrade path separately |
 | `Kind` | a packet in place of a file, a file in place of a packet, a bare state, or nothing at all | look which bytes you gave. A device that still runs 0.3 sends such packets |
 | `Damaged` | cannot decode under this label. A one-bit change can also decode as a different valid document without any error | a packet: have it sent again. A file: take the backup, [as an old copy](#an-old-copy-of-the-file) |
 
-`open` gives an `OpenError`: `File(why)`, `Repair(why)` if the file is good and the packet isn't, or `UsedWriter` if the id is that of the last writer in the file. Reserve another one. This check cannot detect reuse of an earlier id.
+`open` gives an `OpenError`: `File(why)`, `Repair(why)` if opening the file succeeded but repair failed, or `UsedWriter` if the id is that of the last writer in the file. Reserve another one. This check cannot detect reuse of an earlier id.
 Never answer an error of `open` with `new`: the next save would replace the file by an empty one.
 
 ### Read, send and receive
@@ -266,7 +266,7 @@ And at the start of the program:
 - **Begin a new journal at each start.** There is no call that goes on with one from the disk. After a failed `sync`, Linux can show bytes that never reached the disk, and what you append behind them is lost with them.
 - **`Error::Cut(file)`**: the last append ends too early, as after a crash. `file` is the state before it. If only an interrupted append is possible, that save was never acknowledged. A changed length can also look like a short append. If in doubt, preserve the journal before even showing a note and recover as from an old copy.
 - **`Error::Damaged(file)`**: something else is wrong, and saves behind it may be lost. `file` is the last good one. Keep the damaged journal, and open `file` as an [old copy](#an-old-copy-of-the-file), with a
-  packet of another device. If no other device has the document, `Recovery::Latest` opens it. After a good frame, even one to fifteen zero bytes count as a short header (`Cut`). Sixteen zero bytes give an invalid empty body (`Damaged`). An empty journal and a file of `Document` give `Damaged` with an empty file.
+  packet of another device. If no other device has the document, `Recovery::Latest` opens it. After a good frame, 1 to 15 zero bytes give `Cut` and 16 give `Damaged`. With no complete frame, recover from a separate copy.
   The notes example creates and syncs `note.damaged` and syncs the folder before replacing `note`.
   If that name is taken, repair stops. Keep both files. Move the earlier copy aside before retrying.
   After a failed write the copy may be short. Repair refuses a missing note. Use `receive FILE` to start from a packet. Check the exit status.
