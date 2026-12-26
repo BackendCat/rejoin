@@ -14,6 +14,8 @@ pub mod Place
 pub mod List
 pub mod Seats
 pub mod Stored
+pub mod Pair
+pub use Rattle.rejoin.specs.Pair as pair
 pub mod Examples
 pub mod Lemmas
 pub use Rattle.rejoin.specs.Counts as counts

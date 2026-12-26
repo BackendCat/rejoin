@@ -1,0 +1,54 @@
+-- The two components may have unrelated representations and validity predicates.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.rejoin.specs.History use World
+from Rattle.rejoin.specs.Lemmas.Sessions use merged-all
+from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice
+from Rattle.rejoin.specs.Sessions use Active, Calls, Effect, Writers, exchange
+from native.List use length
+from std.List use List, ◌++◌, ◌∷◌
+from std.Path use ap, ◌≡◌
+
+mod _ {A B : Type 0} where
+  abbrev pub both : (A → Type 0) → (B → Type 0) → A × B → Type 0
+  both p q x = p x.0 × q x.1
+
+  abbrev pub joined : (A → A → A) → (B → B → B) → A × B → A × B → A × B
+  joined f g x y = (f x.0 y.0, g x.1 y.1)
+
+  abbrev pub fits : (A → Type 0) → (B → Type 0) → (A → List ℕ) → A × B → Type 0
+  fits p q encode x = p x.0 × q x.1 × (length (encode x.0) < 2 ^ 64)
+
+  abbrev pub bytes : (A → List ℕ) → (B → List ℕ) → A × B → List ℕ
+  bytes encode write x = 9 ∷ (little_endian 8 (length (encode x.0)) ++ (encode x.0 ++ write x.1))
+
+  abbrev pub edits : (ℕ → A → A → Type 0) → (ℕ → B → B → Type 0) → ℕ → A × B → A × B → Type 0
+  edits left right i x d = left i x.0 d.0 × right i x.1 d.1
+
+mod _ {A B : Type 0} {p : A → Type 0} {q : B → Type 0} {f : A → A → A} {g : B → B → B} where
+  pub laws : IsSemilattice p f → IsSemilattice q g → IsSemilattice (both p q) (joined f g)
+  laws l r = record {
+    closed = λ x y vx vy. (l.closed x.0 y.0 vx.0 vy.0, r.closed x.1 y.1 vx.1 vy.1);
+    commutes = λ x y vx vy i. (l.commutes x.0 y.0 vx.0 vy.0 i, r.commutes x.1 y.1 vx.1 vy.1 i);
+    associates = λ x y z vx vy vz i.
+        (l.associates x.0 y.0 z.0 vx.0 vy.0 vz.0 i, r.associates x.1 y.1 z.1 vx.1 vy.1 vz.1 i);
+    repeats = λ x vx i. (l.repeats x.0 vx.0 i, r.repeats x.1 vx.1 i)
+  }
+
+  pub together : {left : ℕ → A → A → Type 0} {right : ℕ → B → B → Type 0}
+      → (i : ℕ) (x y : A × B) → Effect p f left i x.0 y.0 → Effect q g right i x.1 y.1
+      → Effect (both p q) (joined f g) (edits left right) i x y
+  together i x y (a, ea, (va, ha)) (b, eb, (vb, hb)) =
+      ((a, b), (ea, eb), ((va, vb), λ j. (ha j, hb j)))
+
+  -- A single event in the durable history. Both inequalities refer to the same exchange.
+  pub covered : (l : IsSemilattice p f) (r : IsSemilattice q g)
+      → {base : A × B} → both p q base → {edit : ℕ → A × B → A × B → Type 0}
+      → {rows : Writers} {w : World (A × B)} → Calls (both p q) (joined f g) edit base rows w
+      → (j : ℕ) (ids : List ℕ) → ((i : ℕ) → Active i rows → Among i ids)
+      → (e : ℕ × (A × B) × (A × B)) → Among e w.made
+      → let end = (exchange (joined f g) w (w.disk j) ids).state in
+        (f e.2.0 end.0 ≡ end.0) × (g e.2.1 end.1 ≡ end.1)
+  covered l r valid past j ids all e made =
+      let eq = merged-all (laws l r) valid past j ids all e made in
+      (ap (λ x. x.0) eq, ap (λ x. x.1) eq)
