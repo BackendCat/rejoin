@@ -5,6 +5,7 @@ from Rattle.rejoin.crate.needs use
     journal-impl-Journal-latest-loop-body-preserved-goal, journal-impl-Journal-latest-returns-else-suffix-clause-whole-goal,
     journal-impl-Journal-latest-returns-else-suffix-clause-cut-goal, journal-impl-Journal-latest-returns-clause-whole-goal,
     journal-impl-Journal-latest-returns-clause-cut-goal,
+    journal-impl-Journal-latest-returns-in-None-clause-damaged-goal, journal-impl-Journal-latest-returns-clause-damaged-goal,
     journal-impl-Journal-append-returns-clause-written-goal, journal-impl-Journal-start-returns-clause-written-goal,
     journal-frames-returns-else-next-goal, journal-frames-loop-rest-preserved-goal,
     journal-read-returns-in_err-size-clause-back-goal, journal-read-returns-in_err-size-clause-short-goal
@@ -14,6 +15,7 @@ from Rattle.rejoin.crate.needs use
     journal-parts-returns-in_err-chain-goal, journal-parts-returns-in_err-offset-goal, journal-parts-returns-goal,
     journal-changes-next-returns-in_err-at-clause-back-goal
 from Rattle.rejoin.crate.proofs.Stored use Gives
+from Rattle.rejoin.specs.Integrity use DamagedAt
 from Rattle.rejoin.specs.Journal use Broken, Bytes, Finished, Going, IsRun, Patch, State, Step, Steps, Stream, Written, complete, content, empty, fits, prefix, copy_bytes, done, frame, header, onward, still
 from Rattle.rejoin.specs.Lemmas.List use map-length
 from Rattle.rejoin.specs.Stored use all_bytes
@@ -212,19 +214,51 @@ cut_stream {first = first} {body = body} {more = more} is steps n fit less raw_i
       (prefix (first ∷ more) (all_fit steps) body fit n less)
 
 pub journal-impl-Journal-latest-loop-body-preserved {𝓁} : journal-impl-Journal-latest-loop-body-preserved-goal {𝓁}
-journal-impl-Journal-latest-loop-body-preserved k end all =
+journal-impl-Journal-latest-loop-body-preserved k = (λ end all.
     let left : Steps k.loop-body.here (k.in-Some.field-0.now.now ∷ map (λ it. it.now) k.borrow-next.new) end =
-      subst (λ it. Steps k.loop-body.here it end) (grind (k.next.ensures.value, k.in-Some.is)) (k.loop-body.invariant end all) in
+      subst (λ it. Steps k.loop-body.here it end) (grind (k.next.ensures.value, k.in-Some.is)) (k.loop-body.invariant.0 end all) in
     let (between, step, rest) = stepped left in
     subst (λ it. Steps it (map (λ it. it.now) k.borrow-next.new) end)
-      (grind (k.apply.ensures.value between step, k.in-Some-apply.is)) rest
+      (grind (k.apply.ensures.value between step, k.in-Some-apply.is)) rest,
+    λ saved bad.
+    let left : DamagedAt k.loop-body.here (k.in-Some.field-0.now.now ∷ map (λ it. it.now) k.borrow-next.new) saved =
+      subst (λ it. DamagedAt k.loop-body.here it saved) {y = k.in-Some.field-0.now.now ∷ map (λ it. it.now) k.borrow-next.new} (grind (k.next.ensures.value, k.in-Some.is))
+        (k.loop-body.invariant.1 saved bad) in
+    elim left [
+      | inl here ↦ absurd (grind (k.apply.ensures.integrity here.0, k.in-Some-apply.is))
+      | inr later ↦
+          let (after, step, rest) = later in
+          subst (λ it. DamagedAt it (map (λ x. x.now) k.borrow-next.new) saved) {x = after}
+          (grind (k.apply.ensures.value after step, k.in-Some-apply.is)) rest
+    ])
+
+pub journal-impl-Journal-latest-returns-in-None-clause-damaged {𝓁} : journal-impl-Journal-latest-returns-in-None-clause-damaged-goal {𝓁}
+journal-impl-Journal-latest-returns-in-None-clause-damaged k bodies tail saved stream bad =
+    let same = found k.frames-bodies.result.1 k.frames-bodies.ensures.value stream in
+    let left : DamagedAt k.loop-body.here (k.in-Some.field-0.now.now ∷ map (λ it. it.now) k.borrow-next.new) saved =
+      subst (λ it. DamagedAt k.loop-body.here it saved) {y = k.in-Some.field-0.now.now ∷ map (λ it. it.now) k.borrow-next.new} (grind (k.next.ensures.value, k.in-Some.is))
+        (k.loop-body.invariant.1 saved (subst (λ it. DamagedAt empty it saved) (sym same) bad)) in
+    elim left [
+      | inl here ↦ grind (here.1)
+      | inr later ↦
+          let (after, step, _) = later in
+          absurd (grind (k.apply.ensures.value after step, k.in-None.is))
+    ]
+
+pub journal-impl-Journal-latest-returns-clause-damaged {𝓁} : journal-impl-Journal-latest-returns-clause-damaged-goal {𝓁}
+journal-impl-Journal-latest-returns-clause-damaged k bodies tail saved stream bad =
+    let same = found k.frames-bodies.result.1 k.frames-bodies.ensures.value stream in
+    let left : DamagedAt k.loop-body.here [] saved =
+      subst (λ it. DamagedAt k.loop-body.here it saved) {y = []} (grind (k.next.ensures.value, k.in-None-next.is))
+        (k.loop-body.invariant.1 saved (subst (λ it. DamagedAt empty it saved) (sym same) bad)) in
+    absurd left
 
 pub journal-impl-Journal-latest-returns-in-None-clause-whole {𝓁} : journal-impl-Journal-latest-returns-in-None-clause-whole-goal {𝓁}
 journal-impl-Journal-latest-returns-in-None-clause-whole k end (first, more, is, steps) =
     let same = found k.frames-bodies.result.1 k.frames-bodies.ensures.value (whole_stream is steps) in
     let left : Steps k.loop-body.here (k.in-Some.field-0.now.now ∷ map (λ it. it.now) k.borrow-next.new) end =
       subst (λ it. Steps k.loop-body.here it end) (grind (k.next.ensures.value, k.in-Some.is))
-        (k.loop-body.invariant end (subst (λ it. Steps empty it end) (sym same) steps)) in
+        (k.loop-body.invariant.0 end (subst (λ it. Steps empty it end) (sym same) steps)) in
     absurd (taken left k.apply.ensures.value k.in-None.is)
 
 pub journal-impl-Journal-latest-returns-in-None-clause-cut {𝓁} : journal-impl-Journal-latest-returns-in-None-clause-cut-goal {𝓁}
@@ -232,7 +266,7 @@ journal-impl-Journal-latest-returns-in-None-clause-cut k before end body n (firs
     let same = found k.frames-bodies.result.1 k.frames-bodies.ensures.value (cut_stream is steps n fit less raw_is) in
     let left : Steps k.loop-body.here (k.in-Some.field-0.now.now ∷ map (λ it. it.now) k.borrow-next.new) end =
       subst (λ it. Steps k.loop-body.here it end) (grind (k.next.ensures.value, k.in-Some.is))
-        (k.loop-body.invariant end (subst (λ it. Steps empty it end) (sym same) steps)) in
+        (k.loop-body.invariant.0 end (subst (λ it. Steps empty it end) (sym same) steps)) in
     absurd (taken left k.apply.ensures.value k.in-None.is)
 
 pub journal-impl-Journal-latest-returns-else-suffix-clause-whole {𝓁} : journal-impl-Journal-latest-returns-else-suffix-clause-whole-goal {𝓁}
@@ -247,7 +281,7 @@ pub journal-impl-Journal-latest-returns-clause-whole {𝓁} : journal-impl-Journ
 journal-impl-Journal-latest-returns-clause-whole k end (first, more, is, steps) =
     let (same, rest) = subst (Frames _ _) k.in-Some-suffix.is k.frames-bodies.ensures.value _ _ (whole_stream is steps) in
     let left : Steps k.loop-body.here [] end = subst (λ it. Steps k.loop-body.here it end) (grind (k.next.ensures.value, k.in-None-next.is))
-        (k.loop-body.invariant end (subst (λ it. Steps empty it end) (sym same) steps)) in
+        (k.loop-body.invariant.0 end (subst (λ it. Steps empty it end) (sym same) steps)) in
     let file : k.fields_of-here.file ≡ end.file = ap (λ it. it.file) (sym k.fields_of-here.is ∙ stopped left) in
     let here : 0 < length k.frames-bodies.result.0 = grind (ap length same, map-length (λ x. x.now) k.frames-bodies.result.0) in
     elim k.if-is_empty.branch [
@@ -262,7 +296,7 @@ pub journal-impl-Journal-latest-returns-clause-cut {𝓁} : journal-impl-Journal
 journal-impl-Journal-latest-returns-clause-cut k before end body n (first, more, is, steps) fit some_cut less raw_is =
     let (same, rest) = subst (Frames _ _) k.in-Some-suffix.is k.frames-bodies.ensures.value _ _ (cut_stream is steps n fit less raw_is) in
     let left : Steps k.loop-body.here [] end = subst (λ it. Steps k.loop-body.here it end) (grind (k.next.ensures.value, k.in-None-next.is))
-        (k.loop-body.invariant end (subst (λ it. Steps empty it end) (sym same) steps)) in
+        (k.loop-body.invariant.0 end (subst (λ it. Steps empty it end) (sym same) steps)) in
     let file : k.fields_of-here.file ≡ end.file = ap (λ it. it.file) (sym k.fields_of-here.is ∙ stopped left) in
     let here : 0 < length k.frames-bodies.result.0 = grind (ap length same, map-length (λ x. x.now) k.frames-bodies.result.0) in
     let torn_tail : 0 < length k.in-Some-suffix.field-0.now =

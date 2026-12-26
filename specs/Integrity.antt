@@ -1,0 +1,20 @@
+-- At the first wrong offset or checksum, return the preceding file.
+-- Framing and the tag are intact. No assumptions about the changes in
+-- the offending frame or about the bodies after it.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.rejoin.specs.Journal use Bytes, State, Step, checksum, content
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub Wrong : State → Bytes → Type 0
+Wrong before body = (offset chain : ℕ) × (changes : Bytes) × (offset < 2 ^ 64) × (chain < 2 ^ 64)
+    × (body ≡ content offset changes ++ little_endian 8 chain)
+    × ((offset ≡ before.bytes) × (chain ≡ checksum before.chain (content offset changes)) → ⊥)
+
+abbrev pub DamagedAt : State → List Bytes → Bytes → Type 0
+DamagedAt before [] saved = ⊥
+DamagedAt before (body ∷ rest) saved =
+    (Wrong before body × (before.file ≡ saved))
+    ⊎ ((after : State) × Step before body after × DamagedAt after rest saved)

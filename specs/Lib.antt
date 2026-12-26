@@ -16,6 +16,8 @@ pub mod Seats
 pub mod Stored
 pub mod Pair
 pub mod Journal
+pub mod Integrity
+pub use Rattle.rejoin.specs.Integrity as integrity
 pub use Rattle.rejoin.specs.Journal as journal
 pub use Rattle.rejoin.specs.Pair as pair
 pub mod Examples

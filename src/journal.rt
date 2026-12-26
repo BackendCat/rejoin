@@ -145,6 +145,11 @@ impl Journal {
 
     /// The file that was saved last, for `Document::open`.
     pub fn latest(raw: &[u8]) -> Result<Vec<u8>, Error>
+        ensures damaged {
+            (bodies : List (List ℕ)) (tail saved : List ℕ) →
+            specs.journal.Stream raw.now bodies tail → specs.integrity.DamagedAt specs.journal.empty bodies saved →
+            result ≡ Err (types.Damaged saved)
+        }
         ensures whole { (end : specs.journal.State) → specs.journal.Written raw.now end → result ≡ Ok end.file }
         ensures cut {
             (before : List ℕ) (end : specs.journal.State) (body : List ℕ) (n : ℕ) →
@@ -171,7 +176,8 @@ impl Journal {
     }
 
     fn apply(&self, body: &[u8]) -> Option<Self>
-        ensures { (after : specs.journal.State) → specs.journal.Step self.now body.now after → result ≡ Some after }
+        ensures integrity { specs.integrity.Wrong self.now body.now → result ≡ None }
+        ensures value { (after : specs.journal.State) → specs.journal.Step self.now body.now after → result ≡ Some after }
     {
         let (data, offset, changes, chain) = parts(body)?;
         if offset != self.bytes || checksum(self.chain, data) != chain {
