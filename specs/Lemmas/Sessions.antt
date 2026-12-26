@@ -217,6 +217,49 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
   merged-all {w = w} past j ids all e is =
       (seen-below laws (gathered past j ids) e.2 (all-seen past j ids all e is)).1
 
+  -- The same without every writer: one device is lost, off, or came back from an old copy. Whatever any of the copies
+  -- in the exchange has seen is in the result. So an edit is gone only if none of them had it.
+  pub merged-some : {r : Writers} {w : World A} → Calls valid join edit base r w
+      → (j : ℕ) (ids : List ℕ) (i : ℕ) → Among i ids → (d : A) → Among d (w.disk i).seen
+      → let end = (exchange join w (w.disk j) ids).state in join d end ≡ end
+  merged-some {w = w} past j ids i is d here =
+      (seen-below laws (gathered past j ids) d (received w (w.disk j) ids i is d here)).1
+
+  above-base : {r : Writers} {w : World A} → Calls valid join edit base r w
+      → (p : Copy A) → Among p w.sent → join base p.state ≡ p.state
+  above-base begin _ is = absurd is
+  above-base (create past _ _) p is = above-base past p is
+  above-base (save past _ _ _ _ _) p is = above-base past p is
+  above-base (send past i _) p (inl same) =
+      subst (λ c. join base c.state ≡ c.state) (sym same) (grows laws vb stop (history past) i)
+  above-base (send past _ _) p (inr is) = above-base past p is
+  above-base (merge past _ _ _ _) p is = above-base past p is
+  above-base (crash past old _ _ _) p (inl same) =
+      subst (λ c. join base c.state ≡ c.state) (sym same) (grows laws vb stop (history past) old)
+  above-base (crash past _ _ _ _) p (inr is) = above-base past p is
+
+  -- An old copy and a packet that need not cover what the lost file held. A copy that was put aside is a packet to
+  -- oneself. So the device is a new writer that hears two packets, and every theorem here goes on for all others.
+  pub uncovered : {r : Writers} {w : World A} → Calls valid join edit base r w
+      → (i : ℕ) → Fresh i r → (backup p : Copy A) → Among backup w.sent → Among p w.sent
+      → (next : World A) × Calls valid join edit base ((i, none) ∷ r) next
+        × ((next.disk i).state ≡ join backup.state p.state) × (next.made ≡ w.made)
+        × ((d : A) → Among d backup.seen ⊎ Among d p.seen → Among d (next.disk i).seen)
+  uncovered {w = w} past i fresh backup p kept heard =
+      let one = take join w i backup in
+      let first : one.disk i ≡ combined join (w.disk i) backup = at-site w.disk i _ in
+      let second : (take join one i p).disk i ≡ combined join (combined join (w.disk i) backup) p =
+        at-site one.disk i (combined join (one.disk i) p) ∙ ap (λ c. combined join c p) first in
+      let start : join (w.disk i).state backup.state ≡ backup.state =
+        ap (λ c. join c.state backup.state) (unused past i fresh) ∙ above-base past backup kept in
+      (take join one i p,
+       merge (merge (create past i fresh) i (inl refl) backup kept) i (inl refl) p heard,
+       ap (λ c. c.state) second ∙ ap (λ s. join s p.state) start,
+       refl,
+       λ d is. subst (λ c. Among d c.seen) (sym second) (elim is [
+         | inl old ↦ in-front laws ((w.disk i).seen ++ backup.seen) (in-back laws (w.disk i).seen old)
+         | inr new ↦ in-back laws ((w.disk i).seen ++ backup.seen) new ]))
+
 mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
     {edit : ℕ → A → A → Type 0} {base : A} {r : Writers} {w : World A}
     (past : Calls valid join edit base r w) (i : ℕ) (live : Active i r) where
