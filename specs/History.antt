@@ -38,6 +38,11 @@ mod _ {A : Type 0} where
     part : (x : A) → Among x here.seen → Batch join here (single x)
     pair : {x y : Copy A} → Batch join here x → Batch join here y → Batch join here (combined join x y)
 
+  -- Recovery can collect packets from different peers before resuming.
+  pub data Replay (join : A → A → A) (sent : List (Copy A)) : Copy A → Type 0 where
+    packet : {p : Copy A} → Among p sent → Replay join sent p
+    collect : {p q : Copy A} → Replay join sent p → Replay join sent q → Replay join sent (combined join p q)
+
   abbrev pub commit : (A → A → A) → World A → ℕ → A → World A
   commit join w i d = record w {
     disk = put w.disk i (combined join (w.disk i) (single d));
@@ -69,7 +74,7 @@ mod _ {A : Type 0} (valid : A → Type 0) (join : A → A → A) (edit : ℕ →
         → Batch join (w.disk i) p
         → Step w (publish w p)
     deliver : {w : World A} (i : ℕ) (backup : A) (p : Copy A)
-        → Among p w.sent
+        → Replay join w.sent p
         → valid backup → join backup (w.disk i).state ≡ (w.disk i).state
         → join (w.disk i).state (join backup p.state) ≡ join backup p.state
         → Step w (receive join w i backup p)

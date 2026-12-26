@@ -3,7 +3,7 @@
 from Prim.Native.Nat use ℕ
 from Rattle.rejoin.specs.Counts use Counts, Increments, joined, stored, total, valid
 from Rattle.rejoin.specs.History use
-    Copy, Run, World, change, commit, deliver, initial, more, publish, reboot,
+    Copy, Run, World, change, commit, deliver, initial, more, packet as sent-packet, publish, reboot,
     receive, send, stop, whole
 from Rattle.rejoin.specs.Lemmas.Counts use increments, laws
 from Rattle.rejoin.specs.Lemmas.History use online
@@ -60,7 +60,7 @@ lost-receipt = (refl, refl, refl, λ same. absurd (different (ap total same)))
 -- With the same backup and a covering message the cut is admissible.
 pub repaired : Run valid joined edit [] (receive joined both 2 [] packet)
 unfolding native.Decide.ℕ_discrete
-repaired = more connected (deliver 2 [] packet (inl refl) tt refl refl)
+repaired = more connected (deliver 2 [] packet (sent-packet (inl refl)) tt refl refl)
 
 -- Roll back the writer instead. Reuse its id, increment by two, then
 -- merge the good peer. Both edits succeeded but two units have vanished.

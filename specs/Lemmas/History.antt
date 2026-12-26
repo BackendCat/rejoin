@@ -2,8 +2,8 @@
 -- from outside the run. Each contribution has an origin in the log.
 from Prim.Native.Nat use ℕ
 from Rattle.rejoin.specs.History use
-    Batch, Copy, Run, Step, Steps, World, change, combined, commit, deliver, initial,
-    more, pair, part, put, reboot, receive, restart, send, single, stop, whole
+    Batch, Copy, Replay, Run, Step, Steps, World, change, combined, commit, deliver, initial,
+    collect, more, packet as sent-packet, pair, part, put, reboot, receive, restart, send, single, stop, whole
 from Rattle.rejoin.specs.Lemmas.Convergence use
     antisymmetric, at-most-join, converges, in-back, in-front, reached-valid, seen-below, split, state-least
 from Rattle.rejoin.specs.Lemmas.Recovery use restore-iff
@@ -71,6 +71,11 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
   batch-safe here (part x is) = alone x (seen-below laws here.reached x is).0 (here.source x is)
   batch-safe here (pair one two) = together (batch-safe here one) (batch-safe here two)
 
+  pub replay-safe : {w : World A} {p : Copy A} → Safe valid join edit base w
+      → Replay join w.sent p → Sound valid join edit base w.made p
+  replay-safe ok (sent-packet is) = ok.network _ is
+  replay-safe ok (collect one two) = together (replay-safe ok one) (replay-safe ok two)
+
   extend : {log : Log {A = A}} {c : Copy A} (e : ℕ × A × A)
       → Sound valid join edit base log c → Sound valid join edit base (e ∷ log) c
   extend e before = record {
@@ -97,7 +102,7 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
   }
   advance {u} ok (deliver i backup p sent vb earlier covers) =
       let here = ok.local i in
-      let packet = ok.network p sent in
+      let packet = replay-safe ok sent in
       let same = (restore-iff laws (u.disk i).state backup p.state
           (reached-valid laws here.reached) vb (reached-valid laws packet.reached) earlier).0 covers in
       let offline = subst (λ x. Sound valid join edit base u.made
@@ -190,7 +195,7 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
   online vb run i p sent =
       let ok = safe vb run in
       let vi = reached-valid laws (ok.local i).reached in
-      deliver i _ p sent vi (laws.repeats _ vi)
+      deliver i _ p (sent-packet sent) vi (laws.repeats _ vi)
         (at-most-join laws _ _ vi (reached-valid laws (ok.network p sent).reached))
 
   step-keeps : {u v : World A} → Step valid join edit u v → (i : ℕ) (x : A)
