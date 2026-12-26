@@ -1,0 +1,40 @@
+-- What must survive at a cut. The old state is a specification variable.
+-- A repair can be a join of many genuine messages.
+from Rattle.rejoin.specs.Lemmas.Convergence use
+    antisymmetric, at-most-join, at-most-trans, exchanged, join-at-most, reached-valid, seen-below, state-least
+from Rattle.rejoin.specs.Semilattice use Among, IsSemilattice, Reached
+from std.List use List
+from std.Logic use ◌↔◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A} (laws : IsSemilattice valid join) where
+  -- One comparison against the committed state is exactly the test for
+  -- keeping every contribution, including ones no longer on screen.
+  pub covers-history : {seen : List A} {old : A}
+      → Reached valid join seen old
+      → (disk : A) → valid disk
+      → (join old disk ≡ disk) ↔ ((x : A) → Among x seen → join x disk ≡ disk)
+  covers-history history disk vd =
+      (λ up x is. let (vx, below) = seen-below laws history x is in
+        at-most-trans laws x _ disk vx (reached-valid laws history) vd below up,
+       state-least laws history disk vd)
+
+  -- The backup is from this prefix. It need not itself cover the prefix.
+  -- After repair, covering the prefix is necessary AND sufficient to get
+  -- exactly what staying online and receiving the repair would have given.
+  pub restore-iff : (old backup repair : A)
+      → valid old → valid backup → valid repair
+      → join backup old ≡ old
+      → let disk = join backup repair in
+        (join old disk ≡ disk) ↔ (disk ≡ join old repair)
+  restore-iff old backup repair vo vb vr earlier =
+      let disk = join backup repair in
+      let next = join old repair in
+      let vd = laws.closed backup repair vb vr in
+      let vn = laws.closed old repair vo vr in
+      let up = at-most-join laws old repair vo vr in
+      let small = at-most-trans laws backup old next vb vo vn earlier up in
+      (λ covers. antisymmetric laws disk next vd vn
+          (join-at-most laws backup repair next vb vr vn small (exchanged laws old repair vo vr))
+          (join-at-most laws old repair disk vo vr vd covers (exchanged laws backup repair vb vr)),
+       λ same. ap (join old) same ∙ up ∙ sym same)

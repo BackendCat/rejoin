@@ -1,5 +1,6 @@
 -- The laws of each type's `join`, and what follows from them. Other crates may import these.
 pub mod Convergence
+pub mod Recovery
 pub mod Exact
 pub mod Entries
 pub mod Counts
