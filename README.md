@@ -118,7 +118,7 @@ The example stores all three parts in one file and saves them together ([`exampl
 > [!WARNING]
 > Each part merges by its own rule. If two people rewrite the note at once, it ends with one title and the lines of both. Put what must win together into one value: `LwwRegister<(String, String)>`.
 
-`finish()` gives the bytes of the new file, and a `Pending`. Replace the file, sync it, and call `saved()`: only that gives the document back. Then send `packet()`; the others `receive` it, and save too.
+`finish()` gives the bytes of the new file, and a `Pending`. Write and sync a temporary file in the same folder, rename it over the old file and sync the folder. Only then call `saved()` to get the document back. Send `packet()` after that. The others `receive` it and save too.
 
 The example treats every folder as a copy of the same document. Exchange packets only between trusted copies of one note. Use different document ids for unrelated notes.
 
@@ -134,9 +134,11 @@ Proved under the [storage and delivery assumptions](docs/guarantees.md):
 
 - Devices that have seen the same edits are equal.
 - Merging every current device state covers all saved edits. A later edit can still hide an earlier one.
-- A `Document` changes nothing for a packet of another document or version, and says which.
-- A partial last append returns `Cut` with the previous file. If the entire append is missing there is no warning.
-- Every call returns, and none panics, if your own types do the same.
+- A `Document` rejects packets for another document, generation or schema without changing state.
+- After one complete save, a nonempty partial append returns `Cut` with the previous file. If the entire append is missing there is no warning.
+- With sufficient resources, every library call returns without panic if your own types do too.
+
+Tests also check that a rejected packet with a complete foreign label reports that label.
 
 [All promises, and what holds each](docs/guarantees.md)
 

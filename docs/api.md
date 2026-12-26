@@ -108,7 +108,7 @@ or if you store and label the bytes yourself, use a `Replica`. Both hold the sam
    | a bare state, such as [a file of 0.3](#from-a-file-of-03) | `Document::adopt(scope, id, state) -> Save<S>` |
 
    `recovery` is `Recovery::Latest`, or [`Recovery::OldCopy(&packet)`](#an-old-copy-of-the-file) if the file could be older than what this device saved last.
-4. A `Save<S>` is a pair, `(bytes, pending)`. Replace the file with the bytes, so that it survives a loss of power, and call `pending.saved()`. That gives the document. Do so at the start, and after each edit and each packet.
+4. A `Save<S>` is a pair, `(bytes, pending)`. Write and sync a temporary file in the same folder, rename it over the old file and sync the folder. Only then call `pending.saved()`. That gives the document. Do so at the start, and after each edit and each packet.
 
 `saved()` is your word. The library does no IO, so it can't notice if you call it without having saved. If the save fails, drop `pending`, and open the file again. It can hold the state from before or the new
 one, so look before you make the edit again: a second `remove(0)` removes the next item.
@@ -285,8 +285,8 @@ And at the start of the program:
 A file that comes from a backup, a disk image, a synced folder or another device can be older than what this device saved last, and it can't tell. Open it with `Recovery::OldCopy(&packet)` and a whole packet of
 another device. Take in the packets of the others too, before the first edit.
 
-- If the others had received all that this device saved, everything is back.
-- If not, what this device saved after its last send is gone, and no merge brings it back. Nothing else is lost. You can seldom know which it was, so say it to the person who uses the program.
+- Recovery is complete if the file and the packets together cover everything this device saved.
+- A sent packet may never have arrived. Edits missing from every surviving copy are lost. Warn the user when you cannot establish coverage.
 - If nobody can be reached yet, show the file, and wait with edits. A write to a register, a map or a list could get an earlier time than one that the file has forgotten, and lose to it.
 
 With `Recovery::Latest` in place of it you get no error. The document then lacks edits until the others send them again.

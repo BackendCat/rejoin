@@ -28,6 +28,8 @@ Internal proof goals and example commands may change.
    receive packets with tag 8. Pairs use tag 9 from 0.5. Recover journals with
    Journal::latest before open. Use Recovery::Latest only with known
    continuity. Otherwise use OldCopy with a trusted current packet.
+   Merge the other devices' packets before editing. Recovery is complete
+   only if the file and the packets together cover the last save.
    Edits absent from every surviving copy are lost.
 4. After open, adoption, every edit and every receive, durably save the
    returned file before saved(), sending or acknowledging. Sync a new
