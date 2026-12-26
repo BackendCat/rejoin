@@ -37,7 +37,7 @@ None has `Debug` or `Display`: print what you read. The proof of `==` is `same_s
 
 ## Document
 
-A `Document<S>` is one state with its file. It is for a program that keeps a file on each device and can send the whole state after a change. It
+A `Document<S>` holds a state or [several parts](#several-parts) with one file. It is for a program that keeps a file on each device and can send the whole state after a change. It
 takes nothing whose label is that of another document, and gives itself back only when you say that the file is saved. For small messages,
 or if you store and label the bytes yourself, use a `Replica`. Both hold the same six types, with the same edits and the same rules for which edit wins.
 
@@ -102,11 +102,88 @@ The edits are those of a `Replica`, by the same names and arguments. Each uses t
 | `OrSet<T>` | `add(value)`, `remove(&value)` | `Err(doc)`. `remove` can't fail, and gives the `Save` itself |
 | `List<T>` | `insert(index, value)`, `set(index, value)`, `move_to(from, to)`, `remove(index)` | `Err((doc, reason))`, with an `EditError` |
 
-Each edit writes the whole file: 0.7 MB for [a list of 5,000 items](#how-large-a-list-can-be). If several belong together, call `saved()` after each without writing, and write only the last bytes. That is right as long as you
-send and show nothing before they are on the disk: a crash then takes back all of these edits or none. If you edit as fast as somebody types, use a `Replica`.
+Each edit prepares the whole file, about 0.7 MB for [a list of 5,000 items](#how-large-a-list-can-be).
+To reduce the bytes written, [append a save](#appending-saves). To save related edits together,
+use [one draft](#several-parts) for a pair. For changes as frequent as keystrokes consider a `Replica`.
+For a single state you can still batch saves privately. If you call `saved()` between edits without
+writing, keep every intermediate handle, view and packet private until you durably save the final bytes.
+On error discard the entire batch and reopen.
 
 `doc` is the document as it was. The value that you gave is dropped, so clone it before if you need it again. To keep a document in a struct, let the struct's methods take `self` and give it back, as `Device` in
 [`examples/settings`](../examples/settings/src/main.rt) does: an edit can't move the document out of a `&mut self`.
+
+### Several parts
+
+A pair `(A, B)` of states implements `Merge` and `Stored` when its parts do. Nest pairs for more parts.
+Start with `Document::adopt(scope, fresh, empty)`, with the complete initial value for `empty`.
+Use `Document::<Notes>::open` to restart. Keep one lock, one scope and one writer id.
+
+<!-- example: bench/saves/src/notes.rt 1-11 -->
+```rust
+use rejoin::{Document, List, LwwMap, OrSet, Save};
+use std::string::String;
+
+type Notes = (LwwMap<u64, String>, (List<String>, OrSet<String>));
+
+fn add(doc: Document<Notes>, title: String, text: String, now: u64) -> Option<Save<Notes>> {
+    let draft = doc.draft().left().set(4, title, now).ok()?.up();
+    let body = draft.right().left().insert(0, text).ok()?.up();
+    let tagged = body.right().add(String::from("work")).ok()?.up();
+    Some(tagged.up().finish())
+}
+```
+
+Call `doc.draft()` on a pair. `left()` and `right()` descend one level and `up()` returns to the pair.
+The types in `rejoin::draft` remember the way back. At a leaf use the edits in the table above.
+Each returns the new draft in a `Result`, with `EditError` for a list or `Overflow` for the other types.
+Removing a set member gives the draft directly. Each edit consumes the old draft. On failure stop and
+reopen your last saved file. The example combines errors as `None`. Match the errors to distinguish them.
+
+Call `finish()` at the root. Save the result once. From the returned document read all fields together
+with `let (titles, (lines, tags)) = doc.view();`. A draft has no packet or view. A peer receiving your
+packet merges both sides in one step. It can preview the entire incoming state with `peek` before merging.
+Publish the new merged view after saving. Each field still has its own conflict rule.
+
+To **add** a field to an unchanged state, take a new schema number. For example, use
+`type Next = (Notes, OrSet<u64>);`. Open each latest old file with its old label and type. Save the
+open result. Adopt `(old.view().clone(), OrSet::<u64>::new())` with the new label and a fresh id.
+Preserve the generation and all old ids, clocks and removals in the state. Retire the old handle.
+Replace the old file durably before using the new one. Devices on different schemas refuse each other's
+files and packets. Let each device upgrade, then exchange their new packets. This works because every
+old part stays intact and the new part starts alike. [Rebuilding from visible values](#a-new-version-of-your-program)
+has different rules.
+
+### Appending saves
+
+`rejoin::journal::Journal` stores changes between successive local files. It takes the bytes of any
+`Save`, including one for a single state. Network packets stay the same size. Each save still constructs
+the whole file and scans it. Keep the previous file in memory. Use a stable lock beside the data file.
+
+1. To start, take `(file, pending)` from a save. Call `let (bytes, base) = Journal::start(file);`.
+   Write all bytes to a temporary file in the same directory, sync it, rename over the target and sync
+   the directory. Call `pending.saved()` and keep `base`. Use a distinct path or an explicit format choice
+   for a journal. Open an existing 0.4 file as usual and start a journal with the resulting save.
+2. For each later save call `let (packet, next) = base.append(file);`. Append every byte to the same
+   journal and sync it. Then call `pending.saved()` and use `next` as the new base. On any uncertain
+   write drop the handles and reopen. A complete append may be there even if sync never returned.
+3. On restart call `Journal::open(&bytes)`. On success pass `base.file()` to `Document::open` with the
+   expected scope, a fresh id and the appropriate recovery mode. Save that result too. A journal
+   checks its own layout. The document checks the local file and label.
+4. Compact periodically. For example, when the log reaches twice the size of the current file, use
+   `Journal::start(file)` on the next save and replace as in step 1. Choose a shorter interval to bound
+   startup time. Keep the old journal until the replacement is safe.
+
+Both errors carry a byte offset. Preserve the original on either error.
+
+- `Error::Incomplete(n)` reports an unfinished frame after `n` bytes. Zero means no usable checkpoint.
+  For a known interrupted append with an intact prior file, reopen `Journal::open(&bytes[..n])` and
+  replace with a fresh checkpoint. Never append to the damaged file. A torn header and some kinds of
+  corruption can look alike. If the cause is unknown, check against another copy before continuing.
+- `Error::Damaged(n)` reports a bad frame starting at `n`. Stop. Reacquire a good copy. Skipping past
+  the error or silently discarding the rest can lose acknowledged edits.
+
+A clean end cannot reveal the loss of a whole suffix. [Use old-copy recovery](#an-old-copy-of-the-file)
+if that is possible. See the [format](format.md#journal) and [proof boundary](verification.md#pairs-and-journals).
 
 ### An old copy of the file
 
@@ -133,6 +210,8 @@ Send whole packets then. 0.3 can't read the new file, so keep a copy of the old 
 Give `adopt` the state that the device saved last, never a change or a message: those lack removals.
 
 ### A new version of your program
+
+For an extra part beside an intact old state, use [the additive upgrade](#several-parts).
 
 If a type, its order, its bytes or the unit of `now` changes, take a new schema number, and [start afresh](#starting-afresh): one device opens the old file with the old scope and type, and writes the values into a
 `Document::new` with the new schema and the next generation. The others start with `new` in the new scope, and receive its packet. `one_device_rebuilds_for_a_new_schema` in

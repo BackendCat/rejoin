@@ -17,7 +17,9 @@ Rattle is a Rust-like language whose compiler checks proofs about the code. It i
 | sends small changes, or stores the bytes in its own way | `Replica<S>`. [Seven rules](docs/guarantees.md#your-part) are then yours |
 | only reads or merges | the state `S`, such as `LwwMap<K, V>` |
 
-All hold the same six types, and the first two have the same edits. In doubt, take `Document`.
+In doubt, take `Document`. For a title map, a list of lines and a set of tags in one file,
+[nest pairs and edit one draft](docs/api.md#several-parts). To reduce bytes written per save,
+[append to a local journal](docs/api.md#appending-saves).
 
 ## Example
 

@@ -1,0 +1,24 @@
+use rejoin::{Document, List, LwwMap, OrSet, Save};
+use std::string::String;
+
+type Notes = (LwwMap<u64, String>, (List<String>, OrSet<String>));
+
+fn add(doc: Document<Notes>, title: String, text: String, now: u64) -> Option<Save<Notes>> {
+    let draft = doc.draft().left().set(4, title, now).ok()?.up();
+    let body = draft.right().left().insert(0, text).ok()?.up();
+    let tagged = body.right().add(String::from("work")).ok()?.up();
+    Some(tagged.up().finish())
+}
+
+#[test]
+fn show_all_parts() {
+    let scope = rejoin::Scope { document: 9, generation: 1, schema: 1 };
+    let empty: Notes = (LwwMap::new(), (List::new(), OrSet::new()));
+    let doc = Document::adopt(scope, 1, empty).1.saved();
+    let (_, pending) = add(doc, String::from("Trip"), String::from("Train"), 1).unwrap();
+    let doc = pending.saved();
+    let (titles, (lines, tags)) = doc.view();
+    assert_eq!(titles.get(&4), Some(&String::from("Trip")));
+    assert_eq!(lines.get(0), Some(&String::from("Train")));
+    assert!(tags.contains(&String::from("work")));
+}
