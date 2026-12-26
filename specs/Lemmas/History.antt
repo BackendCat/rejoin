@@ -46,6 +46,23 @@ mod _ {A : Type 0} where
     pub local : (i : ℕ) → Sound valid join edit base w.made (w.disk i)
     pub network : (p : Copy A) → Among p w.sent → Sound valid join edit base w.made p
 
+mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A} (laws : IsSemilattice valid join) where
+  -- A witness for any fact a join can only take from one of its inputs.
+  -- For a list this applies separately to an item's seat and value.
+  pub from-leaf : (P : A → Type 0)
+      → ((x y : A) → valid x → valid y → P (join x y) → P x ⊎ P y)
+      → {seen : List A} {state : A} → Reached valid join seen state → P state
+      → (x : A) × Among x seen × P x
+  from-leaf _ _ (starts _) holds = (_, inl refl, holds)
+  from-leaf _ _ (updates x _ _ _) holds = (x, inl refl, holds)
+  from-leaf P pick (merges {seen = seen} one two) holds =
+      elim (pick _ _ (reached-valid laws one) (reached-valid laws two) holds) [
+        | inl left ↦ let (x, is, fact) = from-leaf P pick one left in
+            (x, in-front laws seen is, fact)
+        | inr right ↦ let (x, is, fact) = from-leaf P pick two right in
+            (x, in-back laws seen is, fact)
+      ]
+
 mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
     {edit : ℕ → A → A → Type 0} {base : A} (laws : IsSemilattice valid join) where
   alone : {log : Log {A = A}} (x : A) → valid x → Origin edit base log x
@@ -157,22 +174,6 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
       let site = (safe vb run).local i in
       state-least laws site.reached bound good λ x is. above x is (site.source x is)
 
-  -- A witness for any fact a join can only take from one of its inputs.
-  -- For a list this applies separately to an item's seat and value.
-  pub from-leaf : (P : A → Type 0)
-      → ((x y : A) → valid x → valid y → P (join x y) → P x ⊎ P y)
-      → {seen : List A} {state : A} → Reached valid join seen state → P state
-      → (x : A) × Among x seen × P x
-  from-leaf _ _ (starts _) holds = (_, inl refl, holds)
-  from-leaf _ _ (updates x _ _ _) holds = (x, inl refl, holds)
-  from-leaf P pick (merges {seen = seen} one two) holds =
-      elim (pick _ _ (reached-valid laws one) (reached-valid laws two) holds) [
-        | inl left ↦ let (x, is, fact) = from-leaf P pick one left in
-            (x, in-front laws seen is, fact)
-        | inr right ↦ let (x, is, fact) = from-leaf P pick two right in
-            (x, in-back laws seen is, fact)
-      ]
-
   pub shown-by : (P : A → Type 0) → (P base → ⊥)
       → ((x y : A) → valid x → valid y → P (join x y) → P x ⊎ P y)
       → {w : World A} → valid base → Run valid join edit base w → (j : ℕ)
@@ -181,7 +182,7 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
         × Among d (w.disk j).seen × P d
   shown-by P empty pick vb run j holds =
       let here = (safe vb run).local j in
-      let (d, is, fact) = from-leaf P pick here.reached holds in
+      let (d, is, fact) = from-leaf laws P pick here.reached holds in
       elim (here.source d is) [
         | inl seed ↦ absurd (empty (subst P seed fact))
         | inr event ↦ (event.0, event.1, d, event.2, event.3, is, fact)
