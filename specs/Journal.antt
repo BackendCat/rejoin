@@ -1,10 +1,10 @@
 -- A cut anywhere in the next frame leaves the same complete payloads, in order, and the exact trailing bytes.
-from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.rejoin.specs.Stored use all_bytes
 from Rattle.std.specs.Collections.BTree use Each
 from native.Decide use dec_lt
-from native.List use length, length-append, length-take_of_le, take, take-append, take_of_length-le
+from native.List use drop, length, length-append, length-take_of_le, take, take-append, take_of_length-le
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -65,3 +65,63 @@ Broken raw = (past : List Bytes) (tail : Bytes) → Stream raw past tail → ⊥
 pub complete : (past : List Bytes) → Each fits past → Stream (all_bytes frame past) past []
 complete [] _ = tiny [] (omega)
 complete (x ∷ xs) each = whole x each.0 (complete xs each.1)
+
+abbrev pub literal_bytes : Bytes → Bytes
+literal_bytes xs = little_endian 8 (2 ^ 64 - 1) ++ little_endian 8 (length xs) ++ xs
+
+abbrev pub copy_bytes : ℕ → ℕ → Bytes
+copy_bytes at count = little_endian 8 at ++ little_endian 8 count
+
+-- One change of the file before. Its commands put out bytes of their own, or copy a run of the old bytes that begins at
+-- `from` or later.
+pub data Patch (old : Bytes) : ℕ → Bytes → Bytes → Type 0 where
+  done : (from : ℕ) → Patch old from [] []
+  literal : (from : ℕ) (xs : Bytes) {raw new : Bytes} → 0 < length xs → length xs < 2 ^ 64 → Patch old from raw new →
+      Patch old from (literal_bytes xs ++ raw) (xs ++ new)
+  copy : (from at count : ℕ) {raw new : Bytes} → from ≤ at → 0 < count → at + count ≤ length old →
+      at + count < 2 ^ 64 - 1 → Patch old (at + count) raw new →
+      Patch old from (copy_bytes at count ++ raw) (take count (drop at old) ++ new)
+
+-- The old bytes at `at` begin like the new ones.
+abbrev pub IsRun : Bytes → Bytes → ℕ → ℕ → ℕ → Type 0
+IsRun old new from at count =
+    (from ≤ at) × (0 < count) × (at + count ≤ length old) × (count ≤ length new) × (take count (drop at old) ≡ take count new)
+
+-- After these changes `put` is out, and a copy may begin at `from`.
+abbrev pub Going : Bytes → ℕ → Bytes → Bytes → Type 0
+Going old from changes put = (raw new : Bytes) → Patch old from raw new → Patch old 0 (changes ++ raw) (put ++ new)
+
+-- FNV-1a that goes on from the checksum before.
+abbrev pub checksum : ℕ → Bytes → ℕ
+checksum value [] = value
+checksum value (x ∷ xs) = checksum (bit_xor value x * 1099511628211 % 2 ^ 64) xs
+
+-- What the end of a journal knows: the last file, how long the journal is, and its checksum.
+pub record State : Type 0 where
+  pub file : Bytes
+  pub bytes : ℕ
+  pub chain : ℕ
+
+abbrev pub empty : State
+empty = record { file = []; bytes = 0; chain = 0 }
+
+-- What the checksum covers: a tag, where the frame begins, and the changes.
+abbrev pub content : ℕ → Bytes → Bytes
+content offset changes = 10 ∷ (little_endian 8 offset ++ changes)
+
+abbrev pub Step : State → Bytes → State → Type 0
+Step before body after =
+    (changes : Bytes) × Patch before.file 0 changes after.file
+      × (after.chain ≡ checksum before.chain (content before.bytes changes))
+      × (body ≡ content before.bytes changes ++ little_endian 8 after.chain)
+      × (after.bytes ≡ before.bytes + 16 + length body) × (after.bytes < 2 ^ 64) × (before.bytes < 2 ^ 64)
+      × (after.chain < 2 ^ 64)
+
+pub data Steps : State → List Bytes → State → Type 0 where
+  still : (here : State) → Steps here [] here
+  onward : {before between after : State} (body : Bytes) {bodies : List Bytes} → fits body → Step before body between →
+      Steps between bodies after → Steps before (body ∷ bodies) after
+
+-- These bytes are what `start` and then any number of `append` gave, and this is where they end.
+abbrev pub Written : Bytes → State → Type 0
+Written raw end = (first : Bytes) × (more : List Bytes) × (raw ≡ all_bytes frame (first ∷ more)) × Steps empty (first ∷ more) end

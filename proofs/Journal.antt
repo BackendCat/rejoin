@@ -1,16 +1,32 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Journal ⦃this_target : ThisTarget⦄ where
 from Rattle.rejoin.crate.needs use
+    journal-impl-Journal-latest-returns-in-None-clause-whole-goal, journal-impl-Journal-latest-returns-in-None-clause-cut-goal,
+    journal-impl-Journal-latest-loop-body-preserved-goal, journal-impl-Journal-latest-returns-else-suffix-clause-whole-goal,
+    journal-impl-Journal-latest-returns-else-suffix-clause-cut-goal, journal-impl-Journal-latest-returns-clause-whole-goal,
+    journal-impl-Journal-latest-returns-clause-cut-goal,
+    journal-impl-Journal-append-returns-clause-written-goal, journal-impl-Journal-start-returns-clause-written-goal,
     journal-frames-returns-else-next-goal, journal-frames-loop-rest-preserved-goal,
     journal-read-returns-in_err-size-clause-back-goal, journal-read-returns-in_err-size-clause-short-goal
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.rejoin.crate.needs use
+    journal-changes-same-loop-i-preserved-goal, journal-changes-write-loop-i-preserved-goal, journal-changes-write-returns-goal, journal-changes-next-returns-then-at-eq18446744073709551615-clause-back-goal,
+    journal-parts-returns-in_err-chain-goal, journal-parts-returns-in_err-offset-goal, journal-parts-returns-goal,
+    journal-changes-next-returns-in_err-at-clause-back-goal
 from Rattle.rejoin.crate.proofs.Stored use Gives
-from Rattle.rejoin.specs.Journal use Bytes, header
-from Rattle.rejoin.specs.Lemmas.Journal use advance, done
+from Rattle.rejoin.specs.Journal use Broken, Bytes, Finished, Going, IsRun, Patch, State, Step, Steps, Stream, Written, complete, content, empty, fits, prefix, copy_bytes, done, frame, header, onward, still
+from Rattle.rejoin.specs.Lemmas.List use map-length
+from Rattle.rejoin.specs.Stored use all_bytes
+from Rattle.rejoin.specs.Lemmas.Journal use advance, all_bytes-snoc, all_fit, stepped, stopped, all_length, command, copied, finished, front, snoc, spelled_out
 from RattleOwnership.References use RefValue
-from native.List use length
-from std.List use append_assoc, map, map-append, [], ◌∷◌, ◌++◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.core.specs.Numbers.Bits use little_endian
+from native.List use drop, drop-take, length, length-append, length-drop, length-take_of_le, take, take-add, take_of_length-le
+from std.Logic use inl, inr
+from std.List use List, append-nil, append_assoc, map, map-append, [], ◌∷◌, ◌++◌
 from std.Option use Option, some, none
-from std.Path use ap, subst, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub journal-read-returns-in_err-size-clause-short {𝓁} : journal-read-returns-in_err-size-clause-short-goal {𝓁}
 journal-read-returns-in_err-size-clause-short k n rest fits _ is =
@@ -30,7 +46,7 @@ GivesBody body rest result = elim result [
 
 pub journal-frames-returns-else-next {𝓁} : journal-frames-returns-else-next-goal {𝓁}
 journal-frames-returns-else-next k =
-    done k.loop-rest.invariant (λ x xs ok is. subst (GivesBody x xs)
+    finished k.loop-rest.invariant (λ x xs ok is. subst (GivesBody x xs)
       (k.in-Some.is ∙ ap some k.in-None-next.is) (k.read-next.ensures.back x xs ok is))
 
 pub journal-frames-loop-rest-preserved {𝓁} : journal-frames-loop-rest-preserved-goal {𝓁}
@@ -42,3 +58,219 @@ journal-frames-loop-rest-preserved k =
       same = λ x xs ok is. subst (GivesBody x xs) exact (k.read-next.ensures.back x xs ok is)
     } (ap (map (λ it. it.now)) k.push.ensures.value
       ∙ map-append (λ it. it.now) k.loop-rest.taken [ k.in-Some-next.field-0.0 ])
+
+pub journal-changes-same-loop-i-preserved {𝓁} : journal-changes-same-loop-i-preserved-goal {𝓁}
+journal-changes-same-loop-i-preserved k = grind (with_elements, take_next, k.loop-i.invariant)
+
+pub journal-changes-next-returns-in_err-at-clause-back {𝓁} : journal-changes-next-returns-in_err-at-clause-back-goal {𝓁}
+journal-changes-next-returns-in_err-at-clause-back k new patch here =
+    let (at, count, rest, fit, fits, _, is, _) = command patch here in
+    subst (Gives (at, count) rest) k.in_err-at.is (k.unpack-at.ensures.back (at, count) rest (fit, fits) is)
+
+pub journal-changes-next-returns-then-at-eq18446744073709551615-clause-back {𝓁} :
+    journal-changes-next-returns-then-at-eq18446744073709551615-clause-back-goal {𝓁}
+journal-changes-next-returns-then-at-eq18446744073709551615-clause-back k new patch here =
+    let (at, count, rest, fit, fits, _, is, how) = command patch here in
+    let read = subst (Gives (at, count) rest) k.in_ok-at.is (k.unpack-at.ensures.back (at, count) rest (fit, fits) is) in
+    let same_at : k.in_ok-at.field-0.0.0 ≡ at = ap (λ it. it.0) read.0 in
+    let same_count : k.in_ok-at.field-0.0.1 ≡ count = ap (λ it. it.1) read.0 in
+    elim how [
+      | inl (_, (xs, raw, more, parts, size, puts, left)) ↦
+          let cut = front count xs raw size in
+          let split = k.split_at_checked-piece.ensures.value in
+          let first : k.in_ok-piece.field-0.0.now ≡ xs = grind (split, k.in_ok-piece.is, read.1, same_count, parts, cut) in
+          let second : k.in_ok-piece.field-0.1.now ≡ raw = grind (split, k.in_ok-piece.is, read.1, same_count, parts, cut) in
+          (more, puts ∙ ap (λ it. it ++ more) (sym first), subst (λ it. Patch k.args.old.now k.args.from it more) (sym second) left)
+      | inr (_, _, below, _) ↦ absurd (omega (below, same_at, k.if-at-eq18446744073709551615.is))
+    ]
+
+-- The last eight bytes are the checksum, and the rest is what it covers.
+abbrev Ends : Bytes → Bytes → Bytes → Type 0
+Ends body covered sum = (covered ≡ take (length body - 8) body) × (sum ≡ drop (length body - 8) body)
+
+ends : (offset chain : ℕ) (changes body covered sum : Bytes) → body ≡ content offset changes ++ little_endian 8 chain
+    → Ends body covered sum → (covered ≡ content offset changes) × (sum ≡ little_endian 8 chain ++ [])
+ends offset chain changes body covered sum is (front_is, end_is) =
+    let size : length body - 8 ≡ length (content offset changes) =
+      grind (ap length is, length-append (content offset changes) (little_endian 8 chain)) in
+    let cut = front (length body - 8) (content offset changes) (little_endian 8 chain) (sym size) in
+    (front_is ∙ ap (take (length body - 8)) is ∙ cut.0, end_is ∙ ap (drop (length body - 8)) is ∙ cut.1)
+
+pub journal-parts-returns-in_err-chain {𝓁} : journal-parts-returns-in_err-chain-goal {𝓁}
+journal-parts-returns-in_err-chain k offset chain changes _ fits is =
+    let split : Ends k.args.body.now k.in_ok-data.field-0.0.now k.in_ok-data.field-0.1.now =
+      grind (k.split_at_checked-data.ensures.value, k.in_ok-data.is, k.checked_sub.ensures.value, k.in_ok-checked_sub.is, k.len.ensures.value) in
+    subst (Gives chain []) k.in_err-chain.is
+      (k.unpack-chain.ensures.back chain [] fits (ends offset chain changes _ _ _ is split).1)
+
+pub journal-parts-returns-in_err-offset {𝓁} : journal-parts-returns-in_err-offset-goal {𝓁}
+journal-parts-returns-in_err-offset k offset chain changes fit fits is =
+    let split : Ends k.args.body.now k.in_ok-data.field-0.0.now k.in_ok-data.field-0.1.now =
+      grind (k.split_at_checked-data.ensures.value, k.in_ok-data.is, k.checked_sub.ensures.value, k.in_ok-checked_sub.is, k.len.ensures.value) in
+    let covers = (ends offset chain changes _ _ _ is split).0 in
+    let rest : k.in_ok-tag.field-0.1.now ≡ little_endian 8 offset ++ changes =
+      grind (k.split_first-tag.ensures.value, k.in_ok-tag.is, covers) in
+    subst (Gives offset changes) k.in_err-offset.is (k.unpack-offset.ensures.back offset changes fit rest)
+
+pub journal-parts-returns {𝓁} : journal-parts-returns-goal {𝓁}
+journal-parts-returns k offset chain changes fit fits is =
+    let split : Ends k.args.body.now k.in_ok-data.field-0.0.now k.in_ok-data.field-0.1.now =
+      grind (k.split_at_checked-data.ensures.value, k.in_ok-data.is, k.checked_sub.ensures.value, k.in_ok-checked_sub.is, k.len.ensures.value) in
+    let (covers, last) = ends offset chain changes _ _ _ is split in
+    let tag : k.in_ok-tag.field-0.0.now ≡ 10 = grind (k.split_first-tag.ensures.value, k.in_ok-tag.is, covers) in
+    let rest : k.in_ok-tag.field-0.1.now ≡ little_endian 8 offset ++ changes =
+      grind (k.split_first-tag.ensures.value, k.in_ok-tag.is, covers) in
+    let sum = subst (Gives chain []) k.in_ok-chain.is (k.unpack-chain.ensures.back chain [] fits last) in
+    let at = subst (Gives offset changes) k.in_ok-offset.is (k.unpack-offset.ensures.back offset changes fit rest) in
+    elim k.if-tag-eq10.branch [
+      | inl way ↦ grind (way.value-is, covers, sum, at)
+      | inr way ↦ absurd (way.if-tag-eq10.is tag)
+    ]
+
+abbrev Found : Bytes → Bytes → ℕ → Option (ℕ × ℕ) → Type 0
+Found old rest from result = elim result [ some it ↦ IsRun old rest from it.0 it.1 | none ↦ Unit {0} ]
+
+pub journal-changes-write-loop-i-preserved {𝓁} : journal-changes-write-loop-i-preserved-goal {𝓁}
+journal-changes-write-loop-i-preserved k =
+    let (order, within, old_within, (changes, out_is, going)) = k.loop-i.invariant in
+    elim k.after-match-run.branch [
+      | inl way ↦
+          let at = way.in-Some.field-0.0 in
+          let count = way.in-Some.field-0.1 in
+          let new = k.args.new.now in
+          let (after, here, inside, short, alike) = subst (Found k.args.old.now k.index.result.now k.loop-i.copied) way.in-Some.is k.run.ensures.value in
+          let gap : way.index-in-Some.result.now ≡ take (k.loop-i.i - k.loop-i.start) (drop k.loop-i.start new) =
+            grind (way.index-in-Some.ensures.value, drop-take k.loop-i.start k.loop-i.i new) in
+          let (spelled, spelled_is, went) = spelled_out k.loop-i.start k.loop-i.i new going order within gap
+            (omega (way.index-in-Some.range-length, k.wide_words.address_space)) out_is way.literal.ensures.none way.literal.ensures.some in
+          let next = copied went at count after here inside (omega (inside, k.ranges.old-length, k.wide_words.address_space)) in
+          let rest : k.index.result.now ≡ drop k.loop-i.i new = grind (k.index.ensures.value) in
+          let puts : take k.loop-i.i new ++ take count (drop at k.args.old.now) ≡ take k.after-match-run.start new =
+            ap (λ it. take k.loop-i.i new ++ it) (alike ∙ ap (take count) rest) ∙ sym (take-add k.loop-i.i count new)
+              ∙ ap (λ n. take n new) (sym (way.start-is ∙ way.i.is)) in
+          (omega (way.start-is, way.i-is),
+           grind (way.i-is, way.i.is, short, rest, length-drop k.loop-i.i new, within),
+           omega (way.copied-is, way.copied.is, inside),
+           (spelled ++ copy_bytes at count,
+            way.out-is ∙ way.pack.ensures.appends ∙ ap (λ it. it ++ copy_bytes at count) spelled_is ∙ append_assoc _ spelled (copy_bytes at count),
+            subst (λ n. Going k.args.old.now n (spelled ++ copy_bytes at count) (take k.after-match-run.start new)) (sym (way.copied-is ∙ way.copied.is))
+              (subst (Going k.args.old.now (at + count) (spelled ++ copy_bytes at count)) puts next)))
+      | inr way ↦ grind (way.i-is, way.i.is, way.out-is, way.copied-is, way.start-is, order, within, old_within, out_is, going, k.if-i-len.is, k.len.ensures.value)
+    ]
+
+pub journal-changes-write-returns {𝓁} : journal-changes-write-returns-goal {𝓁}
+journal-changes-write-returns k =
+    let (order, within, _, (changes, out_is, going)) = k.loop-i.invariant in
+    let new = k.args.new.now in
+    let gap : k.index-2.result.now ≡ take (length new - k.loop-i.start) (drop k.loop-i.start new) =
+      grind (k.index-2.ensures.value, take_of_length-le (drop k.loop-i.start new), length-drop k.loop-i.start new) in
+    let (all, all_is, went) = spelled_out k.loop-i.start (length new) new going (omega (order, within)) (omega) gap
+      (omega (k.index-2.range-length, k.wide_words.address_space)) out_is k.literal-2.ensures.none k.literal-2.ensures.some in
+    (all, all_is, subst (λ it. Patch k.args.old.now 0 it new) (append-nil all)
+      (subst (Patch k.args.old.now 0 (all ++ [])) (append-nil (take (length new) new) ∙ take_of_length-le new (omega)) (went [] [] (done _))))
+
+pub journal-impl-Journal-start-returns-clause-written {𝓁} : journal-impl-Journal-start-returns-clause-written-goal {𝓁}
+journal-impl-Journal-start-returns-clause-written k short =
+    let first = k.empty.ensures.value in
+    let (body, is, fit, step) = k.follow.ensures.step in
+    (body, [], is ∙ sym (append-nil (frame body)), onward body fit (subst (λ it. Step it body k.follow.result.1) first (step (grind (first, short)))) (still _))
+
+pub journal-impl-Journal-append-returns-clause-written {𝓁} : journal-impl-Journal-append-returns-clause-written-goal {𝓁}
+journal-impl-Journal-append-returns-clause-written k before (first, more, is, steps) short =
+    let long : k.args.self.bytes ≡ length before = omega (all_length steps, ap length is) in
+    let (body, raw_is, fit, step) = k.follow.ensures.step in
+    (first, more ++ [ body ],
+     ap (λ it. before ++ it) raw_is ∙ ap (λ it. it ++ frame body) is ∙ sym (all_bytes-snoc (first ∷ more) body),
+     snoc steps fit (step (omega (long, short, length-append before k.follow.result.0))))
+
+abbrev Frames : Bytes → List Bytes → Option (RefValue Bytes) → Type 0
+Frames raw bodies suffix = elim suffix [ some rest ↦ Finished raw bodies rest.now | none ↦ Broken raw ]
+
+found : {raw tail : Bytes} {bodies past : List Bytes} (suffix : Option (RefValue Bytes)) → Frames raw bodies suffix
+    → Stream raw past tail → bodies ≡ past
+found (some _) frames stream = (frames _ _ stream).0
+found none frames stream = absurd (frames _ _ stream)
+
+-- A body that the writer made is never refused.
+taken : {here end : State} {body : Bytes} {bodies : List Bytes} {result : Option State} → Steps here (body ∷ bodies) end
+    → ((after : State) → Step here body after → result ≡ some after) → result ≡ none → ⊥
+taken steps reads refused =
+    let (between, step, _) = stepped steps in
+    grind (reads between step, refused)
+
+whole_stream : {raw first : Bytes} {more : List Bytes} {end : State} → raw ≡ all_bytes frame (first ∷ more)
+    → Steps empty (first ∷ more) end → Stream raw (first ∷ more) []
+whole_stream {first = first} {more = more} is steps =
+    subst (λ it. Stream it (first ∷ more) []) (sym is) (complete (first ∷ more) (all_fit steps))
+
+cut_stream : {raw before first body : Bytes} {more : List Bytes} {end : State} → before ≡ all_bytes frame (first ∷ more)
+    → Steps empty (first ∷ more) end → (n : ℕ) → fits body → n < length (frame body) → raw ≡ before ++ take n (frame body)
+    → Stream raw (first ∷ more) (take n (frame body))
+cut_stream {first = first} {body = body} {more = more} is steps n fit less raw_is =
+    let tail = take n (frame body) in
+    subst (λ it. Stream it (first ∷ more) tail) (sym (raw_is ∙ ap (λ it. it ++ tail) is))
+      (prefix (first ∷ more) (all_fit steps) body fit n less)
+
+pub journal-impl-Journal-latest-loop-body-preserved {𝓁} : journal-impl-Journal-latest-loop-body-preserved-goal {𝓁}
+journal-impl-Journal-latest-loop-body-preserved k end all =
+    let left : Steps k.loop-body.here (k.in-Some.field-0.now.now ∷ map (λ it. it.now) k.borrow-next.new) end =
+      subst (λ it. Steps k.loop-body.here it end) (grind (k.next.ensures.value, k.in-Some.is)) (k.loop-body.invariant end all) in
+    let (between, step, rest) = stepped left in
+    subst (λ it. Steps it (map (λ it. it.now) k.borrow-next.new) end)
+      (grind (k.apply.ensures.value between step, k.in-Some-apply.is)) rest
+
+pub journal-impl-Journal-latest-returns-in-None-clause-whole {𝓁} : journal-impl-Journal-latest-returns-in-None-clause-whole-goal {𝓁}
+journal-impl-Journal-latest-returns-in-None-clause-whole k end (first, more, is, steps) =
+    let same = found k.frames-bodies.result.1 k.frames-bodies.ensures.value (whole_stream is steps) in
+    let left : Steps k.loop-body.here (k.in-Some.field-0.now.now ∷ map (λ it. it.now) k.borrow-next.new) end =
+      subst (λ it. Steps k.loop-body.here it end) (grind (k.next.ensures.value, k.in-Some.is))
+        (k.loop-body.invariant end (subst (λ it. Steps empty it end) (sym same) steps)) in
+    absurd (taken left k.apply.ensures.value k.in-None.is)
+
+pub journal-impl-Journal-latest-returns-in-None-clause-cut {𝓁} : journal-impl-Journal-latest-returns-in-None-clause-cut-goal {𝓁}
+journal-impl-Journal-latest-returns-in-None-clause-cut k before end body n (first, more, is, steps) fit _ less raw_is =
+    let same = found k.frames-bodies.result.1 k.frames-bodies.ensures.value (cut_stream is steps n fit less raw_is) in
+    let left : Steps k.loop-body.here (k.in-Some.field-0.now.now ∷ map (λ it. it.now) k.borrow-next.new) end =
+      subst (λ it. Steps k.loop-body.here it end) (grind (k.next.ensures.value, k.in-Some.is))
+        (k.loop-body.invariant end (subst (λ it. Steps empty it end) (sym same) steps)) in
+    absurd (taken left k.apply.ensures.value k.in-None.is)
+
+pub journal-impl-Journal-latest-returns-else-suffix-clause-whole {𝓁} : journal-impl-Journal-latest-returns-else-suffix-clause-whole-goal {𝓁}
+journal-impl-Journal-latest-returns-else-suffix-clause-whole k end (first, more, is, steps) =
+    absurd (subst (Frames _ _) k.in-None-suffix.is k.frames-bodies.ensures.value _ _ (whole_stream is steps))
+
+pub journal-impl-Journal-latest-returns-else-suffix-clause-cut {𝓁} : journal-impl-Journal-latest-returns-else-suffix-clause-cut-goal {𝓁}
+journal-impl-Journal-latest-returns-else-suffix-clause-cut k before end body n (first, more, is, steps) fit _ less raw_is =
+    absurd (subst (Frames _ _) k.in-None-suffix.is k.frames-bodies.ensures.value _ _ (cut_stream is steps n fit less raw_is))
+
+pub journal-impl-Journal-latest-returns-clause-whole {𝓁} : journal-impl-Journal-latest-returns-clause-whole-goal {𝓁}
+journal-impl-Journal-latest-returns-clause-whole k end (first, more, is, steps) =
+    let (same, rest) = subst (Frames _ _) k.in-Some-suffix.is k.frames-bodies.ensures.value _ _ (whole_stream is steps) in
+    let left : Steps k.loop-body.here [] end = subst (λ it. Steps k.loop-body.here it end) (grind (k.next.ensures.value, k.in-None-next.is))
+        (k.loop-body.invariant end (subst (λ it. Steps empty it end) (sym same) steps)) in
+    let file : k.fields_of-here.file ≡ end.file = ap (λ it. it.file) (sym k.fields_of-here.is ∙ stopped left) in
+    let here : 0 < length k.frames-bodies.result.0 = grind (ap length same, map-length (λ x. x.now) k.frames-bodies.result.0) in
+    elim k.if-is_empty.branch [
+      | inl way ↦ absurd (grind (way.if-is_empty.is, k.is_empty.ensures.value, here))
+      | inr way ↦ elim way.if-is_empty-else-is_empty.branch [
+          | inl last ↦ grind (way.value-is, last.value-is, file)
+          | inr last ↦ absurd (grind (last.if-is_empty-else-is_empty.is, way.is_empty-else-is_empty.ensures.value, rest))
+        ]
+    ]
+
+pub journal-impl-Journal-latest-returns-clause-cut {𝓁} : journal-impl-Journal-latest-returns-clause-cut-goal {𝓁}
+journal-impl-Journal-latest-returns-clause-cut k before end body n (first, more, is, steps) fit some_cut less raw_is =
+    let (same, rest) = subst (Frames _ _) k.in-Some-suffix.is k.frames-bodies.ensures.value _ _ (cut_stream is steps n fit less raw_is) in
+    let left : Steps k.loop-body.here [] end = subst (λ it. Steps k.loop-body.here it end) (grind (k.next.ensures.value, k.in-None-next.is))
+        (k.loop-body.invariant end (subst (λ it. Steps empty it end) (sym same) steps)) in
+    let file : k.fields_of-here.file ≡ end.file = ap (λ it. it.file) (sym k.fields_of-here.is ∙ stopped left) in
+    let here : 0 < length k.frames-bodies.result.0 = grind (ap length same, map-length (λ x. x.now) k.frames-bodies.result.0) in
+    let torn_tail : 0 < length k.in-Some-suffix.field-0.now =
+      omega (ap length rest, length-take_of_le n (frame body) (omega less), some_cut) in
+    elim k.if-is_empty.branch [
+      | inl way ↦ absurd (grind (way.if-is_empty.is, k.is_empty.ensures.value, here))
+      | inr way ↦ elim way.if-is_empty-else-is_empty.branch [
+          | inl last ↦ absurd (grind (last.if-is_empty-else-is_empty.is, way.is_empty-else-is_empty.ensures.value, torn_tail))
+          | inr last ↦ grind (way.value-is, last.value-is, file)
+        ]
+    ]

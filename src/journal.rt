@@ -2,10 +2,12 @@
 
 mod changes;
 
+use std::marker::Model;
 use std::vec::Vec;
 
 use crate::Pack;
 
+ghost { from Rattle.core.specs.Numbers.Bits use little_endian };
 ghost { from std.List use List, map };
 
 fn frame(body: &[u8]) -> Vec<u8>
@@ -82,6 +84,11 @@ pub struct Journal {
     chain: u64,
 }
 
+impl Model for Journal {
+    ghost Value = { specs.journal.State };
+    ghost Journal = { λ file bytes chain. record { file = file; bytes = bytes; chain = chain } };
+}
+
 /// Why the bytes were not read to their end. Both hold the last file that could be read.
 #[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -93,16 +100,38 @@ pub enum Error {
 
 impl Journal {
     /// The bytes of a new journal that holds this file. They replace the old file or journal as a whole.
-    pub fn start(file: Vec<u8>) -> (Vec<u8>, Self) {
-        Self::empty().append(file)
+    pub fn start(file: Vec<u8>) -> (Vec<u8>, Self)
+        ensures file { result.1.file ≡ file }
+        ensures written { length result.0 < 2 ^ 64 → specs.journal.Written result.0 result.1 }
+    {
+        Self::empty().follow(file)
     }
 
-    fn empty() -> Self {
+    fn empty() -> Self
+        ensures { result ≡ specs.journal.empty }
+    {
         Self { file: Vec::new(), bytes: 0, chain: 0 }
     }
 
     /// The bytes to append for this file. If writing or syncing them fails, start again from what is on the disk.
-    pub fn append(self, file: Vec<u8>) -> (Vec<u8>, Self) {
+    pub fn append(self, file: Vec<u8>) -> (Vec<u8>, Self)
+        ensures file { result.1.file ≡ file }
+        ensures framed { (body : List ℕ) × (result.0 ≡ specs.journal.frame body) × specs.journal.fits body }
+        ensures written {
+            (before : List ℕ) → specs.journal.Written before self → length (before ++ result.0) < 2 ^ 64 →
+            specs.journal.Written (before ++ result.0) result.1
+        }
+    {
+        self.follow(file)
+    }
+
+    fn follow(self, file: Vec<u8>) -> (Vec<u8>, Self)
+        ensures file { result.1.file ≡ file }
+        ensures step {
+            (body : List ℕ) × (result.0 ≡ specs.journal.frame body) × specs.journal.fits body
+                × (self.bytes + length result.0 < 2 ^ 64 → specs.journal.Step self body result.1)
+        }
+    {
         let mut body = Vec::new();
         body.push(10);
         self.bytes.pack(&mut body);
@@ -115,7 +144,14 @@ impl Journal {
     }
 
     /// The file that was saved last, for `Document::open`.
-    pub fn latest(raw: &[u8]) -> Result<Vec<u8>, Error> {
+    pub fn latest(raw: &[u8]) -> Result<Vec<u8>, Error>
+        ensures whole { (end : specs.journal.State) → specs.journal.Written raw.now end → result ≡ Ok end.file }
+        ensures cut {
+            (before : List ℕ) (end : specs.journal.State) (body : List ℕ) (n : ℕ) →
+            specs.journal.Written before end → specs.journal.fits body → 0 < n → n < length (specs.journal.frame body) →
+            raw.now ≡ before ++ take n (specs.journal.frame body) → result ≡ Err (types.Cut end.file)
+        }
+    {
         let (bodies, suffix) = frames(raw);
         let mut here = Self::empty();
         for body in bodies.iter() {
@@ -124,32 +160,51 @@ impl Journal {
                 None => return Err(Error::Damaged(here.file)),
             }
         }
-        match suffix {
-            Some(rest) if rest.is_empty() && !bodies.is_empty() => Ok(here.file),
-            Some(_) if !bodies.is_empty() => Err(Error::Cut(here.file)),
-            _ => Err(Error::Damaged(here.file)),
+        let Some(rest) = suffix else { return Err(Error::Damaged(here.file)) };
+        if bodies.is_empty() {
+            Err(Error::Damaged(here.file))
+        } else if rest.is_empty() {
+            Ok(here.file)
+        } else {
+            Err(Error::Cut(here.file))
         }
     }
 
-    fn apply(&self, body: &[u8]) -> Option<Self> {
-        let (data, end) = body.split_at_checked(body.len().checked_sub(8)?)?;
-        let (chain, _) = u64::unpack(end)?;
-        if checksum(self.chain, data) != chain {
-            return None;
-        }
-        let (tag, rest) = data.split_first()?;
-        let (offset, commands) = u64::unpack(rest)?;
-        if *tag != 10 || offset != self.bytes {
+    fn apply(&self, body: &[u8]) -> Option<Self>
+        ensures { (after : specs.journal.State) → specs.journal.Step self.now body.now after → result ≡ Some after }
+    {
+        let (data, offset, changes, chain) = parts(body)?;
+        if offset != self.bytes || checksum(self.chain, data) != chain {
             return None;
         }
         let bytes = offset.checked_add(16)?.checked_add(body.len() as u64)?;
-        let file = changes::apply(&self.file, commands)?;
+        let file = changes::apply(&self.file, changes)?;
         Some(Self { file, bytes, chain })
     }
 }
 
+/// What the checksum of a frame covers, and then the offset and the changes in it, and the checksum.
+fn parts(body: &[u8]) -> Option<(&[u8], u64, &[u8], u64)>
+    ensures {
+        (offset chain : ℕ) (changes : List ℕ) → offset < 2 ^ 64 → chain < 2 ^ 64 →
+        body.now ≡ specs.journal.content offset changes ++ little_endian 8 chain →
+        elim result [
+            | Some it ↦ (it.0.now ≡ specs.journal.content offset changes) × (it.1 ≡ offset) × (it.2.now ≡ changes) × (it.3 ≡ chain)
+            | None ↦ ⊥
+        ]
+    }
+{
+    let (data, end) = body.split_at_checked(body.len().checked_sub(8)?)?;
+    let (chain, _) = u64::unpack(end)?;
+    let (tag, rest) = data.split_first()?;
+    let (offset, changes) = u64::unpack(rest)?;
+    if *tag == 10 { Some((data, offset, changes, chain)) } else { None }
+}
+
 /// FNV-1a with the preceding checksum as seed. Detects accidental errors, no authentication.
-fn checksum(mut value: u64, bytes: &[u8]) -> u64 {
+fn checksum(mut value: u64, bytes: &[u8]) -> u64
+    ensures { result ≡ specs.journal.checksum value bytes.now }
+{
     for byte in bytes.iter() {
         value = (value ^ *byte as u64).wrapping_mul(1099511628211);
     }

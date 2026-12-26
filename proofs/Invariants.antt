@@ -1,9 +1,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Traits.Iterator.Counted use IsExact
 from Rattle.rejoin.crate.given use
-    journal-frames-given,
+    journal-changes-apply-given, journal-changes-same-given, journal-changes-write-given, journal-checksum-given, journal-impl-Journal-latest-given, journal-frames-given,
     counts-merge_counts-given, counts-total-given, lww_map-impl-LwwMap-K-V-changed_by-given,
     lww_map-impl-LwwMap-K-V-newest_time-given, lww_map-impl-Merge-for-LwwMap-K-V-merge-given, or_set-are_covered-given,
     or_set-entries_of-given, or_set-impl-OrSet-T-values-given, or_set-insert_unseen-given,
@@ -18,7 +18,7 @@ from Rattle.rejoin.crate.given use
     list-keep_greatest-given
 from Rattle.rejoin.crate.proofs.Placed use plain
 from Rattle.rejoin.crate.proofs.Sets use run_of, unkeyed
-from Rattle.rejoin.specs.Journal use Progress
+from Rattle.rejoin.specs.Journal use Going, Patch, Progress, State, Steps, checksum, empty as unwritten
 from Rattle.rejoin.specs.Counts use joined, total, valid
 use Rattle.rejoin.specs.Greatest as greatest
 from Rattle.rejoin.specs.Lemmas.List use shifted
@@ -39,7 +39,7 @@ from Rattle.std.contracts use
     collections-btree_set-BTreeSet-kept_invariants-Hidden,
     collections-btree_set-BTreeSet-read-Hidden
 from Rattle.std.specs.Collections.BTree use Ascends, Each, keys, seen
-from native.List use drop, length
+from native.List use drop, length, take
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use ◌↔◌, ◌⊎◌
 from std.Option use none, some
@@ -386,4 +386,37 @@ abbrev pub journal-frames {𝓁} : journal-frames-given {𝓁, _}
 journal-frames = record {
   loop-rest = λ now. Progress now.raw.now (map (λ x. x.now) now.taken) now.rest.now;
   loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub journal-checksum {𝓁} : journal-checksum-given {𝓁, _}
+journal-checksum = record {
+  loop-byte = λ now. checksum now.value now.byte-iterator ≡ checksum now.args.value now.bytes.now;
+}
+
+-- Whatever the commands from the start put out is what they have put out until now, and what the rest of them does.
+abbrev pub journal-changes-apply {𝓁} : journal-changes-apply-given {𝓁, _}
+journal-changes-apply = record {
+  loop-rest = λ now. (new : List ℕ) → Patch now.old.now 0 now.raw.now new →
+      (more : List ℕ) × (new ≡ now.out ++ more) × Patch now.old.now now.from now.rest.now more;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub journal-changes-same {𝓁} : journal-changes-same-given {𝓁, _}
+journal-changes-same = record {
+  loop-i = λ now. (now.i ≤ length now.old.now) × (now.i ≤ length now.new.now) × (take now.i now.old.now ≡ take now.i now.new.now);
+  loop-i-measure = λ now. length now.new - now.i;
+}
+
+abbrev pub journal-changes-write {𝓁} : journal-changes-write-given {𝓁, _}
+journal-changes-write = record {
+  loop-i = λ now. (now.start ≤ now.i) × (now.i ≤ length now.new.now) × (now.copied ≤ length now.old.now)
+      × ((changes : List ℕ) × (now.out.old ≡ now.args.out.old ++ changes)
+        × Going now.old.now now.copied changes (take now.start now.new.now));
+  loop-i-measure = λ now. length now.new - now.i;
+}
+
+abbrev pub journal-impl-Journal-latest {𝓁} : journal-impl-Journal-latest-given {𝓁, _}
+journal-impl-Journal-latest = record {
+  loop-body = λ now. (end : State) → Steps unwritten (map (λ x. x.now) now.bodies) end →
+      Steps now.here (map (λ x. x.now) now.body-iterator) end;
 }

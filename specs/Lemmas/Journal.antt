@@ -1,9 +1,13 @@
 -- The loop never needs to guess the location of a boundary.
-from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.rejoin.specs.Journal use
-    Bytes, Finished, Progress, Stream, fits, frame, header, short, tiny, whole
-from native.List use length
+    Bytes, Finished, Going, IsRun, Patch, Progress, State, Step, Steps, Stream, onward, still, copy, copy_bytes, done, fits, frame, header, literal,
+    literal_bytes, short, tiny, whole
+from Rattle.rejoin.specs.Stored use all_bytes
+from Rattle.std.specs.Collections.BTree use Each
+from native.List use length-append, drop, drop_left, length, take, take-add, take_left
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev Blocked : Bytes → Type 0
@@ -15,9 +19,9 @@ end (tiny _ _) _ = (refl, refl)
 end (short _ _ _ _) _ = (refl, refl)
 end (whole body {rest} ok _) no_body = absurd (no_body body rest ok refl)
 
-pub done : {raw rest : Bytes} {taken : List Bytes} → Progress raw taken rest → Blocked rest →
+pub finished : {raw rest : Bytes} {taken : List Bytes} → Progress raw taken rest → Blocked rest →
     Finished raw taken rest
-done {taken = taken} progress stopped past tail stream =
+finished {taken = taken} progress stopped past tail stream =
     let (more, left, is) = progress past tail stream in
     let (empty, exact) = end left stopped in
     (sym (is ∙ ap (λ xs. taken ++ xs) empty ∙ append-nil taken), exact)
@@ -42,3 +46,112 @@ advance {body = body} {taken = taken} progress reads added past tail stream =
     let (ys, next, step) = ahead current reads in
     (ys, next, is ∙ ap (λ xs. taken ++ xs) step ∙ sym (append_assoc taken [ body ] ys)
       ∙ ap (λ xs. xs ++ ys) (sym added))
+
+-- What a reader finds at the start of a change that has a command left.
+abbrev pub Literal : Bytes → ℕ → ℕ → ℕ → Bytes → Bytes → Type 0
+Literal old from at count rest new =
+    (at ≡ 2 ^ 64 - 1) × ((xs raw more : Bytes) × (rest ≡ xs ++ raw) × (length xs ≡ count) × (new ≡ xs ++ more) × Patch old from raw more)
+
+abbrev pub Copy : Bytes → ℕ → ℕ → ℕ → Bytes → Bytes → Type 0
+Copy old from at count rest new =
+    (from ≤ at) × (at + count ≤ length old) × (at + count < 2 ^ 64 - 1)
+      × ((more : Bytes) × (new ≡ take count (drop at old) ++ more) × Patch old (at + count) rest more)
+
+abbrev pub Command : Bytes → ℕ → Bytes → Bytes → Type 0
+Command old from raw new =
+    (at count : ℕ) × (rest : Bytes) × (at < 2 ^ 64) × (count < 2 ^ 64) × (0 < count) × (raw ≡ copy_bytes at count ++ rest)
+      × (Literal old from at count rest new ⊎ Copy old from at count rest new)
+
+pub command : {old raw new : Bytes} {from : ℕ} → Patch old from raw new → 0 < length raw → Command old from raw new
+command (done _) some = absurd (omega some)
+command (literal from xs {raw} {new} some fit rest) _ =
+    (2 ^ 64 - 1, length xs, xs ++ raw, omega, fit, some,
+     append_assoc (copy_bytes (2 ^ 64 - 1) (length xs)) xs raw,
+     inl (refl, (xs, raw, new, refl, refl, refl, rest)))
+command (copy from at count {raw} {new} after some within fit rest) _ =
+    (at, count, raw, omega fit, omega fit, some, refl, inr (after, within, fit, (new, refl, rest)))
+
+-- The front is as long as the reader takes it to be, so it is what the writer put there.
+pub front : (n : ℕ) (xs rest : Bytes) → length xs ≡ n → (take n (xs ++ rest) ≡ xs) × (drop n (xs ++ rest) ≡ rest)
+front n xs rest size =
+    ((λ i. take (sym size i) (xs ++ rest)) ∙ take_left xs rest, (λ i. drop (sym size i) (xs ++ rest)) ∙ drop_left xs rest)
+
+-- The writer.
+pub started : (old : Bytes) → Going old 0 [] []
+started old raw new rest = rest
+
+pub spelled : {old changes put : Bytes} {from : ℕ} → Going old from changes put → (xs : Bytes) → 0 < length xs
+    → length xs < 2 ^ 64 → Going old from (changes ++ literal_bytes xs) (put ++ xs)
+spelled {old = old} {changes = changes} {put = put} {from = from} going xs some fit raw new rest =
+    subst (λ it. Patch old 0 it ((put ++ xs) ++ new)) (sym (append_assoc changes (literal_bytes xs) raw))
+      (subst (λ it. Patch old 0 (changes ++ (literal_bytes xs ++ raw)) it) (sym (append_assoc put xs new))
+        (going (literal_bytes xs ++ raw) (xs ++ new) (literal from xs some fit rest)))
+
+pub copied : {old changes put : Bytes} {from : ℕ} → Going old from changes put → (at count : ℕ) → from ≤ at → 0 < count
+    → at + count ≤ length old → at + count < 2 ^ 64 - 1
+    → Going old (at + count) (changes ++ copy_bytes at count) (put ++ take count (drop at old))
+copied {old = old} {changes = changes} {put = put} {from = from} going at count after some within fit raw new rest =
+    let piece = take count (drop at old) in
+    subst (λ it. Patch old 0 it ((put ++ piece) ++ new)) (sym (append_assoc changes (copy_bytes at count) raw))
+      (subst (λ it. Patch old 0 (changes ++ (copy_bytes at count ++ raw)) it) (sym (append_assoc put piece new))
+        (going (copy_bytes at count ++ raw) (piece ++ new) (copy from at count after some within fit rest)))
+
+nil_of_length : (xs : Bytes) → length xs ≡ 0 → xs ≡ []
+nil_of_length [] _ = refl
+nil_of_length (_ ∷ _) zero = absurd (omega zero)
+
+-- The bytes since the last copy are spelled out, if there are any.
+pub spelled_out : {old base changes out after gap : Bytes} {from : ℕ} (start i : ℕ) (new : Bytes)
+    → Going old from changes (take start new) → start ≤ i → i ≤ length new → gap ≡ take (i - start) (drop start new)
+    → length gap < 2 ^ 64 → out ≡ base ++ changes → (length gap ≡ 0 → after ≡ out)
+    → (0 < length gap → after ≡ out ++ literal_bytes gap)
+    → (all : Bytes) × (after ≡ base ++ all) × Going old from all (take i new)
+spelled_out {old} {base} {changes} {out} {after} {gap} {from} start i new going order within is fit so_far empty full =
+    let joined : take start new ++ gap ≡ take i new =
+      ap (λ it. take start new ++ it) is ∙ sym (take-add start (i - start) new) ∙ ap (λ n. take n new) (omega (order)) in
+    let cases : (length gap ≡ 0) ⊎ (0 < length gap) = omega in
+    elim cases [
+      | inl zero ↦
+          let nothing : gap ≡ [] = nil_of_length gap zero in
+          (changes, empty zero ∙ so_far,
+           subst (Going old from changes)
+             (sym (append-nil (take start new)) ∙ ap (λ it. take start new ++ it) (sym nothing) ∙ joined) going)
+      | inr here ↦
+          (changes ++ literal_bytes gap,
+           full here ∙ ap (λ it. it ++ literal_bytes gap) so_far ∙ append_assoc base changes (literal_bytes gap),
+           subst (Going old from (changes ++ literal_bytes gap)) joined (spelled going gap here fit))
+    ]
+
+header-length : (n : ℕ) → length (header n) ≡ 16
+header-length _ = refl
+
+-- A run of frames, each made from where the one before it ended.
+pub all_fit : {start end : State} {bodies : List Bytes} → Steps start bodies end → Each fits bodies
+all_fit (still _) = tt
+all_fit (onward _ fit _ rest) = (fit, all_fit rest)
+
+pub all_length : {start end : State} {bodies : List Bytes} → Steps start bodies end
+    → end.bytes ≡ start.bytes + length (all_bytes frame bodies)
+all_length (still _) = omega
+all_length (onward {before} {between} {after} body {bodies} _ step rest) =
+    let (_, _, _, _, grown, _, _, _) = step in
+    grind (all_length rest, grown, length-append (frame body) (all_bytes frame bodies), length-append (header (length body)) body,
+      header-length (length body))
+
+pub snoc : {start end after : State} {bodies : List Bytes} {body : Bytes} → Steps start bodies end → fits body
+    → Step end body after → Steps start (bodies ++ [ body ]) after
+snoc (still _) fit step = onward _ fit step (still _)
+snoc (onward first ok made rest) fit step = onward first ok made (snoc rest fit step)
+
+pub all_bytes-snoc : (bodies : List Bytes) (body : Bytes)
+    → all_bytes frame (bodies ++ [ body ]) ≡ all_bytes frame bodies ++ frame body
+all_bytes-snoc [] body = append-nil (frame body)
+all_bytes-snoc (first ∷ rest) body =
+    ap (λ it. frame first ++ it) (all_bytes-snoc rest body) ∙ sym (append_assoc (frame first) (all_bytes frame rest) (frame body))
+
+pub stopped : {start end : State} → Steps start [] end → start ≡ end
+stopped (still _) = refl
+
+pub stepped : {start end : State} {body : Bytes} {bodies : List Bytes} → Steps start (body ∷ bodies) end
+    → (between : State) × Step start body between × Steps between bodies end
+stepped (onward {between = between} _ _ step rest) = (between, step, rest)
