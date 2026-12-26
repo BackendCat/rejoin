@@ -172,3 +172,22 @@ fn synced() {
     durable(&folder, 5000, 20);
     durable(&folder, 100000, 5);
 }
+
+/// The value table and the seat table can move by different amounts in one Save.
+#[test]
+#[unconfined]
+fn insertions() {
+    for count in [100u64, 5000, 100000] {
+        let label = Scope { document: 7, generation: 1, schema: 1 };
+        let notes = (LwwMap::<u64, String>::new(), (sample(count), OrSet::<String>::new()));
+        let (file, pending) = Document::adopt(label, 2, notes);
+        let (_, base) = Journal::start(file);
+        let start = Instant::now();
+        let draft = pending.saved().draft().right().left().insert(count as usize / 2, format!("line 0000001")).unwrap();
+        let (changed, _) = draft.up().up().finish();
+        let size = changed.len();
+        let (packet, _) = base.append(changed);
+        let nanos = start.elapsed().as_nanos();
+        println!("insert {count} {size} {} {nanos}", packet.len());
+    }
+}
