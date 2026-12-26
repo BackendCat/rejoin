@@ -1,0 +1,9 @@
+Merge the title and ignore the rest.
+Refused: pair-impl-Merge-for-A-B-merge
+
+--- a/src/pair.rt
++++ b/src/pair.rt
+@@ -13,3 +13,2 @@
+         self.0.merge(&other.0);
+-        self.1.merge(&other.1);
+     }

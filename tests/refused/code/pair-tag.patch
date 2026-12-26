@@ -1,0 +1,10 @@
+Accept a document packet in place of the pair tag.
+Refused: pair-impl-Stored-for-A-B-from_bytes
+
+--- a/src/pair.rt
++++ b/src/pair.rt
+@@ -33,3 +33,3 @@
+         let (tag, rest) = from.split_first()?;
+-        if *tag != 9 {
++        if *tag != 9 && *tag != 8 {
+             return None;

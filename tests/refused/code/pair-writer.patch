@@ -1,0 +1,10 @@
+Change writers on the way down to the title.
+Refused: document-draft-impl-Draft-A-B-P-left` has goals
+
+--- a/src/document/draft.rt
++++ b/src/document/draft.rt
+@@ -48,3 +48,3 @@
+         let (a, b) = self.site.state;
+-        Draft { site: Replica::claim(self.site.id, a), parent: Left(b, self.parent) }
++        Draft { site: Replica::claim(0, a), parent: Left(b, self.parent) }
+     }

@@ -1,0 +1,10 @@
+Omit one byte from the declared left size.
+Refused: pair-impl-Stored-for-A-B-to_bytes
+
+--- a/src/pair.rt
++++ b/src/pair.rt
+@@ -25,3 +25,3 @@
+         out.push(9);
+-        (left.len() as u64).pack(&mut out);
++        (left.len().saturating_sub(1) as u64).pack(&mut out);
+         out.extend_from_copies(&left);

@@ -1,0 +1,10 @@
+Treat a complete body at the end as short.
+Refused: journal-read` has goals
+
+--- a/src/journal.rt
++++ b/src/journal.rt
+@@ -49,3 +49,3 @@
+     }
+-    if rest.len() < size as usize {
++    if rest.len() <= size as usize {
+         return Some(None);
