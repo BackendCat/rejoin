@@ -70,6 +70,15 @@ fn agreement_does_not_retire_old_messages() {
     let b = saved(b.receive(&delete));
     assert!(a.view() == b.view() && a.view().len() == 0);
 
+    // Even the same item number in a new generation is safe.
+    let rebuilt = page(NEXT, 7, "b");
+    assert!(rebuilt.view().id_at(0) == Some(id));
+    assert!(values(refused(rebuilt, &delete).view()) == "b");
+    assert!(refused(page(NEXT, 11, ""), &insert).view().len() == 0);
+    let kept = saved(a.edit(ListEdit::Insert(0, 'b')));
+    let kept = saved(saved(kept.receive(&delete)).receive(&insert));
+    assert!(values(kept.view()) == "b");
+
     let mut next = page(NEXT, 9, "b");
     for old in [delete, insert, b.packet()] {
         next = refused(next, &old);
@@ -103,6 +112,9 @@ fn save_even_an_invisible_receive() {
     drop(pending);
     let restored = Map::open(NOTES, 3, &disk, Recovery::Latest).unwrap().1.saved();
     assert!(saved(restored.receive(&late)).view().get(&1).is_none());
+    // Passing off the backup as current can still resurrect the key.
+    let stale = Map::open(NOTES, 5, &backup, Recovery::Latest).unwrap().1.saved();
+    assert!(saved(stale.receive(&late)).view().get(&1) == Some(&8));
     let repair = Map::open(NOTES, 4, &backup, Recovery::Covering(&a.packet())).unwrap().1.saved();
     assert!(saved(repair.receive(&late)).view().get(&1).is_none());
 }
@@ -176,6 +188,8 @@ fn even_an_empty_page_can_exceed_the_repair_budget() {
         a = saved(a.edit(ListEdit::Insert(0, 'a')));
         a = saved(a.edit(ListEdit::Remove(0)));
         assert!(a.view().len() == 0 && (a.packet().len() <= limit) == (i == 0));
+        let b = saved(page(NOTES, 2 + i, "").receive(&a.packet()));
+        assert!(b.view() == a.view());
     }
 }
 
