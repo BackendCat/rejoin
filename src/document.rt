@@ -1,0 +1,86 @@
+//! Whole checkpoints and packets for one document.
+
+use std::marker::Model;
+use std::vec::Vec;
+
+use crate::{Pack, Stored};
+
+ghost { from std.List use List };
+
+/// Agree on these numbers independently of the incoming bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scope {
+    pub document: u64,
+    pub generation: u64,
+    pub schema: u64,
+}
+
+impl Model for Scope {
+    ghost Value = { specs.document.Scope };
+    ghost Scope = { λ document generation schema. record { document = document; generation = generation; schema = schema } };
+}
+
+fn frame<S: Stored>(kind: u8, scope: Scope, writer: u64, state: &S) -> Vec<u8>
+    ensures header { specs.document.fits scope writer }
+    ensures fitting { S-Stored.fits state.now }
+    ensures exact { result ≡ specs.document.frame kind scope writer (S-Stored.bytes state.now) }
+{
+    let mut out = Vec::new();
+    out.push(kind);
+    ((scope.document, scope.generation), (scope.schema, writer)).pack(&mut out);
+    out.extend_from_copies(&state.to_bytes());
+    out
+}
+
+type Header = ((u64, u64), (u64, u64));
+
+fn body(kind: u8, scope: Scope, from: &[u8]) -> Option<(u64, &[u8])>
+    ensures accepts {
+        elim result [
+            | Some it ↦ specs.document.fits scope it.0 × (from.now ≡ specs.document.frame kind scope it.0 it.1.now)
+            | None ↦ ⊤
+        ]
+    }
+    ensures back {
+        (writer : ℕ) (rest : List ℕ) → specs.document.fits scope writer →
+        from.now ≡ specs.document.frame kind scope writer rest →
+        elim result [ Some it ↦ (it.0 ≡ writer) × (it.1.now ≡ rest) | None ↦ ⊥ ]
+    }
+    ensures foreign {
+        (tag : ℕ) (other : specs.document.Scope) (writer : ℕ) (rest : List ℕ) →
+        specs.document.fits other writer → from.now ≡ specs.document.frame tag other writer rest →
+        elim result [ Some _ ↦ (kind ≡ tag) × (scope ≡ other) | None ↦ ⊤ ]
+    }
+{
+    let (tag, rest) = from.split_first()?;
+    if *tag != kind {
+        return None;
+    }
+    let (((document, generation), (schema, writer)), state) = Header::unpack(rest)?;
+    if document != scope.document || generation != scope.generation || schema != scope.schema {
+        return None;
+    }
+    Some((writer, state))
+}
+
+fn read<S: Stored>(kind: u8, scope: Scope, from: &[u8]) -> Option<(u64, S)>
+    ensures accepts {
+        elim result [
+            | Some it ↦ S-Merge.valid it.1 × specs.document.fits scope it.0 × S-Stored.fits it.1
+                × (from.now ≡ specs.document.frame kind scope it.0 (S-Stored.bytes it.1))
+            | None ↦ ⊤
+        ]
+    }
+    ensures back {
+        (writer : ℕ) (state : S) → specs.document.fits scope writer → S-Stored.fits state →
+        from.now ≡ specs.document.frame kind scope writer (S-Stored.bytes state) → result ≡ Some (writer, state)
+    }
+    ensures foreign {
+        (tag : ℕ) (other : specs.document.Scope) (writer : ℕ) (rest : List ℕ) →
+        specs.document.fits other writer → from.now ≡ specs.document.frame tag other writer rest →
+        elim result [ Some _ ↦ (kind ≡ tag) × (scope ≡ other) | None ↦ ⊤ ]
+    }
+{
+    let (writer, state) = body(kind, scope, from)?;
+    Some((writer, S::from_bytes(state)?))
+}

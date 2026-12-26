@@ -1,0 +1,16 @@
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use ThisTarget
+mod Document ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.rejoin.crate.needs use document-body-returns-in_err-document-clause-back-goal
+from Rattle.rejoin.crate.proofs.Stored use Gives
+from std.Path use subst
+
+pub document-body-returns-in_err-document-clause-back {𝓁} :
+    document-body-returns-in_err-document-clause-back-goal {𝓁}
+document-body-returns-in_err-document-clause-back known writer rest fits is =
+    let s = known.args.scope in
+    let header : (ℕ × ℕ) × (ℕ × ℕ) = ((s.document, s.generation), (s.schema, writer)) in
+    subst (Gives header rest) known.in_err-document.is
+      (known.unpack-document.ensures.back header rest fits
+        (grind (auto, known.split_first-tag.ensures.value, known.in_ok-tag.is)))

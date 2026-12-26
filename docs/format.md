@@ -136,3 +136,24 @@ A `List<char>` in which site 2 put in `'m'` and `'n'`, and site 1 moved `'m'` be
     0x02, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, // the item of site 2 with the count 2
     0x00, // it has none, since it is removed
 ```
+
+## Document
+
+| First byte | Use | Rest |
+|---|---|---|
+| 7 | local checkpoint | document, generation, schema, writer, whole state |
+| 8 | packet | document, generation, schema, writer, whole state |
+
+The four numbers are u64s, lowest byte first. The state starts at byte
+33 counting from zero. It includes its own format number as above.
+There is no change to the bytes that Stored writes and reads.
+
+Agree on the three scope numbers before opening a file or receiving a
+packet. Give a new schema number to a different choice of types, order
+or time unit, even when the bytes look alike. The writer identifies the
+last session at the sending site. It says nothing about which earlier
+edits the state includes. Reuse of an old writer anywhere can lose work.
+
+A packet cannot stand in for a local file. Use an authenticated channel
+and protect files from replacement. Changing one byte can give another
+legal message, including one with a different scope.

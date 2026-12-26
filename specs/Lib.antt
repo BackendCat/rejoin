@@ -3,6 +3,7 @@ pub mod Semilattice
 pub mod History
 pub mod Sessions
 pub mod Replica
+pub mod Document
 pub mod Counts
 pub mod PnCounter
 pub mod Register
@@ -16,6 +17,7 @@ pub mod Stored
 pub mod Examples
 pub mod Lemmas
 pub use Rattle.rejoin.specs.Counts as counts
+pub use Rattle.rejoin.specs.Document as document
 pub use Rattle.rejoin.specs.Greatest as greatest
 pub use Rattle.rejoin.specs.List as list
 pub from Rattle.rejoin.specs.List use EditError-fields as list-EditError-fields, Slot-fields as list-Slot-fields

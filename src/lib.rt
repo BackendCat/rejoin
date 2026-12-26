@@ -5,6 +5,7 @@
 
 mod counter;
 mod counts;
+mod document;
 mod list;
 mod lww_map;
 mod merge;

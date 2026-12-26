@@ -1,0 +1,32 @@
+-- Outside the unchanged Stored bytes. The tag selects file or packet.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.rejoin.specs.Replica use Replica
+from std.List use List, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+pub record Scope : Type 0 where
+  pub document : ℕ
+  pub generation : ℕ
+  pub schema : ℕ
+
+pub record Document (S : Type 0) : Type 0 where
+  pub scope : Scope
+  pub site : Replica S
+
+abbrev pub fits : Scope → ℕ → Type 0
+fits s writer = ((s.document < 2 ^ 64) × (s.generation < 2 ^ 64))
+    × ((s.schema < 2 ^ 64) × (writer < 2 ^ 64))
+
+abbrev pub frame : ℕ → Scope → ℕ → List ℕ → List ℕ
+frame kind s writer state = kind ∷
+    (((little_endian 8 s.document ++ little_endian 8 s.generation)
+    ++ (little_endian 8 s.schema ++ little_endian 8 writer)) ++ state)
+
+mod _ {S : Type 0} (fits-state : S → Type 0) (bytes : S → List ℕ) where
+  abbrev pub Output : ℕ → Document S → List ℕ → Type 0
+  Output kind d out = fits d.scope d.site.id × fits-state d.site.state
+      × (out ≡ frame kind d.scope d.site.id (bytes d.site.state))
+
+  abbrev pub Staged : List ℕ × Document S → Type 0
+  Staged pair = Output 7 pair.1 pair.0
