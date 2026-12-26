@@ -5,7 +5,7 @@
 Repair stops if the note is missing. Use `receive FILE` to start from a packet.
 It also refuses extra arguments. A short tail warning describes the bytes seen.
 The notes example requests mode `0600` for new notes, recovery copies and new packets. An existing packet keeps its mode.
-Send refuses the current note, lock and recovery copy as destinations, including links to them. Use a separate packet file.
+Send refuses the current note, lock, staging file and recovery copy as destinations. It refuses dangling links. Use a separate packet file.
 Set `umask 077` before returning to 0.5.1 or earlier. Even showing a note replaces the file.
 New proofs account for all accepted journal bytes and the prior file at a bad offset or checksum in a correctly framed stream.
 

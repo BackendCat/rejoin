@@ -32,6 +32,18 @@ with tempfile.TemporaryDirectory() as folder:
     stale.chmod(0o644)
     assert b"first" in run("show")
     assert note.stat().st_mode & 0o077 == 0
+    sub = root / "other"
+    sub.mkdir()
+    for reserved in (stale, copy):
+        run("send", reserved, ok=False)
+        run("send", sub / ".." / reserved.name, ok=False)
+        link = sub / "packet"
+        link.symlink_to(reserved)
+        run("send", link, ok=False)
+        link.unlink()
+        assert not reserved.exists()
+        run("send", sub / reserved.name)
+        assert (sub / reserved.name).stat().st_size > 0
     run("send", root / "packet")
     assert (root / "packet").stat().st_mode & 0o077 == 0
     packet = root / "packet"

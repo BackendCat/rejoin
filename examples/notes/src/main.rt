@@ -203,8 +203,20 @@ fn run(args: &[String]) -> Result<(), Trouble> {
         ("show", None, _, _) => device.print(),
         ("add", Some(title), Some(line), Some(tag)) => device.add(title, line, tag)?.print(),
         ("send", Some(packet), None, _) => {
+            // These names belong to the store even while the files are absent.
+            let path = std::path::Path::new(packet);
+            if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+                if matches!(name.to_str(), Some("note.new") | Some("note.damaged")) {
+                    let dir = if parent.as_os_str().is_empty() { fs::metadata(".")? } else { parent.metadata()? };
+                    let store = fs::metadata(folder)?;
+                    if dir.dev() == store.dev() && dir.ino() == store.ino() {
+                        return Err(Trouble::StoreFile);
+                    }
+                }
+            }
             // Compare the open file under the store lock. Another name may reach the same file.
-            let mut out = OpenOptions::new().write(true).create(true).mode(0o600).open(packet)?;
+            // Exclusive creation also refuses a dangling link to a reserved name.
+            let mut out = OpenOptions::new().write(true).create_new(!fs::exists(packet)?).mode(0o600).open(packet)?;
             let target = out.metadata()?;
             if target.is_file() {
                 for name in ["note", "note.damaged", "lock"] {
