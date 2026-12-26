@@ -75,7 +75,7 @@ Start in an empty directory on Linux. You need an x86-64-v3 processor, Bash, Git
 
 ```sh
 curl -fL https://github.com/BackendCat/rejoin/archive/refs/tags/v1.0.0.tar.gz | tar -xz &&
-  cd rejoin-1.0.0 && mkdir -p .cache/upstream &&
+  cd ./rejoin-1.0.0 && mkdir -p .cache/upstream &&
   curl -fL https://github.com/BackendCat/rattle-prebuilt/releases/download/rattle-3237c1496/rattle-3237c1496-linux-x86_64.tar.zst |
   tar --zstd -xC .cache/upstream &&
   bazel run //examples/hello
