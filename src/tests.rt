@@ -2,6 +2,7 @@ mod bytes;
 mod document;
 mod lifetime;
 mod model;
+mod pair;
 mod states;
 mod subjects;
 mod years;

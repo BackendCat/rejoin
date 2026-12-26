@@ -1,0 +1,99 @@
+use crate::{Document, EditError, List, LwwMap, Merge, OrSet, Recovery, Refused, Save, Scope, Stored};
+
+type Notes = (LwwMap<u64, u64>, (List<u64>, OrSet<u64>));
+type Next = (Notes, OrSet<u64>);
+
+const OLD: Scope = Scope { document: 18, generation: 1, schema: 1 };
+const NEW: Scope = Scope { document: 18, generation: 1, schema: 2 };
+
+fn blank() -> Notes {
+    (LwwMap::new(), (List::new(), OrSet::new()))
+}
+
+fn add(doc: Document<Notes>, number: u64) -> Save<Notes> {
+    let title = doc.draft().left().set(number, number, 1).unwrap().up();
+    let body = title.right().left().insert(0, number).unwrap().up();
+    body.right().add(number).unwrap().up().up().finish()
+}
+
+#[test]
+fn one_file_and_one_packet_cover_the_entire_edit() {
+    let (before, start) = Document::adopt(OLD, 1, blank());
+    let (after, edit) = add(start.saved(), 41);
+    let edited = edit.saved();
+    let state = edited.view();
+    assert_eq!(state.0.get(&41), Some(&41));
+    assert_eq!(state.1.0.get(0), Some(&41));
+    assert!(state.1.1.contains(&41));
+
+    for cut in 0..after.len() {
+        assert!(Document::<Notes>::open(OLD, 2, &after[..cut], Recovery::Latest).is_err());
+    }
+    let restarted = Document::<Notes>::open(OLD, 2, &after, Recovery::Latest).unwrap().1.saved();
+    assert!(restarted.view() == state);
+    let mut other = Document::<Notes>::open(OLD, 3, &before, Recovery::Latest).unwrap().1.saved();
+    let packet = restarted.packet();
+    for cut in 0..packet.len() {
+        let Err((kept, _)) = other.receive(&packet[..cut]) else { panic!() };
+        assert!(kept.view() == &blank());
+        other = kept;
+    }
+    let Ok((_, received)) = other.receive(&packet) else { panic!() };
+    assert!(received.saved().view() == state);
+}
+
+#[test]
+fn a_refused_line_leaves_no_title_to_save() {
+    let (file, pending) = Document::adopt(OLD, 1, blank());
+    let titled = pending.saved().draft().left().set(1, 7, 1).unwrap().up();
+    let Err(why) = titled.right().left().insert(1, 5) else { panic!() };
+    assert_eq!(why, EditError::OutOfRange);
+
+    let back = Document::<Notes>::open(OLD, 2, &file, Recovery::Latest).unwrap().1.saved();
+    assert!(back.view() == &blank());
+}
+
+#[test]
+fn different_schemas_wait_and_then_keep_both_histories() {
+    let old = add(Document::adopt(OLD, 1, blank()).1.saved(), 1).1.saved();
+    let new = Document::adopt(NEW, 2, (blank(), OrSet::<u64>::new())).1.saved();
+    let starred = new.draft().right().add(12).unwrap().up().finish().1.saved();
+    let Err((old, why)) = old.receive(&starred.packet()) else { panic!() };
+    assert_eq!(why, Refused::Scope(NEW));
+    let Err((starred, why)) = starred.receive(&old.packet()) else { panic!() };
+    assert_eq!(why, Refused::Scope(OLD));
+
+    let upgraded = Document::adopt(NEW, 3, (old.view().clone(), OrSet::<u64>::new())).1.saved();
+    let Ok((_, saved)) = upgraded.receive(&starred.packet()) else { panic!() };
+    let updated: Document<Next> = saved.saved();
+    assert!(updated.view().1.contains(&12));
+    assert!(updated.view().0 == *old.view());
+    let Ok((_, synced)) = starred.receive(&updated.packet()) else { panic!() };
+    assert!(synced.saved().view() == updated.view());
+}
+
+#[test]
+fn every_nested_boundary_is_exact() {
+    let a = add(Document::adopt(OLD, 1, blank()).1.saved(), 3).1.saved();
+    let b = add(Document::adopt(OLD, 2, blank()).1.saved(), 4).1.saved();
+    let mut left = a.view().clone();
+    let mut right = b.view().clone();
+    left.merge(b.view());
+    right.merge(a.view());
+    assert!(left == right);
+    assert_eq!(left.1.0.len(), 2);
+
+    let mut raw = left.to_bytes();
+    assert_eq!(raw[0], 9);
+    assert!(Notes::from_bytes(&raw).unwrap() == left);
+    for cut in 0..raw.len() {
+        assert!(Notes::from_bytes(&raw[..cut]).is_none());
+    }
+    raw.push(0);
+    assert!(Notes::from_bytes(&raw).is_none());
+    raw.pop();
+    raw[1] += 1;
+    assert!(Notes::from_bytes(&raw).is_none());
+    raw[8] = 255;
+    assert!(Notes::from_bytes(&raw).is_none());
+}
