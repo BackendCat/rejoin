@@ -109,7 +109,7 @@ step "self-test: changed stand-ins are refused" "$(absent "$upstream")" tests/re
 step "self-test: broken specs are refused" "$antt_skip" tests/refused/specs.sh
 # The program that measures is built without proofs, and only to see that it still builds.
 step "proved build of the crate and its examples" "$proved_skip" \
-  $RATTLE_BUILD "$MODULE//:rejoin" "$MODULE//examples/agree:agree" "$MODULE//examples/element:element" "$MODULE//examples/exchange:exchange" "$MODULE//examples/hello:hello" "$MODULE//examples/restore:restore" \
+  $RATTLE_BUILD "$MODULE//:rejoin" "$MODULE//examples/agree:agree" "$MODULE//examples/element:element" "$MODULE//examples/exchange:exchange" "$MODULE//examples/hello:hello" "$MODULE//examples/notes:notes" "$MODULE//examples/restore:restore" \
   "$MODULE//examples/settings:settings" "$MODULE//examples/shopping:shopping" "$MODULE//examples/sites:sites" "$MODULE//bench/lists:lists" "$MODULE//tests/states:states"
 step "the examples print what the documents say" "$(absent "$run_command" "$compiler")" examples_print
 step "tests" "$tests_skip" $test_command "$MODULE//:test"
