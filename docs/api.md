@@ -410,7 +410,7 @@ erased.
 ### How large a list can be
 
 Measured on one core of a laptop by [`bench/lists`](../bench/lists/src/main.rt), optimized (`o3 = True`), with texts of 12 bytes and every change merged at once. A time is the mean of 20 rounds.
-The insert is one into the middle by a site that has not written before. The change is the longest that one edit gave, and the memory is that of a state that was read from its bytes:
+One initially unused writer inserts 20 times at the original middle index. The change is the longest for one edit. Memory is for a state read from bytes.
 
 | Edits | Items | `items()` | One insert | Bytes of the state | Longest change | Memory |
 |---|---|---|---|---|---|---|
