@@ -256,8 +256,8 @@ Tests also change individual bits in a middle frame, remove a frame, write zeros
 and splice frames. A checksum can miss changes. A document file or packet has
 no checksum at all.
 
-[`tests/crashes.py`](../tests/crashes.py) runs [`examples/notes`](../examples/notes/src/main.rt) on two devices with real files, and stops it at every byte of each write, also while it recovers. It ran 200 histories with
-448,000 stops before the release; no acknowledged edit was missing, and none was there by half. [Random histories](../src/tests/pair/crashes.rt) do the same in memory for two and three devices, with an upgrade in between, in each run of the tests.
+[Crash tests](../tests/crashes.py) vary file size limits on saves and sample recovery interruptions on two [notes](../examples/notes/src/main.rt) devices.
+They check acknowledged lines as a set and matching tags. Titles, order, duplicates and whole incoming packets go unchecked. [Random histories](../src/tests/pair/crashes.rt) exercise two and three devices in memory with an upgrade.
 
 ## Outside the proofs
 
