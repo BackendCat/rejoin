@@ -155,7 +155,7 @@ fn share_settings(folder: &str) -> Result<(), Trouble> {
         .receive(&phone.doc.packet())?.receive(&dark)?.receive(&dark)?;
     println!("a message that lost its last byte:");
     let Some((_, cut)) = dark.split_last() else { return Err(Trouble::Refused) };
-    let Err(doc) = laptop.doc.receive(cut) else { return Err(Trouble::Refused) };
+    let Err((doc, _)) = laptop.doc.receive(cut) else { return Err(Trouble::Refused) };
     println!("  refused {} bytes", cut.len());
     let laptop = Device { store: laptop.store, doc };
 

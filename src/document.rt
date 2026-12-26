@@ -22,6 +22,44 @@ impl Model for Scope {
     ghost Scope = { λ document generation schema. record { document = document; generation = generation; schema = schema } };
 }
 
+/// Why the bytes were not taken. Nothing changed. Each reason asks for something else, so tell them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// Not a file, where a file is due, or not a packet, where a packet is due. A bare state from `to_bytes` is neither:
+    /// see `Document::adopt`.
+    Kind,
+    /// Whole bytes of another document, generation or schema, with the scope that they name. A higher generation or
+    /// schema tells that the others went on. The bytes are fine: don't replace them.
+    Scope(Scope),
+    /// The label is cut, or what follows it is no state of this type.
+    Damaged,
+}
+
+impl Model for Refused {
+    ghost Value = { specs.document.Refused };
+    ghost Kind = { specs.document.Kind };
+    ghost Scope = { λ scope. specs.document.Elsewhere scope };
+    ghost Damaged = { specs.document.Damaged };
+}
+
+/// Why `Document::open` gave no document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenError {
+    /// The file was not taken.
+    File(Refused),
+    /// The id is that of the last writer of the file. Draw another one.
+    UsedWriter,
+    /// The file is good, and the packet that should repair it was not taken.
+    Repair(Refused),
+}
+
+impl Model for OpenError {
+    ghost Value = { specs.document.OpenError };
+    ghost File = { λ why. specs.document.File why };
+    ghost UsedWriter = { specs.document.UsedWriter };
+    ghost Repair = { λ why. specs.document.Repair why };
+}
+
 fn frame<S: Stored>(kind: u8, scope: Scope, writer: u64, state: &S) -> Vec<u8>
     ensures header { specs.document.fits scope writer }
     ensures fitting { S-Stored.fits state.now }
@@ -36,55 +74,64 @@ fn frame<S: Stored>(kind: u8, scope: Scope, writer: u64, state: &S) -> Vec<u8>
 
 type Header = ((u64, u64), (u64, u64));
 
-fn body(kind: u8, scope: Scope, from: &[u8]) -> Option<(u64, &[u8])>
+fn body(kind: u8, scope: Scope, from: &[u8]) -> Result<(u64, &[u8]), Refused>
     ensures accepts {
         elim result [
-            | Some it ↦ specs.document.fits scope it.0 × (from.now ≡ specs.document.frame kind scope it.0 it.1.now)
-            | None ↦ ⊤
+            | Ok it ↦ specs.document.fits scope it.0 × (from.now ≡ specs.document.frame kind scope it.0 it.1.now)
+            | Err why ↦ specs.document.Why kind scope from.now why
         ]
     }
     ensures back {
         (writer : ℕ) (rest : List ℕ) → specs.document.fits scope writer →
         from.now ≡ specs.document.frame kind scope writer rest →
-        elim result [ Some it ↦ (it.0 ≡ writer) × (it.1.now ≡ rest) | None ↦ ⊥ ]
+        elim result [ Ok it ↦ (it.0 ≡ writer) × (it.1.now ≡ rest) | Err _ ↦ ⊥ ]
     }
     ensures foreign {
         (tag : ℕ) (other : specs.document.Scope) (writer : ℕ) (rest : List ℕ) →
         specs.document.fits other writer → from.now ≡ specs.document.frame tag other writer rest →
-        elim result [ Some _ ↦ (kind ≡ tag) × (scope ≡ other) | None ↦ ⊤ ]
+        elim result [ Ok _ ↦ (kind ≡ tag) × (scope ≡ other) | Err _ ↦ ⊤ ]
     }
 {
-    let (tag, rest) = from.split_first()?;
+    let Some((tag, rest)) = from.split_first() else { return Err(Refused::Kind) };
     if *tag != kind {
-        return None;
+        return Err(Refused::Kind);
     }
-    let (((document, generation), (schema, writer)), state) = Header::unpack(rest)?;
-    if document != scope.document || generation != scope.generation || schema != scope.schema {
-        return None;
+    let Some((((document, generation), (schema, writer)), state)) = Header::unpack(rest) else {
+        return Err(Refused::Damaged);
+    };
+    let named = Scope { document, generation, schema };
+    if named != scope {
+        return Err(Refused::Scope(named));
     }
-    Some((writer, state))
+    Ok((writer, state))
 }
 
-fn read<S: Stored>(kind: u8, scope: Scope, from: &[u8]) -> Option<(u64, S)>
+fn read<S: Stored>(kind: u8, scope: Scope, from: &[u8]) -> Result<(u64, S), Refused>
     ensures accepts {
         elim result [
-            | Some it ↦ S-Merge.valid it.1 × specs.document.fits scope it.0 × S-Stored.fits it.1
+            | Ok it ↦ S-Merge.valid it.1 × specs.document.fits scope it.0 × S-Stored.fits it.1
                 × (from.now ≡ specs.document.frame kind scope it.0 (S-Stored.bytes it.1))
-            | None ↦ ⊤
+            | Err why ↦ specs.document.Why kind scope from.now why
         ]
     }
     ensures back {
         (writer : ℕ) (state : S) → specs.document.fits scope writer → S-Stored.fits state →
-        from.now ≡ specs.document.frame kind scope writer (S-Stored.bytes state) → result ≡ Some (writer, state)
+        from.now ≡ specs.document.frame kind scope writer (S-Stored.bytes state) → result ≡ Ok (writer, state)
     }
     ensures foreign {
         (tag : ℕ) (other : specs.document.Scope) (writer : ℕ) (rest : List ℕ) →
         specs.document.fits other writer → from.now ≡ specs.document.frame tag other writer rest →
-        elim result [ Some _ ↦ (kind ≡ tag) × (scope ≡ other) | None ↦ ⊤ ]
+        elim result [ Ok _ ↦ (kind ≡ tag) × (scope ≡ other) | Err _ ↦ ⊤ ]
     }
 {
-    let (writer, state) = body(kind, scope, from)?;
-    Some((writer, S::from_bytes(state)?))
+    let (writer, state) = match body(kind, scope, from) {
+        Ok(parts) => parts,
+        Err(why) => return Err(why),
+    };
+    match S::from_bytes(state) {
+        Some(state) => Ok((writer, state)),
+        None => Err(Refused::Damaged),
+    }
 }
 
 /// One saved copy under exclusive use of a writer id. Edit through this
@@ -148,12 +195,12 @@ impl<S: Stored + Drop> Document<S> {
 
     /// On refusal you get the unchanged document back. Save even a join
     /// that shows no visible change before acknowledging the receipt.
-    pub fn receive(mut self, packet: &[u8]) -> Result<Save<S>, Document<S>>
+    pub fn receive(mut self, packet: &[u8]) -> Result<Save<S>, (Document<S>, Refused)>
         ensures outcome {
             elim result [
                 | Ok it ↦ specs.document.Staged S-Stored.fits S-Stored.bytes it
                     × (it.1.scope ≡ self.scope) × (it.1.site.id ≡ self.site.id)
-                | Err old ↦ old ≡ self
+                | Err it ↦ (it.0 ≡ self) × specs.document.Why 8 self.scope packet.now it.1
             ]
         }
         ensures accepts {
@@ -171,10 +218,13 @@ impl<S: Stored + Drop> Document<S> {
         ensures foreign {
             (tag : ℕ) (other : specs.document.Scope) (writer : ℕ) (rest : List ℕ) →
             specs.document.fits other writer → packet.now ≡ specs.document.frame tag other writer rest →
-            elim result [ Ok _ ↦ (8 ≡ tag) × (self.scope ≡ other) | Err old ↦ old ≡ self ]
+            elim result [ Ok _ ↦ (8 ≡ tag) × (self.scope ≡ other) | Err it ↦ it.0 ≡ self ]
         }
     {
-        let Some((writer, state)) = read::<S>(8, self.scope, packet) else { return Err(self) };
+        let (writer, state) = match read::<S>(8, self.scope, packet) {
+            Ok(parts) => parts,
+            Err(why) => return Err((self, why)),
+        };
         self.site.merge(&state);
         Ok(self.stage())
     }
@@ -195,58 +245,82 @@ impl<'a> Model for Recovery<'a> {
 }
 
 impl<S: Stored + Drop> Document<S> {
+    /// Takes over the whole state of a site that used `Replica` and `to_bytes` until now, or of an older document whose
+    /// place this one takes. Give the state that the site saved last, never a change or a packet, and an id that nobody
+    /// used, also not before. From then on this file counts: don't go on from the old one.
+    pub fn adopt(scope: Scope, fresh: u64, state: S) -> Save<S>
+        ensures { specs.document.New S-Stored.fits S-Stored.bytes scope fresh state result }
+    {
+        Document { scope, site: Replica::claim(fresh, state) }.stage()
+    }
+
     /// Lock before reading. Supply an id never used for this document.
     /// We can check only the last writer recorded in the file.
-    pub fn open(scope: Scope, fresh: u64, file: &[u8], recovery: Recovery<'_>) -> Option<Save<S>>
+    pub fn open(scope: Scope, fresh: u64, file: &[u8], recovery: Recovery<'_>) -> Result<Save<S>, OpenError>
         ensures outcome {
             elim result [
-                | Some it ↦ specs.document.Staged S-Stored.fits S-Stored.bytes it
+                | Ok it ↦ specs.document.Staged S-Stored.fits S-Stored.bytes it
                     × (it.1.scope ≡ scope) × (it.1.site.id ≡ fresh)
-                | None ↦ ⊤
+                | Err _ ↦ ⊤
             ]
         }
         ensures accepts {
             elim result [
-                | Some it ↦ specs.document.Opened S-Stored.fits S-Stored.bytes S-Merge.join scope fresh file.now
+                | Ok it ↦ specs.document.Opened S-Stored.fits S-Stored.bytes S-Merge.join scope fresh file.now
                     recovery it.1.site.state
-                | None ↦ ⊤
+                | Err _ ↦ ⊤
+            ]
+        }
+        ensures why {
+            elim result [
+                | Ok _ ↦ ⊤
+                | Err error ↦ elim error [
+                    | specs.document.File why ↦ specs.document.Why 7 scope file.now why
+                    | specs.document.UsedWriter ↦
+                        (state : S) × specs.document.Input S-Stored.fits S-Stored.bytes 7 scope file.now fresh state
+                    | specs.document.Repair why ↦
+                        (packet : List ℕ) × (recovery ≡ Some packet) × specs.document.Why 8 scope packet why
+                ]
             ]
         }
         ensures latest {
             (writer : ℕ) (state : S) → specs.document.Input S-Stored.fits S-Stored.bytes 7 scope file.now writer state →
             recovery ≡ None → fresh ≢ writer →
-            elim result [ Some it ↦ it.1.site.state ≡ state | None ↦ ⊥ ]
+            elim result [ Ok it ↦ it.1.site.state ≡ state | Err _ ↦ ⊥ ]
         }
         ensures repaired {
             (writer : ℕ) (state : S) → specs.document.Input S-Stored.fits S-Stored.bytes 7 scope file.now writer state →
             (packet : List ℕ) (sender : ℕ) (other : S) → recovery ≡ Some packet →
             specs.document.Input S-Stored.fits S-Stored.bytes 8 scope packet sender other → fresh ≢ writer →
-            elim result [ Some it ↦ it.1.site.state ≡ S-Merge.join state other | None ↦ ⊥ ]
+            elim result [ Ok it ↦ it.1.site.state ≡ S-Merge.join state other | Err _ ↦ ⊥ ]
         }
         ensures file_scope {
             (tag : ℕ) (other : specs.document.Scope) (writer : ℕ) (rest : List ℕ) →
             specs.document.fits other writer → file.now ≡ specs.document.frame tag other writer rest →
-            elim result [ Some _ ↦ (7 ≡ tag) × (scope ≡ other) | None ↦ ⊤ ]
+            elim result [ Ok _ ↦ (7 ≡ tag) × (scope ≡ other) | Err _ ↦ ⊤ ]
         }
         ensures repair_scope {
             (tag : ℕ) (other : specs.document.Scope) (writer : ℕ) (rest : List ℕ) →
             specs.document.fits other writer → recovery ≡ Some (specs.document.frame tag other writer rest) →
-            elim result [ Some _ ↦ (8 ≡ tag) × (scope ≡ other) | None ↦ ⊤ ]
+            elim result [ Ok _ ↦ (8 ≡ tag) × (scope ≡ other) | Err _ ↦ ⊤ ]
         }
         ensures reuse {
-            (state : S) → specs.document.Input S-Stored.fits S-Stored.bytes 7 scope file.now fresh state → result ≡ None
+            (state : S) → specs.document.Input S-Stored.fits S-Stored.bytes 7 scope file.now fresh state → result ≡ Err specs.document.UsedWriter
         }
     {
-        let (writer, state) = read::<S>(7, scope, file)?;
+        let (writer, state) = match read::<S>(7, scope, file) {
+            Ok(parts) => parts,
+            Err(why) => return Err(OpenError::File(why)),
+        };
         if fresh == writer {
-            return None;
+            return Err(OpenError::UsedWriter);
         }
         let doc = Document { scope, site: Replica::claim(fresh, state) };
         match recovery {
-            Recovery::Latest => Some(doc.stage()),
+            Recovery::Latest => Ok(doc.stage()),
             Recovery::Covering(packet) => match doc.receive(packet) {
-                Ok(pair) => Some(pair),
-                Err(_) => None,
+                Ok(pair) => Ok(pair),
+                Err((_, why)) => Err(OpenError::Repair(why)),
             },
         }
     }

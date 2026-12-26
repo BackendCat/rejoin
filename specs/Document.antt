@@ -3,7 +3,7 @@ from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.rejoin.specs.Replica use Replica
 from std.List use List, ◌++◌, ◌∷◌
-from std.Logic use ◌≢◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -52,3 +52,33 @@ mod _ {S : Type 0} (fits-state : S → Type 0) (bytes : S → List ℕ) where
 
   abbrev pub Change : Document S → List ℕ × Document S → Type 0
   Change old pair = Staged pair × (pair.1.scope ≡ old.scope) × (pair.1.site.id ≡ old.site.id)
+
+-- Why bytes were not taken. The label of a stranger is told as it stands in them.
+pub data Refused : Type 0 where
+  Kind : Refused
+  Elsewhere : Scope → Refused
+  Damaged : Refused
+
+abbrev pub Refused-fields : Refused → Unit {0} ⊎ ((Scope × Unit {0}) ⊎ (Unit {0} ⊎ ⊥))
+Refused-fields Kind = inl tt
+Refused-fields (Elsewhere scope) = inr (inl (scope, tt))
+Refused-fields Damaged = inr (inr (inl tt))
+
+pub data OpenError : Type 0 where
+  File : Refused → OpenError
+  UsedWriter : OpenError
+  Repair : Refused → OpenError
+
+abbrev pub OpenError-fields : OpenError → (Refused × Unit {0}) ⊎ (Unit {0} ⊎ ((Refused × Unit {0}) ⊎ ⊥))
+OpenError-fields (File why) = inl (why, tt)
+OpenError-fields UsedWriter = inr (inl tt)
+OpenError-fields (Repair why) = inr (inr (inl (why, tt)))
+
+-- 'Damaged' says no more than that: the rest behind a fitting label is not a state of this type, or the label is cut.
+abbrev pub Why : ℕ → Scope → List ℕ → Refused → Type 0
+Why kind scope raw why = elim why [
+  | Kind ↦ (rest : List ℕ) → raw ≢ kind ∷ rest
+  | Elsewhere other ↦ (scope ≢ other) × (writer : ℕ) × (rest : List ℕ)
+      × fits other writer × (raw ≡ frame kind other writer rest)
+  | Damaged ↦ (rest : List ℕ) × (raw ≡ kind ∷ rest)
+]

@@ -26,7 +26,7 @@ fn saved<S: Drop, E: Drop>(result: Result<Save<S>, E>) -> Document<S> {
 
 fn refused<S: Stored + Drop>(doc: Document<S>, packet: &[u8]) -> Document<S> {
     let before = doc.packet();
-    let Err(same) = doc.receive(packet) else { panic!() };
+    let Err((same, _)) = doc.receive(packet) else { panic!() };
     assert!(same.packet() == before);
     same
 }
@@ -45,17 +45,17 @@ fn save_before_send_and_resume_once() {
     let (backup, start) = Document::<GCounter>::new(NOTES, 1);
     let Ok((disk, pending)) = start.saved().increment(5) else { panic!() };
     drop(pending.saved());
-    assert!(Document::<GCounter>::open(NOTES, 1, &disk, Recovery::Latest).is_none());
-    let a = Document::<GCounter>::open(NOTES, 2, &disk, Recovery::Latest).unwrap().1.saved();
+    assert!(Document::<GCounter>::open(NOTES, 1, &disk, Recovery::Latest).is_err());
+    let a = Document::<GCounter>::open(NOTES, 2, &disk, Recovery::Latest).ok().unwrap().1.saved();
     let a = saved(a.increment(2));
     let packet = a.packet();
     let b = Document::<GCounter>::new(NOTES, 3).1.saved();
     let b = saved(saved(b.receive(&packet)).receive(&packet));
     assert!(b.view().value() == 7);
     // A new id by itself cannot repair a rollback.
-    let stale = Document::<GCounter>::open(NOTES, 4, &backup, Recovery::Latest).unwrap().1.saved();
+    let stale = Document::<GCounter>::open(NOTES, 4, &backup, Recovery::Latest).ok().unwrap().1.saved();
     assert!(stale.view().value() == 0);
-    let back = Document::<GCounter>::open(NOTES, 5, &backup, Recovery::Covering(&packet)).unwrap().1.saved();
+    let back = Document::<GCounter>::open(NOTES, 5, &backup, Recovery::Covering(&packet)).ok().unwrap().1.saved();
     assert!(back.view().value() == 7);
 }
 
@@ -110,12 +110,12 @@ fn save_even_an_invisible_receive() {
     assert!(b.view().changed_by(a.view()).is_empty());
     let Ok((disk, pending)) = b.receive(&a.packet()) else { panic!() };
     drop(pending);
-    let restored = Map::open(NOTES, 3, &disk, Recovery::Latest).unwrap().1.saved();
+    let restored = Map::open(NOTES, 3, &disk, Recovery::Latest).ok().unwrap().1.saved();
     assert!(saved(restored.receive(&late)).view().get(&1).is_none());
     // Passing off the backup as current can still resurrect the key.
-    let stale = Map::open(NOTES, 5, &backup, Recovery::Latest).unwrap().1.saved();
+    let stale = Map::open(NOTES, 5, &backup, Recovery::Latest).ok().unwrap().1.saved();
     assert!(saved(stale.receive(&late)).view().get(&1) == Some(&8));
-    let repair = Map::open(NOTES, 4, &backup, Recovery::Covering(&a.packet())).unwrap().1.saved();
+    let repair = Map::open(NOTES, 4, &backup, Recovery::Covering(&a.packet())).ok().unwrap().1.saved();
     assert!(saved(repair.receive(&late)).view().get(&1).is_none());
 }
 
@@ -126,8 +126,8 @@ fn a_last_packet_is_whole_but_cannot_be_a_file() {
     let a = saved(a.remove(1, 11));
     let Ok((file, pending)) = a.set(2, 9, 12) else { panic!() };
     let last = pending.saved().packet();
-    assert!(Map::open(NOTES, 2, &last, Recovery::Latest).is_none());
-    let b = Map::open(NOTES, 2, &file, Recovery::Latest).unwrap().1.saved();
+    assert!(Map::open(NOTES, 2, &last, Recovery::Latest).is_err());
+    let b = Map::open(NOTES, 2, &file, Recovery::Latest).ok().unwrap().1.saved();
     let b = refused(b, &file);
     assert!(saved(b.receive(&old)).view().get(&1).is_none());
     let c = saved(Map::new(NOTES, 3).1.saved().receive(&last));
@@ -145,12 +145,12 @@ fn refusal_and_an_unknown_save_need_different_retries() {
     let Ok((after, pending)) = peer.receive(&packet) else { panic!() };
     drop(pending);
     for (id, disk) in [(3, before_edit), (4, after)] {
-        let reopened = Page::open(NOTES, id, &disk, Recovery::Latest).unwrap().1.saved();
+        let reopened = Page::open(NOTES, id, &disk, Recovery::Latest).ok().unwrap().1.saved();
         let b = saved(saved(reopened.receive(&packet)).receive(&packet));
         assert!(values(b.view()) == "b");
         assert!(saved(b.remove(0)).view().len() == 0);
     }
-    assert!(Page::open(NOTES, 5, &before, Recovery::Covering(&packet[..4])).is_none());
+    assert!(Page::open(NOTES, 5, &before, Recovery::Covering(&packet[..4])).is_err());
 }
 
 #[test]
@@ -199,8 +199,8 @@ fn another_document_generation_or_schema_changes_nothing() {
         let Ok((here, a)) = Map::new(NOTES, 1).1.saved().set(1, 8, 10) else { panic!() };
         let Ok((there, b)) = Map::new(scope, 2).1.saved().set(1, 9, 11) else { panic!() };
         let packet = b.saved().packet();
-        assert!(Map::open(NOTES, 3, &there, Recovery::Latest).is_none());
-        assert!(Map::open(NOTES, 3, &here, Recovery::Covering(&packet)).is_none());
+        assert!(Map::open(NOTES, 3, &there, Recovery::Latest).is_err());
+        assert!(Map::open(NOTES, 3, &here, Recovery::Covering(&packet)).is_err());
         let a = refused(refused(a.saved(), &there), &packet);
         assert!(a.view().get(&1) == Some(&8));
     }
@@ -211,10 +211,10 @@ fn the_file_alone_remembers_unsent_edits() {
     let Ok((archive, a)) = page(NOTES, 1, "").insert(0, 'a') else { panic!() };
     let Ok((disk, pending)) = a.saved().insert(1, 'b') else { panic!() };
     drop(pending.saved());
-    let a = Page::open(NOTES, 2, &disk, Recovery::Latest).unwrap().1.saved();
+    let a = Page::open(NOTES, 2, &disk, Recovery::Latest).ok().unwrap().1.saved();
     assert!(values(a.view()) == "ab");
-    assert!(Page::open(NOTES, 3, &archive, Recovery::Covering(&[])).is_none());
-    let repaired = Page::open(NOTES, 3, &archive, Recovery::Covering(&a.packet())).unwrap().1.saved();
+    assert!(Page::open(NOTES, 3, &archive, Recovery::Covering(&[])).is_err());
+    let repaired = Page::open(NOTES, 3, &archive, Recovery::Covering(&a.packet())).ok().unwrap().1.saved();
     assert!(repaired.view() == a.view());
 }
 
@@ -232,9 +232,9 @@ fn the_schema_distinguishes_unsigned_from_signed() {
 #[test]
 fn shared_ids_still_lose_adds() {
     let (file, a) = Set::new(NOTES, 1);
-    assert!(Set::open(NOTES, 1, &file, Recovery::Latest).is_none());
+    assert!(Set::open(NOTES, 1, &file, Recovery::Latest).is_err());
     let a = saved(a.saved().add(7));
-    let b = Set::open(NOTES, 2, &file, Recovery::Latest).unwrap().1.saved();
+    let b = Set::open(NOTES, 2, &file, Recovery::Latest).ok().unwrap().1.saved();
     let b = saved(b.add(8));
     let together = saved(b.receive(&a.packet()));
     assert!(together.view().contains(&7) && together.view().contains(&8));
@@ -332,7 +332,7 @@ fn the_header_and_the_whole_body_are_required() {
     assert!(GCounter::from_bytes(&file).is_none() && GCounter::from_bytes(&packet).is_none());
     let mut peer = Document::<GCounter>::new(scope, 2).1.saved();
     for n in 0..file.len() {
-        assert!(Document::<GCounter>::open(scope, 3, &file[..n], Recovery::Latest).is_none());
+        assert!(Document::<GCounter>::open(scope, 3, &file[..n], Recovery::Latest).is_err());
         peer = refused(peer, &packet[..n]);
     }
     let mut extra = packet.clone();
@@ -362,7 +362,7 @@ fn a_failed_replacement_cannot_leak_into_the_next_save() {
     let (disk, doc) = Map::new(NOTES, 1);
     let Ok(private) = doc.saved().set(1, 8, 10) else { panic!() };
     drop(private);
-    let reopened = Map::open(NOTES, 2, &disk, Recovery::Latest).unwrap().1.saved();
+    let reopened = Map::open(NOTES, 2, &disk, Recovery::Latest).ok().unwrap().1.saved();
     let b = saved(reopened.set(2, 9, 12));
     let a = saved(Map::new(NOTES, 3).1.saved().receive(&b.packet()));
     assert!(a.view().get(&1).is_none() && a.view().get(&2) == Some(&9));

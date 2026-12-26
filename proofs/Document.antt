@@ -3,23 +3,32 @@ from RattleGenerated.Prelude use ThisTarget
 mod Document ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.rejoin.crate.needs use
-    document-body-returns-in_err-document-clause-back-goal,
+    document-body-returns-else-unpack-clause-back-goal,
+    document-body-returns-then-not-eq-clause-accepts-goal,
     document-impl-Document-S-receive-returns-clause-accepts-goal
 from Rattle.rejoin.crate.proofs.Stored use Gives
 from std.Path use subst
 
-pub document-body-returns-in_err-document-clause-back {𝓁} :
-    document-body-returns-in_err-document-clause-back-goal {𝓁}
-document-body-returns-in_err-document-clause-back known writer rest fits is =
+pub document-body-returns-else-unpack-clause-back {𝓁} : document-body-returns-else-unpack-clause-back-goal {𝓁}
+document-body-returns-else-unpack-clause-back known writer rest fits is =
     let s = known.args.scope in
     let header : (ℕ × ℕ) × (ℕ × ℕ) = ((s.document, s.generation), (s.schema, writer)) in
-    subst (Gives header rest) known.in_err-document.is
+    subst (Gives header rest) known.in-None-unpack.is
       (known.unpack-document.ensures.back header rest fits
-        (grind (auto, known.split_first-tag.ensures.value, known.in_ok-tag.is)))
+        (grind (auto, known.split_first-tag.ensures.value, known.in-Some.is)))
+
+-- The scope that a refusal names is the one in the bytes.
+pub document-body-returns-then-not-eq-clause-accepts {𝓁} : document-body-returns-then-not-eq-clause-accepts-goal {𝓁}
+document-body-returns-then-not-eq-clause-accepts known =
+    (λ same. grind (auto, same, known.eq.ensures.value, known.if-not-eq.is),
+     known.in-Some-unpack.field-0.0.1.1, known.in-Some-unpack.field-0.1.now,
+     grind (auto, known.unpack-document.ensures.accepts, known.in-Some-unpack.is),
+     grind (auto, known.unpack-document.ensures.accepts, known.in-Some-unpack.is,
+            known.split_first-tag.ensures.value, known.in-Some.is, known.if-tag-kind.is))
 
 pub document-impl-Document-S-receive-returns-clause-accepts {𝓁} :
     document-impl-Document-S-receive-returns-clause-accepts-goal {𝓁}
 document-impl-Document-S-receive-returns-clause-accepts g k =
-    (k.in-Some.field-0.0, k.in-Some.field-0.1,
-     grind (auto, k.read-writer.ensures.accepts, k.in-Some.is, k.fields_of-self.is),
+    (k.in-Ok.field-0.0, k.in-Ok.field-0.1,
+     grind (auto, k.read.ensures.accepts, k.in-Ok.is, k.fields_of-self.is),
      grind (auto, k.fields_of-self.is, k.merge.ensures.joins, k.stage.ensures.same))

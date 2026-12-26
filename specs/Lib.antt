@@ -31,3 +31,4 @@ pub use Rattle.rejoin.specs.Replica as replica
 pub from Rattle.rejoin.specs.Semilattice use IsSemilattice
 pub use Rattle.rejoin.specs.Seats as seats
 pub use Rattle.rejoin.specs.Stored as stored
+pub from Rattle.rejoin.specs.Document use Refused-fields as document-Refused-fields, OpenError-fields as document-OpenError-fields
