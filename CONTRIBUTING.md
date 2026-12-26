@@ -27,7 +27,7 @@ when no step fails and you say which were skipped.
 - A new function in `src/` gets its `requires` and `ensures`. The crate is `#![total]`: no `partial`, no `unproved`, no axiom.
 - A new theorem is checked by AnTT with no hole (`?`) and no `axiom`.
 - A change to the code needs a test in `src/tests.rt`: a proof does not show that the specification is what a user wants.
-- A new planted bug is a patch in `tests/refused/code` that the proved build must refuse.
+- A new planted bug is a patch in `tests/refused/code` that the proved build must refuse, or in `tests/refused/tests` if only a test can see it.
 - A new promise gets a row in `docs/guarantees.md`, with what holds it. A row leaves or gets weaker only with a line in the changelog.
 - Each release adds what it saves: `bazel run //tests/states > src/tests/states/vX_Y_Z.rt`, with a test in `src/tests/states.rt`. The files of
   earlier versions are never changed. A new type gets a state in `tests/states/src/main.rt`.

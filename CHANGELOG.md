@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0 (2026-12-26)
+
+All calls of 0.4 stay, and so do the bytes of states, files and packets. You need not change anything.
+
+- New: a pair of states is a state, so one Document can hold a title, lines and tags. `Document::draft` edits several parts with one save: after a crash or an exchange all edits of a draft are there, or none.
+  Each part still merges by its own rule. `docs/api.md` says what that means for a title and its text.
+- New: `journal::Journal` appends what changed to a local file, in place of writing the whole file for each save. Proved: after any number of appends it gives the last file, and if the last one is cut at any
+  byte, the file before it. A program begins a new journal at each start.
+- `examples/notes` is a note of three parts with a journal and a lock, and repairs a damaged journal with a packet of another device. `tests/crashes.py` stops it at every byte that it writes.
+- `docs/api.md` says how to add a part to a program that people use. The README is shorter.
+- Sixteen new planted bugs. Four of them are in `tests/refused/tests`, and a test has to find them, since no proof can.
+
 ## 0.4.0 (2026-12-26)
 
 All calls of 0.3 and the bytes of the six types stay as they are. If you have a program on `Replica`, you need not change it.

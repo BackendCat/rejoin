@@ -6,6 +6,7 @@ mod v0_3_0;
 mod v0_3_1;
 mod v0_3_2;
 mod v0_4_0;
+mod v0_5_0;
 
 use std::string::String;
 use std::vec::Vec;
@@ -148,4 +149,26 @@ fn journal_takes_over_a_file_from_0_4_0() {
     let (change, _) = journal.append(opened.clone());
     log.extend_from_copies(&change);
     assert!(crate::journal::Journal::latest(&log).unwrap() == opened);
+}
+
+#[test]
+fn states_that_0_5_0_saved_are_read() {
+    counters_are_read(v0_5_0::G_COUNTER, v0_5_0::PN_COUNTER);
+    registers_are_read(v0_5_0::LWW_REGISTER_UNWRITTEN, v0_5_0::LWW_REGISTER);
+    maps_are_read(v0_5_0::LWW_MAP);
+    sets_are_read(v0_5_0::OR_SET);
+    lists_are_read(v0_5_0::LIST);
+}
+
+#[test]
+fn a_journal_of_parts_that_0_5_0_wrote_is_read() {
+    let scope = Scope { document: 0xfedc_ba98_7654_3210, generation: 2, schema: 3 };
+    let file = crate::journal::Journal::latest(&from_hex(v0_5_0::JOURNAL)).unwrap();
+    assert!(file == from_hex(v0_5_0::PARTS_FILE));
+    let open = Document::<(LwwRegister<String>, (List<String>, OrSet<u64>))>::open(scope, 10, &file, Recovery::Latest);
+    let Ok((_, pending)) = open else { panic!() };
+    let note = pending.saved();
+    let (title, (lines, tags)) = note.view();
+    assert!(title.value().unwrap().as_str() == "shopping");
+    assert!(lines.len() == 1 && lines.items()[0].value.as_str() == "milk" && tags.contains(&7));
 }

@@ -2,6 +2,7 @@
 
 #![targets("x86_64-linux")]
 
+use rejoin::journal::Journal;
 use rejoin::{Document, GCounter, List, LwwMap, LwwRegister, OrSet, PnCounter, Replica, Scope, Stored};
 
 #[unconfined]
@@ -69,6 +70,18 @@ fn main() {
         show("DOCUMENT_FILE", &file);
         show("DOCUMENT_PACKET", &pending.saved().packet());
     }
+
+    let empty = (LwwRegister::new(), (List::new(), OrSet::new()));
+    let (before, pending) = Document::<(LwwRegister<String>, (List<String>, OrSet<u64>))>::adopt(scope, 9, empty);
+    let (mut raw, journal) = Journal::start(before);
+    let Ok(title) = pending.saved().draft().left().write(String::from("shopping"), 5) else { return };
+    let Ok(lines) = title.up().right().left().insert(0, String::from("milk")) else { return };
+    let Ok(tags) = lines.up().right().add(7) else { return };
+    let (file, _) = tags.up().up().finish();
+    let (more, _) = journal.append(file.clone());
+    raw.extend_from_copies(&more);
+    show("PARTS_FILE", &file);
+    show("JOURNAL", &raw);
 }
 
 fn one_kept_and_one_gone() -> OrSet<u64> {
