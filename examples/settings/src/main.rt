@@ -5,7 +5,7 @@
 
 use std::env;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::process::{self, ExitCode};
 use std::string::String;
 use std::vec::Vec;
@@ -36,37 +36,57 @@ impl From<Overflow> for Trouble {
     }
 }
 
-/// The id isn't in the file: a program has to keep it too.
+/// 64 random bits. Each start takes a new id, so none is kept, and an old or copied file can't bring one back that is in use.
+/// In a map that costs nothing. A counter or a set keeps 16 bytes for each id that edited it.
+#[unconfined] // allows files and printing
+fn new_id() -> io::Result<u64> {
+    let mut id = [0; 8];
+    File::open("/dev/urandom")?.read_exact(&mut id)?;
+    Ok(u64::from_le_bytes(id))
+}
+
+/// Fails if another program has the file open: each would write over what the other saved. The lock ends with the `Device`.
+#[unconfined]
+fn lock(folder: &str, name: &str) -> io::Result<File> {
+    let lock = File::create(format!("{folder}/{name}.lock"))?;
+    lock.try_lock()?;
+    Ok(lock)
+}
+
 #[derive(Drop)]
 struct Device {
     site: Replica<Settings>,
     folder: String,
     name: &'static str,
+    lock: File,
 }
 
 impl Device {
     /// For the first start only. It fails if there is a file already: a device that began again from nothing would lose
     /// what it wrote and never sent.
-    #[unconfined] // allows files and printing
-    fn create(id: u64, folder: &str, name: &'static str) -> Result<Device, Trouble> {
-        File::create_new(format!("{folder}/{name}"))?;
-        let device = Device { site: Replica::claim(id, Settings::new()), folder: String::from(folder), name };
+    #[unconfined]
+    fn create(folder: &str, name: &'static str) -> Result<Device, Trouble> {
+        let lock = lock(folder, name)?;
+        if fs::exists(format!("{folder}/{name}"))? {
+            return Err(Trouble::File(io::Error::from(ErrorKind::AlreadyExists)));
+        }
+        let device = Device { site: Replica::claim(new_id()?, Settings::new()), folder: String::from(folder), name, lock };
         device.save()?;
         Ok(device)
     }
 
-    /// For every later start. If the file is as this device left it, `id` is the one that it always had. A file can't tell that it
-    /// is an old copy, so whoever puts one there has to give a new id: see `come_back_from_a_backup`.
+    /// For every later start. The file can't tell that it is an old copy: see `come_back_from_a_backup`.
     #[unconfined]
-    fn reopen(id: u64, folder: &str, name: &'static str) -> Result<Device, Trouble> {
+    fn reopen(folder: &str, name: &'static str) -> Result<Device, Trouble> {
+        let lock = lock(folder, name)?;
         let bytes = fs::read(format!("{folder}/{name}"))?;
         let settings = Settings::from_bytes(&bytes).ok_or(Trouble::Damaged)?;
-        Ok(Device { site: Replica::claim(id, settings), folder: String::from(folder), name })
+        Ok(Device { site: Replica::claim(new_id()?, settings), folder: String::from(folder), name, lock })
     }
 
     /// Under another name first, so a crash leaves the old file or the new one. The syncs put the file and then its
     /// name on the disk before anything is sent or shown. After an error, start again from the file. This was not tried
-    /// with a real power cut, and two programs that save to one file at once are not covered.
+    /// with a real power cut.
     #[unconfined]
     fn save(&self) -> io::Result<()> {
         let (folder, name) = (&self.folder, self.name);
@@ -126,22 +146,23 @@ impl Device {
 /// Times are given here as numbers. A program takes them from its clock.
 #[unconfined]
 fn share_settings(folder: &str) -> Result<(), Trouble> {
-    let mut phone = Device::create(1, folder, "phone")?;
+    let mut phone = Device::create(folder, "phone")?;
     phone.set("beta", "on", 100)?;
     phone.set("font", "small", 100)?;
     phone.set("theme", "light", 100)?;
 
     println!("the laptop is new, so it gets the phone's whole state:");
-    let mut laptop = Device::create(2, folder, "laptop")?;
+    let mut laptop = Device::create(folder, "laptop")?;
     laptop.receive(&phone.site.state().to_bytes())?;
     fs::write(format!("{folder}/backup"), fs::read(format!("{folder}/laptop"))?)?;
     laptop.set("font", "large", 150)?;
+    drop(laptop);
 
     let dark = phone.set("theme", "dark", 160)?;
     let no_beta = phone.remove("beta", 170)?;
 
     println!("the laptop is back from its file, and hears changes late, twice and in the wrong order:");
-    let mut laptop = Device::reopen(2, folder, "laptop")?;
+    let mut laptop = Device::reopen(folder, "laptop")?;
     laptop.receive(&no_beta)?;
     laptop.receive(&dark)?;
     laptop.receive(&dark)?;
@@ -157,16 +178,17 @@ fn share_settings(folder: &str) -> Result<(), Trouble> {
     phone.receive(&laptop.site.state().to_bytes())?;
     phone.print_all();
     laptop.print_all();
+    drop(laptop);
     come_back_from_a_backup(folder, &mut phone)
 }
 
-/// Under its old id the laptop would use numbers again that the phone has seen, and new edits could vanish. So it takes an id
-/// that nobody had, and before it edits, it gets back from the phone what it had sent. What it never sent is lost.
+/// The file doesn't know the last writes, so a new one could get an earlier time than they have, and lose. So before it edits, the
+/// laptop gets back from the phone what it had sent. What it never sent is lost.
 #[unconfined]
 fn come_back_from_a_backup(folder: &str, phone: &mut Device) -> Result<(), Trouble> {
     println!("the laptop lost its file, and an old backup takes its place:");
     fs::rename(format!("{folder}/backup"), format!("{folder}/laptop"))?;
-    let mut laptop = Device::reopen(3, folder, "laptop")?;
+    let mut laptop = Device::reopen(folder, "laptop")?;
     laptop.receive(&phone.site.state().to_bytes())?;
     println!("the phone hears what the laptop writes next:");
     phone.receive(&laptop.set("theme", "light", 200)?)

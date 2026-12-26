@@ -127,7 +127,7 @@ With `use rejoin::Stored`, every type has `to_bytes()` and `from_bytes(&[u8]) ->
 
 Save first, then send. From [`examples/settings`](examples/settings/src/main.rt), where a phone and a laptop share settings:
 
-<!-- example: examples/settings/src/main.rt 80-86 -->
+<!-- example: examples/settings/src/main.rt 100-106 -->
 ```rust
     /// Saves everything, and then gives the bytes to send, which hold this one write.
     #[unconfined]
