@@ -236,3 +236,30 @@ mod _ {A : Type 0} {valid : A → Type 0} {join : A → A → A}
       retained vb (more run (change i d made vd)) later i d
         (subst (λ c. Among d c.seen) (sym (at-site u.disk i (combined join (u.disk i) (single d))))
           (in-back laws (u.disk i).seen (inl refl)))
+
+  pub grows : {u v : World A} → valid base → Run valid join edit base u
+      → Steps valid join edit u v → (i : ℕ)
+      → join (u.disk i).state (v.disk i).state ≡ (v.disk i).state
+  grows vb run later i =
+      state-least laws ((safe vb run).local i).reached _
+        (reached-valid laws ((preserved (safe vb run) later).local i).reached)
+        (retained vb run later i)
+
+  batch-included : {here p : Copy A} → Batch join here p
+      → (x : A) → Among x p.seen → Among x here.seen
+  batch-included whole _ is = is
+  batch-included {here} (part _ present) _ (inl same) =
+      subst (λ x. Among x here.seen) (sym same) present
+  batch-included (part _ _) _ (inr empty) = absurd empty
+  batch-included (pair {x = one} left right) x is =
+      elim (split laws one.seen is) [
+        inl l ↦ batch-included left x l | inr r ↦ batch-included right x r ]
+
+  -- At publication even a batch of small changes is covered on disk.
+  pub saved-before-send : {w : World A} → valid base → Run valid join edit base w
+      → (i : ℕ) (p : Copy A) → Batch join (w.disk i) p
+      → join p.state (w.disk i).state ≡ (w.disk i).state
+  saved-before-send vb run i p batch =
+      let here = (safe vb run).local i in
+      state-least laws (batch-safe here batch).reached _ (reached-valid laws here.reached)
+        λ x is. (seen-below laws here.reached x (batch-included batch x is)).1

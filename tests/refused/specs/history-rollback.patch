@@ -1,0 +1,16 @@
+Allow restart from a stale but valid backup with no repair.
+Refused: advance
+
+diff --git a/specs/History.antt b/specs/History.antt
+index 0779dae..0378c68 100644
+--- a/specs/History.antt
++++ b/specs/History.antt
+@@ -75,7 +75,7 @@ mod _ {A : Type 0} (valid : A → Type 0) (join : A → A → A) (edit : ℕ →
+         → Step w (receive join w i backup p)
+     restart : {w : World A} (i : ℕ) (backup : A)
+         → valid backup → join backup (w.disk i).state ≡ (w.disk i).state
+-        → join (w.disk i).state backup ≡ backup
++        → join backup (w.disk i).state ≡ (w.disk i).state
+         → Step w (reboot w i backup)
+ 
+   pub data Steps : World A → World A → Type 0 where
