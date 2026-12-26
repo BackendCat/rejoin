@@ -169,3 +169,10 @@ With a journal, also:
 - **That two spellings of one letter are one key.** Texts are compared byte by byte. Normalize them first.
 - **A list on several threads.** `List` is not `Send`. Keep it on one thread and pass its bytes.
 - **Text that is edited letter by letter, undo, and small changes for registers and sets.**
+
+## Using another release
+
+The [caller](first-use.md) pins v0.5.1. Within 0.x, public types, error cases
+and proof imports may change between minor releases. Rebuild the caller
+and its proofs before upgrading. Check any file compatibility promises
+separately.
