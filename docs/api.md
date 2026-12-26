@@ -97,7 +97,7 @@ or if you store and label the bytes yourself, use a `Replica`. Both hold the sam
 
 ### Start and save
 
-1. Lock the file, before you read it and for as long as you have the document.
+1. Lock a separate file before reading. Hold it for the session. Never replace the lock file.
 2. [Reserve a new id](stable.md) for this start across all copies, outside any backup you might restore. Two devices that share an id can lose edits without an error.
 3. Start in one of three ways:
 
@@ -519,8 +519,7 @@ An id that lies beside the state is restored and copied with it. So a program ca
 | `GCounter`, `OrSet` | 16 bytes for ever for each id that edited, and twice that for a `PnCounter` that went up and down. `change()` of a counter has only the counts of the new id, so send the whole state once after a start |
 | `List` | no bytes. But what you put into one gap before and after a start counts as put there by two sites, so items of a third can land between |
 
-[`examples/settings`](../examples/settings/src/main.rt) does so, and `Device::laptop` with `Recovery::OldCopy` shows step 2. It also locks its file: a program that is started twice would write over
-what it saved itself.
+[Settings](../examples/settings/src/main.rt) uses a separate lock file. `Device::laptop` shows step 2 with `Recovery::OldCopy`.
 
 ## Starting afresh
 

@@ -122,7 +122,7 @@ Rows two to four take for granted that you keep rules 1 to 3 below, and that eve
 A Document holds rule 4 and the order in rule 2, if you tell the truth about saving. The rest is yours with both.
 
 1. **Give each site an id of its own.** If two sites share one, increments, adds and items vanish. Reserve ids [outside backups](stable.md). With a Document use a new one at each start; with a `Replica` you may keep them beside
-   the state. A program that is started twice is two sites as well, and each writes over the file of the other: lock it.
+   the state. Concurrent starts can overwrite each other. Lock a separate, permanent file for the whole session before reading.
 2. **Save the whole state after each edit and each merge. Only then send it, show it, or tell the sender that you have it.** Otherwise a crash takes back what others already count on.
    Save also if a merge changed nothing that you can see: a removal can arrive before the write that it removes.
 3. **Go on only from the file that you saved last.** It can't tell you that it is an old copy, so assume one after a restore from a backup or a disk image, and if it comes from a synced folder or another
