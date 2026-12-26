@@ -3,6 +3,8 @@ from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.rejoin.specs.Replica use Replica
 from std.List use List, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 pub record Scope : Type 0 where
@@ -30,3 +32,16 @@ mod _ {S : Type 0} (fits-state : S → Type 0) (bytes : S → List ℕ) where
 
   abbrev pub Staged : List ℕ × Document S → Type 0
   Staged pair = Output 7 pair.1 pair.0
+
+  abbrev pub Input : ℕ → Scope → List ℕ → ℕ → S → Type 0
+  Input kind scope raw writer state = fits scope writer × fits-state state
+      × (raw ≡ frame kind scope writer (bytes state))
+
+  abbrev pub Received : (S → S → S) → Scope → List ℕ → S → S → Type 0
+  Received join scope raw old new = (writer : ℕ) × (state : S)
+      × Input 8 scope raw writer state × (new ≡ join old state)
+
+  abbrev pub Opened : (S → S → S) → Scope → ℕ → List ℕ → Option (List ℕ) → S → Type 0
+  Opened join scope fresh file recovery new = (writer : ℕ) × (state : S)
+      × Input 7 scope file writer state × (fresh ≢ writer)
+      × elim recovery [ none ↦ new ≡ state | some raw ↦ Received join scope raw state new ]

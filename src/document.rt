@@ -3,7 +3,7 @@
 use std::marker::Model;
 use std::vec::Vec;
 
-use crate::{Pack, Stored};
+use crate::{Pack, Replica, Stored};
 
 ghost { from std.List use List };
 
@@ -83,4 +83,159 @@ fn read<S: Stored>(kind: u8, scope: Scope, from: &[u8]) -> Option<(u64, S)>
 {
     let (writer, state) = body(kind, scope, from)?;
     Some((writer, S::from_bytes(state)?))
+}
+
+/// One saved copy under exclusive use of a writer id. Edit through this
+/// handle. Send only packets made by this handle.
+#[derive(Drop)]
+pub struct Document<S> {
+    scope: Scope,
+    site: Replica<S>,
+}
+
+impl<S> Model for Document<S> {
+    ghost Value = { specs.document.Document S };
+    ghost Document = { λ scope site. record { scope = scope; site = site } };
+}
+
+/// A private candidate. Drop it if the save fails and reopen from disk.
+#[derive(Drop)]
+pub struct Pending<S> {
+    next: Document<S>,
+}
+
+impl<S> Model for Pending<S> {
+    ghost Value = { specs.document.Document S };
+    ghost Pending = { λ next. next };
+}
+
+/// Replace the whole local file with these bytes before calling saved.
+pub type Save<S> = (Vec<u8>, Pending<S>);
+
+impl<S> Pending<S> {
+    /// The store attests that the paired bytes are durable. After an
+    /// uncertain write, reopen from the latest file instead.
+    pub fn saved(self) -> Document<S>
+        ensures { result ≡ self }
+    {
+        self.next
+    }
+}
+
+impl<S: Stored + Drop> Document<S> {
+    fn stage(self) -> Save<S>
+        ensures same { result.1 ≡ self }
+        ensures file { specs.document.Staged S-Stored.fits S-Stored.bytes result }
+    {
+        let file = frame(7, self.scope, self.site.id(), self.site.state());
+        (file, Pending { next: self })
+    }
+
+    pub fn view(&self) -> &S
+        ensures { result.now ≡ self.now.site.state }
+    {
+        self.site.state()
+    }
+
+    /// A whole state. It is safe to send again after a crash.
+    pub fn packet(&self) -> Vec<u8>
+        ensures { specs.document.Output S-Stored.fits S-Stored.bytes 8 self.now result }
+    {
+        frame(8, self.scope, self.site.id(), self.site.state())
+    }
+
+    /// On refusal you get the unchanged document back. Save even a join
+    /// that shows no visible change before acknowledging the receipt.
+    pub fn receive(mut self, packet: &[u8]) -> Result<Save<S>, Document<S>>
+        ensures outcome {
+            elim result [
+                | Ok it ↦ specs.document.Staged S-Stored.fits S-Stored.bytes it
+                    × (it.1.scope ≡ self.scope) × (it.1.site.id ≡ self.site.id)
+                | Err old ↦ old ≡ self
+            ]
+        }
+        ensures accepts {
+            elim result [
+                | Ok it ↦ specs.document.Received S-Stored.fits S-Stored.bytes S-Merge.join self.scope packet.now
+                    self.site.state it.1.site.state
+                | Err _ ↦ ⊤
+            ]
+        }
+        ensures joins {
+            (writer : ℕ) (state : S) → specs.document.fits self.scope writer → S-Stored.fits state →
+            packet.now ≡ specs.document.frame 8 self.scope writer (S-Stored.bytes state) →
+            elim result [ Ok it ↦ it.1.site.state ≡ S-Merge.join self.site.state state | Err _ ↦ ⊥ ]
+        }
+        ensures foreign {
+            (tag : ℕ) (other : specs.document.Scope) (writer : ℕ) (rest : List ℕ) →
+            specs.document.fits other writer → packet.now ≡ specs.document.frame tag other writer rest →
+            elim result [ Ok _ ↦ (8 ≡ tag) × (self.scope ≡ other) | Err old ↦ old ≡ self ]
+        }
+    {
+        let Some((writer, state)) = read::<S>(8, self.scope, packet) else { return Err(self) };
+        self.site.merge(&state);
+        Ok(self.stage())
+    }
+}
+
+/// The program knows the file is current, or has a packet that
+/// together with this backup covers every committed edit and receipt.
+#[derive(Drop)]
+pub enum Recovery<'a> {
+    Latest,
+    Covering(&'a [u8]),
+}
+
+impl<'a> Model for Recovery<'a> {
+    ghost Value = { Option (List ℕ) };
+    ghost Latest = { None };
+    ghost Covering = { λ packet. Some packet.now };
+}
+
+impl<S: Stored + Drop> Document<S> {
+    /// Lock before reading. Supply an id never used for this document.
+    /// We can check only the last writer recorded in the file.
+    pub fn open(scope: Scope, fresh: u64, file: &[u8], recovery: Recovery<'_>) -> Option<Save<S>>
+        ensures outcome {
+            elim result [
+                | Some it ↦ specs.document.Staged S-Stored.fits S-Stored.bytes it
+                    × (it.1.scope ≡ scope) × (it.1.site.id ≡ fresh)
+                | None ↦ ⊤
+            ]
+        }
+        ensures accepts {
+            elim result [
+                | Some it ↦ specs.document.Opened S-Stored.fits S-Stored.bytes S-Merge.join scope fresh file.now
+                    recovery it.1.site.state
+                | None ↦ ⊤
+            ]
+        }
+        ensures latest {
+            (writer : ℕ) (state : S) → specs.document.Input S-Stored.fits S-Stored.bytes 7 scope file.now writer state →
+            recovery ≡ None → fresh ≢ writer →
+            elim result [ Some it ↦ it.1.site.state ≡ state | None ↦ ⊥ ]
+        }
+        ensures repaired {
+            (writer : ℕ) (state : S) → specs.document.Input S-Stored.fits S-Stored.bytes 7 scope file.now writer state →
+            (packet : List ℕ) (sender : ℕ) (other : S) → recovery ≡ Some packet →
+            specs.document.Input S-Stored.fits S-Stored.bytes 8 scope packet sender other → fresh ≢ writer →
+            elim result [ Some it ↦ it.1.site.state ≡ S-Merge.join state other | None ↦ ⊥ ]
+        }
+        ensures reuse {
+            (state : S) → specs.document.Input S-Stored.fits S-Stored.bytes 7 scope file.now fresh state → result ≡ None
+        }
+    {
+        let (writer, state) = read::<S>(7, scope, file)?;
+        if fresh == writer {
+            return None;
+        }
+        let doc = Document { scope, site: Replica::claim(fresh, state) };
+        match recovery {
+            Recovery::Latest => Some(doc.stage()),
+            Recovery::Covering(packet) => match doc.receive(packet) {
+                Ok(pair) => Some(pair),
+                Err(_) => None,
+            },
+        }
+    }
 }
