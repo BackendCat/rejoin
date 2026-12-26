@@ -1,21 +1,19 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-26)
 
-- Optional `Document<S>` for all six states. A successful edit or receive
-  gives a whole file and a pending handle. Save before calling `saved()`
-  to read, send or edit again.
-- Files and packets carry a document, generation, schema and writer.
-  A different scope is refused. Open with a fresh id and a known latest
-  file or a backup with a covering packet. The program still supplies
-  durable storage, recovery evidence and unique ids.
-- Proofs now cover histories, including a crash between saving and
-  sending. Each saved edit stays covered after an exchange of all
-  current states. Counters count each event once.
-- `examples/settings` uses Document. Tests replay the losses in
-  `src/tests/lifetime.rt`. Eight more planted bugs check the proofs.
+All calls of 0.3 and the bytes of the six types stay as they are. If you have a program on `Replica`, you need not change it.
 
-All 0.3 calls and the six bare state formats stay the same.
+- New: `Document<S>`, one state with its file, for all six types. An edit or a received packet gives the bytes of the new file and a `Pending`, and only `Pending::saved()` gives the document back. So a program can't
+  edit or send again before it says that it has saved. The edits have the names that they have on a `Replica`.
+- Files and packets of a Document have a label: document, generation, schema and the last writer. What names another document, generation or schema is refused, and `Refused` and `OpenError` say why. The label is
+  no signature.
+- `Document::adopt` takes over a state that 0.3 saved. A device with 0.4's Document and one that still sends bare states refuse each other until both are updated, and lose nothing by it.
+- `Recovery::OldCopy` opens a file from a backup together with a packet of another device.
+- Proved for any number of devices and any history of edits, saves, packets, crashes and restarts: whoever takes in the packets of all devices has every edit that was saved, also if a device crashed before it
+  sent. If a device is lost or comes back from an old copy, only what no other copy had seen is missing. Counters count each edit once.
+- `examples/settings` uses a Document. `docs/api.md` says what to do with a file of 0.3, with an old copy, and when a new version of your program changes its types or the unit of its times.
+- Tests play the losses of `src/tests/lifetime.rt` again through a Document, and run devices through random years against a model. Twelve new planted bugs.
 
 ## 0.3.2 (2026-12-26)
 
