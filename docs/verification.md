@@ -122,7 +122,7 @@ not have to store them.
   if the resulting count is at most the largest received for that writer and
   direction. `amount` identifies the gain with the argument to the call.
   A single later count can cover many earlier increments.
-- `resume-iff` and `restart-iff` prove the [recovery rule](guarantees.md#commit-and-recovery)
+- `resume-iff` and `restart-iff` prove the [recovery rule](#commit-and-recovery)
   at any cut, before assuming a legal restart. [`Rollback`](../specs/Lemmas/Rollback.antt)
   checks both failures and the repair. The mutation in
   `tests/refused/specs/history-rollback.patch` admits an uncovered restart
@@ -147,8 +147,20 @@ without `Pack`. For a list it also has bytes that spell a shared way in another 
 is spelled out. It cuts and mangles the bytes of random states: what is accepted has to give the same bytes again.
 `src/tests/lifetime.rt` has short histories of what goes wrong between the calls: a list that is rebuilt while old messages are on their way, a merge that was not saved, an edit that is repeated. They show
 what the library does then, and why `docs/guarantees.md` asks a program to avoid it.
+`src/tests/years.rt` runs devices with a file each through random years: crashes on both sides of a save, old copies with a packet that need not cover them, and devices that
+start with bare files of 0.3 and go over later. A model knows what each copy has seen, and every view has to agree with it.
 `src/tests/states/` holds what each version since 0.2.0 saved, written by the program `tests/states` when built with that version. This version has to read it, go on from it and
 save it as the same bytes.
+
+### Commit and recovery
+
+The exact form of rules 2 and 3 in [guarantees.md](guarantees.md#your-part). A state D covers C if merging C into D leaves D as it was, with all its clocks, counts and marks of removals.
+
+- A site may show, acknowledge or send only what is part of a state that is on the disk.
+- Let C be what a site had saved last, B an older copy of it, and R what others sent since, merged. Then D = merge(B, R) is exactly merge(C, R), as if nothing had happened, if and only if D covers C.
+  Without R, only C itself will do.
+- You don't have C when you need this. A file that reads well, or the answer of some peer, doesn't show that D covers it. What shows it is a log that survived, or a peer that is known to have received all.
+- If D doesn't cover C, the site has to go on under a new id. It then counts as a new site that has heard B and R.
 
 ## Document histories
 
@@ -181,7 +193,10 @@ The program needs only its own latest file and a fresh id on restart.
 - `source` finds a current writer for each saved contribution.
   `settled` constructs the final exchange from sends and receives,
   in any order and with repeats. `merged-all` says the result covers
-  every saved edit. `after-exchange` and `both-after-exchange` in
+  every saved edit. It asks for every current writer, also one whose disk is lost. `merged-some` asks for
+  none: whatever any copy in the exchange has seen is in the result.
+  `uncovered` is the restore from an old copy whose packet need not cover the lost file. It counts as a new
+  writer that hears two packets, since a copy put aside is a packet to oneself. So all of this goes on for everybody else. `after-exchange` and `both-after-exchange` in
   [SavedCounts](../specs/Lemmas/SavedCounts.antt) sum gains over the
   edit log for the unsigned counter and both sides of the signed one.
   [Restart](../specs/Lemmas/Restart.antt) checks five, crash before
@@ -189,6 +204,13 @@ The program needs only its own latest file and a fresh id on restart.
 - `body` checks the role and all three scope fields before decoding
   the state. `receive.foreign` returns the exact old handle on mismatch,
   even for an arbitrary payload. `open` checks file and repair separately.
+  `Why` says what each reason means: the scope that a refusal names is the one
+  in the bytes, and `UsedWriter` is said only of a good file. `Damaged` promises
+  no more than that the role fits.
+- `adopt` gives what `latest` asks for, with the state of the old writer. That
+  holds for a site that sent whole states. If it also sent small changes, its
+  former life is a `Run` of the section above, and only the laws of merging
+  carry over: the state is the same, so it merges as before.
   The [tests](../src/tests/document.rt) repeat the histories in lifetime
   and include wrong roles, forged messages, collisions and truncation.
 
@@ -260,9 +282,10 @@ whose imports or whole declarations differ from upstream's. The proved build doe
 ## Planted bugs
 
 Each patch in `tests/refused/` names the failure that the check expects.
-The eight `code/document-*.patch` files drop a document or generation
+The twelve `code/document-*.patch` files drop a document or generation
 check, save a packet as a file, reuse a writer, skip a repair or a
-receipt, lose an increment or change a write time.
+receipt, lose an increment, change a write time, count down as up, take
+over a bare state under a wrong id, or give a wrong reason for a refusal.
 
 Some examples also have proofs. `sites` has a verdict about what a set and a counter hold after late and repeated deliveries, and
 `restore` shows that a caller gets the validity of a rebuilt set and the meaning of `==` (its proofs take upstream's rule set

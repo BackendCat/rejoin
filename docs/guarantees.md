@@ -1,6 +1,6 @@
 # What rejoin promises
 
-These rows describe this checkout. The history proofs extend those in version 0.3.2. *Proof*: AnTT checked the contract or lemma that is named, for every input, in a build with proofs. *Tests* are functions in
+*Proof*: AnTT checked the contract or lemma that is named, for every input, in a build with proofs. *Tests* are functions in
 `src/tests.rt` and `src/tests/`. *Nothing*: we mean it, and no check of ours holds it.
 
 The contracts say what each call gives, also when it has to give an error, so a library that refuses everything does not keep them.
@@ -51,12 +51,12 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 | Promise | Held by | Where |
 |---|---|---|
 | Every committed local change and every delivered contribution stays covered through all later steps, including recovery under the rule below | proof | `made-here`, `delivered`, `retained`, `grows` |
-| A site can resume from an older copy and genuine replay exactly when the result covers its last committed state | proof | `covers-history`, `restore-iff`, `resume-iff`, `restart-iff` |
+| A site that comes back from an older copy and the messages of others is as if nothing had happened exactly if they cover what it had saved last | proof | `covers-history`, `restore-iff`, `resume-iff`, `restart-iff` |
 | `from_bytes(to_bytes())` is the same state, and goes on as it would have | proof, tests | `back` of `Stored`; `cut_and_altered_bytes_are_refused_or_read_as_what_they_say` |
 | Bytes that are cut short, go on, or are of another of the six types give `None` | proof (cut and longer: by how the types are built), tests with each cut | `accepts`, `untagged`; the same test, `is_written_as` |
 | What is accepted can be merged, and all promises of merging hold for it | proof | `accepts` (`valid`) |
 | Equal states have equal bytes, on every machine | proof | `to_bytes` |
-| Bare states from 0.2.0, 0.3.0, 0.3.1 and 0.3.2 read back and save as the same bytes. You can keep editing them. 0.1 had no bytes | tests with states that those versions wrote, and with fixed bytes for each type and order | `states_that_0_2_0_saved_are_read`, `states_that_0_3_0_saved_are_read`, `states_that_0_3_1_saved_are_read`, `states_that_0_3_2_saved_are_read`, `the_bytes_of_counters_stay` and its siblings |
+| Bare states from 0.2.0 on read back and save as the same bytes, and a Document takes them over. 0.1 had no bytes | tests with states that those versions wrote, and with fixed bytes for each type and order | `states_that_0_2_0_saved_are_read`, `states_that_0_3_0_saved_are_read`, and so on for each version, `a_file_and_a_packet_that_0_4_0_wrote_are_read`, `devices_go_over_from_0_3_one_after_the_other`, `the_bytes_of_counters_stay` and its siblings |
 
 **In any program**
 
@@ -80,101 +80,48 @@ What they say nothing about is time and memory. A *site* is one copy with an id 
 
 ## A file per device
 
-With [Document](api.md#document), a site can crash just after saving
-and before sending anything. Open the file under a new writer and
-send its whole packet. A peer that merges all current copies covers
-every saved edit. It can still show a later value or hide a removed
-one. A counter includes each saved increment exactly once.
+For a program that uses a [Document](api.md#document):
 
-| Promise | Checked by |
-|---|---|
-| The file and the handle returned by `saved()` have the same state, scope and writer | `Staged`, `saved`, [Ready](../specs/Lemmas/Document.antt) |
-| A file cannot replace a packet. A different document, generation or schema gives back the old handle unchanged. A foreign file or repair cannot open. | `receive.foreign`, `open.file_scope`, `open.repair_scope` |
-| Open refuses the writer recorded in the file. Given fresh ids, no session reuses one, including after a crash | `open.reuse`, `once`, `unused`, `retired` |
-| Each committed edit has a source among the current writers, including after a covered restore. A final exchange needs no retired writer. | [source, repaired, settled, merged-all](../specs/Lemmas/Sessions.antt), [after-exchange and both-after-exchange](../specs/Lemmas/SavedCounts.antt) |
+| Promise | Held by | Where |
+|---|---|---|
+| What `saved()` gives is what the bytes hold, and an edit does what the same edit of a `Replica` does | proof | `Staged`, `saved`, `outcome` of each edit; `Ready` |
+| Whoever takes in the packets of all devices has every edit that was saved, also if a device crashed before it sent anything | proof | `source`, `settled`, `merged-all` |
+| A counter then holds each saved increment once | proof | `after-exchange`, `both-after-exchange` |
+| If a device is lost, is off, or comes back from an old copy, only edits that no other copy has seen are missing | proof, tests with random years | `merged-some`, `uncovered`; `random_years_of_a_counter`, `random_years_of_a_list`, `an_uncovered_restore_loses_what_nobody_else_had` |
+| Bytes whose label names another document, generation or schema change nothing, and you hear which one they name | proof, tests | `receive` and `open` (`foreign`, `why`); `a_refusal_says_what_to_do_next` |
+| A good file or packet with your label is never refused, but for the id of the file's last writer | proof | `receive` (`joins`), `open` (`latest`, `repaired`, `reuse`) |
 
-These results assume a genuine history. The program gives each
-session a fresh writer, protects the file and sends genuine packets.
-It calls `saved()` only after durable replacement with the paired
-bytes. It knows the file is current or supplies a covering repair.
-A handle cannot establish those facts from bytes. See
-[the history proof](verification.md#document-histories).
+Rows two to four take for granted that you keep rules 1 to 3 below, and that every packet comes from `packet()`. A label is no signature: a forged packet with yours is
+[taken](api.md#what-the-label-cant-do).
 
 ## What we rely on
 
 ### Your part
 
-The history proofs rely on [commit and recovery](#commit-and-recovery).
-With Replica, do all six yourself. Document checks scope and file roles,
-keeps the writer fixed and requires a save decision. You still supply
-fresh ids, exclusive storage, recovery evidence, clocks and intent.
+A Document holds rule 4 and the order in rule 2, if you tell the truth about saving. The rest is yours with both.
 
-1. **Give each site an id of its own.** If two sites share one, increments, adds and items vanish. Take 64 random bits from the system, and keep them beside the state or draw
-   new ones at each start. A program that is started twice is two sites as well, and each writes over the file of the other: lock it.
+1. **Give each site an id of its own.** If two sites share one, increments, adds and items vanish. Take 64 random bits from the system, not the time. With a Document draw new ones at each start; with a `Replica` you may keep them beside
+   the state. A program that is started twice is two sites as well, and each writes over the file of the other: lock it.
 2. **Save the whole state after each edit and each merge. Only then send it, show it, or tell the sender that you have it.** Otherwise a crash takes back what others already count on.
    Save also if a merge changed nothing that you can see: a removal can arrive before the write that it removes.
-3. **On restart give Document a fresh id. With Replica keep the old id only with the latest file and exclusive use.** From an older file, the site would give out numbers again that others
-   have seen, and new edits would be taken for old ones. The file can't tell you, so your program or its user has to assume an old copy
-   after a restore from a backup or a disk image, and if the file comes from a synced folder or another device. Then [take a new id, and merge before you edit](api.md#after-a-restart-or-a-restore). In
-   doubt, do so too.
-4. **Don't rebuild a state from its values**, not even when all sites show the same. A message that is still on its way can delete what is new, or bring back what was removed.
+3. **Go on only from the file that you saved last.** It can't tell you that it is an old copy, so assume one after a restore from a backup or a disk image, and if it comes from a synced folder or another
+   device. Then [take a new id, and merge before you edit](api.md#after-a-restart-or-a-restore). In doubt, do so too. [The exact rule](verification.md#commit-and-recovery).
+4. **Merge only states of the same document.** A bare state doesn't say which one it is of.
+5. **Don't rebuild a state from its values**, not even when all sites show the same. A message that is still on its way can delete what is new, or bring back what was removed.
    If you have to, [make it a new document](api.md#starting-afresh).
-5. **Use one clock for registers and maps.** `now` has the same unit and start on every site and in every version of your program. Of two writes at once the greater number stays, so
-   milliseconds win over seconds, and a fast clock wins over somebody who wrote later.
-6. **Write only what somebody changed.** A default that a new device sets, or a field that a form sets again, is the latest write, and wins over what others chose.
+6. **Use one clock for registers and maps.** `now` has the same unit and start on every site and in every version of your program. Of two writes at once the greater number stays, so
+   milliseconds win over seconds, and a fast clock wins over somebody who wrote later. If you change the unit, [change the schema](api.md#a-new-version-of-your-program): nothing notices if you forget it.
+7. **Write only what somebody changed.** A default that a new device sets, or a field that a form sets again, is the latest write, and wins over what others chose.
 
 ### The rest
 
 - **Your transport and disk for each bit.** There is no checksum. One changed bit can be another good state, and after a merge it spreads to all.
 - **AnTT and Rattle's compiler.**
 
-## Commit and recovery
-
-A state D covers C if merging C into D leaves D exactly as it was.
-This includes clocks, counts and evidence of removals. A later write can win
-and a removal can hide an add. Coverage does not let you read back a losing value.
-
-1. Keep the document, generation, site id and state together. Only one writer may
-   use that id. Serialize edits and receipts from reading the state through commit.
-   Exclude stale processes and restored copies. Accept only genuine states or
-   changes of this document and generation.
-2. Make each edit or receipt durable **before** reporting success, acknowledging
-   delivery, sending or forwarding its effects. Save the whole state, or a
-   checkpoint and enough durable records to rebuild it. Save receipts even when
-   nothing on screen changed. A cut must leave a coherent commit. Discard private
-   work that never committed. If a save is uncertain, recover before continuing.
-3. Retry with the saved change or a covering state. Repeating an edit can do it
-   twice. Keep pending messages if you need those exact bytes again.
-4. Before resuming, establish that the recovered state covers the last commit C,
-   including receipts. For an older checkpoint B covered by C and a repair R
-   made by merging genuine messages, the precise test is
-
-       D = merge(B, R)
-       merge(C, D) == D
-
-   This holds exactly when D equals `merge(C, R)`, the result without the crash.
-   With no repair, B must equal C. The proof uses C to state the rule. It does
-   not give you C back. Use evidence that survives the restore, such as a durable
-   log through a known commit or a confirmed covering checkpoint. A readable file,
-   the last outgoing change and a reply from an arbitrary peer give no such guarantee.
-5. If you cannot establish continuity, stop that writer. Report the gap. For a
-   separate writer, allocate a fresh id and recover as much as possible. A fresh id
-   prevents reuse of the old numbers. It cannot replace missing work.
-
-For example, one site increments by 5 and sends to a second site. Reopening
-the second site on its empty backup loses a receipt. It shows 0 while the
-first shows 5. Replaying the message before reopening repairs it. Reopening
-the first site empty under its old id and adding 2 instead gives 5 after
-merging with the second site. Both increments succeeded and the total should
-be 7. Sending before saving and crashing in between leaves the same stale disk.
-
-These are [proofs about histories](verification.md#histories). The library
-does no disk or network IO. The caller must supply the commit boundaries.
-
 ## What we do not promise
 
 - **That the write which lost can be found.** Its value is gone from every copy, and nobody is told. If both matter, use a set, or a key for each site.
-- **Safety from whoever may send you a state.** A state is not signed, and can speak for every site, yours too. It can empty a set, a map or a list, and make adds and
+- **Safety from whoever may send you a state.** Neither a state nor the label of a Document is signed, and a state can speak for every site, yours too. It can empty a set, a map or a list, and make adds and
   items vanish that others have yet to send. With a number at its maximum it ends your increments, adds, writes, or all edits of a list but removals. Take states only from sites that you trust, and
   [compare before you merge](api.md#before-you-merge-what-somebody-sent).
 - **That a removed text is gone from every disk.** It leaves the state, but old files and messages have it, and parts of places stay.
@@ -184,7 +131,7 @@ does no disk or network IO. The caller must supply the commit boundaries.
 - **That two moves that belong together win together**, or that a moved item keeps its index or neighbour after a merge.
 - **That an edit which you repeat counts once.** A change can be merged twice, but a second `remove(0)` removes the next item. If you don't know whether an edit was saved, read the file first.
 - **That a bare state says what it holds.** `None` doesn't tell a newer format from a broken file. A map of `u64` that is read as one of `i64` is accepted, with other values, and so is
-  a state of another document. Use Document with an agreed schema or put your own label on the bytes and check it first.
+  a state of another document. The label of a Document says so, as long as you choose its numbers well. For bare states, put one of your own in front.
 - **That two spellings of one letter are one key.** Texts are compared byte by byte. Normalize them first.
 - **A list on several threads.** `List` is not `Send`. Keep it on one thread and pass its bytes.
 - **Text that is edited letter by letter, undo, and small changes for registers and sets.**

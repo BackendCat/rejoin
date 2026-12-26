@@ -9,9 +9,19 @@ Counters, last-writer-wins registers and maps, sets, and lists that several peop
 
 Rattle is a Rust-like language whose compiler checks proofs about the code. It is a research preview.
 
+## Which one you need
+
+| Your program | Use |
+|---|---|
+| keeps a file on each device, and can send its whole state | [`Document<S>`](#settings-on-two-devices). It makes you save before you send, and refuses what belongs elsewhere |
+| sends small changes, or stores the bytes in its own way | `Replica<S>`. [Seven rules](docs/guarantees.md#your-part) are then yours |
+| only reads or merges | the state `S`, such as `LwwMap<K, V>` |
+
+All hold the same six types, and the first two have the same edits. In doubt, take `Document`.
+
 ## Example
 
-A phone and a laptop count and hear from each other twice, so nothing counts twice. The phone removes a value while the laptop adds it again, so the add survives:
+Without files, so with `Replica`. Hearing something twice counts once, and an add survives a removal that didn't know of it:
 
 <!-- example: examples/hello/src/main.rt 1-38 -->
 ```rust
@@ -74,7 +84,7 @@ bazel_dep(name = "rejoin")
 git_override(
     module_name = "rejoin",
     remote = "https://github.com/BackendCat/rejoin.git",
-    tag = "v0.3.2",
+    tag = "v0.4.0",
 )
 
 bazel_dep(name = "rattle")
@@ -105,7 +115,7 @@ rattle_binary(
 
 A merge keeps the larger count of each site (`GCounter`, `PnCounter`), the later write (`LwwRegister<T>`, and for each key `LwwMap<K, V>`), each add that the other side has not seen (`OrSet<T>`), or each item, in the place where it was put last (`List<T>`).
 
-`T`, `K` and `V` are `u8` to `u64`, `i64`, `bool`, `char`, `String`, pairs of these or a type of your own. Edits go through `Replica::claim(id, state)`, which has `merge(&other_state)`, `state()` and `id()`:
+`T`, `K` and `V` are `u8` to `u64`, `i64`, `bool`, `char`, `String`, pairs of these or a type of your own. `Replica::claim(id, state)` has these edits, and `merge(&other_state)`, `state()` and `id()`:
 
 | Type | Edit | Read |
 |---|---|---|
@@ -116,18 +126,11 @@ A merge keeps the larger count of each site (`GCounter`, `PnCounter`), the later
 | `OrSet<T>` | `add(T)`, `remove(&T) -> bool` | `contains(&T)`, `values() -> Vec<&T>` |
 | `List<T>` | `insert(usize, T)`, `set(usize, T)`, `move_to(usize, usize)`, `remove(usize)` | `items()`, `get(usize)`, `len()`, `id_at(usize)`, `index_of(Dot)`, `newest()` |
 
-Each edit but `remove` of a set returns a `Result`. If a number no longer fits or an index is out of range, nothing changes. The getters lend, so `.clone()` what you keep.
+Each edit but `remove` of a set returns a `Result`. A `Document` has [the same edits](docs/api.md#edit-a-document). If a number no longer fits or an index is out of range, nothing changes. The getters lend, so `.clone()` what you keep.
 
 ## Settings on two devices
 
-In 0.4 (unreleased), if each device has a file, [Document](docs/api.md#document) can keep the
-file and the packets apart. Agree on a document number, generation and
-schema. Give each start a fresh writer id. An edit or a receipt consumes
-the document. You get bytes for the whole file and a Pending. Save the
-bytes durably before calling `saved()`. Only then can you see, edit or
-send the new state.
-
-Here is how [settings](examples/settings/src/main.rt) saves under the device lock.
+All devices agree on three numbers for a [`Document`](docs/api.md#document): document, generation and schema. Each start draws a new id. An edit or a received packet uses the document up, and gives the bytes of the new file and a `Pending`. Once they are saved, `saved()` gives the document back:
 
 <!-- example: examples/settings/src/main.rt 64-74 -->
 ```rust
@@ -144,19 +147,13 @@ Here is how [settings](examples/settings/src/main.rt) saves under the device loc
     }
 ```
 
-Send `doc.packet()` after saving. The other device calls `doc.receive(&packet)`.
-Save even when no key reads differently. A removal can arrive before
-the old write. After a crash send again. If you have a backup, first
-get a packet known to cover the missing work. Otherwise stop. A fresh
-id cannot recover an edit that existed only on the lost disk.
+Then send `doc.packet()`, and the others call `doc.receive(&packet)`. They save too, also if nothing seems changed. After a crash, open the file and send again ([`examples/settings`](examples/settings/src/main.rt)).
 
-For smaller messages keep using Replica and Stored. Save the whole
-state with `site.state().to_bytes()` and label the bytes yourself. A
-change of a map or list can travel alone. Never restart from one.
-[The same recovery rule applies](docs/guarantees.md#commit-and-recovery).
+The library does no IO, so `saved()` takes your word. Nor can it tell that a file is an old copy. After a restore, [say so when you open it](docs/api.md#an-old-copy-of-the-file): what others had heard comes back, the rest is gone.
 
-Show a default when `get` gives `None`. Writing it could replace a
-choice on another device. [What your program has to do](docs/guarantees.md#your-part).
+A file of 0.3 [goes over](docs/api.md#from-a-file-of-03) with `Document::adopt`, on one device after the other.
+
+Show a default when `get` gives `None`: writing it could replace a choice on another device. [Your part](docs/guarantees.md#your-part).
 
 ## A list that two people edit
 
@@ -175,7 +172,7 @@ Both have apples, milk and bread. One of them is in the shop without a signal ([
     ];
 ```
 
-After merging each other's changes, both hold eggs, rye bread and apples, the apples once. Save the state and the waiting changes before you send. Join waiting changes with `merge`: together they are smaller. [Times and sizes](docs/api.md#how-large-a-list-can-be).
+Merged, both hold eggs, rye bread and apples, once each. Save the state and the waiting changes before you send. [Times and sizes](docs/api.md#how-large-a-list-can-be).
 
 ## Prove your own function
 
@@ -194,11 +191,9 @@ The build then proves that a function that merges both ways leaves equal states 
 The compiler proves the following in every proved build:
 
 - Sites that started alike and have seen the same updates hold equal states, whatever the order, the repeats and the route.
-- Merging commutes, associates and is idempotent.
-- Each committed edit and receipt stays covered through every later step under the [recovery rule](docs/guarantees.md#commit-and-recovery).
-- A Document refuses packets from other scopes. With fresh writer ids and durable saves, a site that merges all current copies covers every saved edit, even across a crash before sending.
-- From empty, counters count each covered increment or decrement once. Displayed values in registers, maps, sets and lists have sources in actual edits.
-- After an `add` that returned `Ok`, a set holds that value and what it held before. After `remove`, it holds the rest.
+- Whoever takes in the packets of all devices has every edit that was saved, also after crashes. If a device is lost, only what no other had heard is missing. That needs an id for each start, and files that were saved.
+- A `Document` changes nothing for a packet or file whose label names another document, generation or schema, and says which.
+- Counters that start empty count each increment and decrement once. What a register, map, set or list shows comes from somebody's edit.
 - If each site has its own id, an add that the removing site had not seen survives the merge. A state that it had already merged cannot bring the value back.
 - `from_bytes` gives back the state that `to_bytes` was given. It accepts nothing but the exact bytes of the state that it returns, and that state is valid to merge.
 - An item of a list is shown once, whoever moved it. One whose removal has arrived never comes back. The places that two sites give out in one gap don't mix, [if neither builds on what others put there](docs/api.md#lists).
@@ -208,9 +203,9 @@ The compiler proves the following in every proved build:
 
 ## Limits
 
-- Every site needs an id of its own: 64 random bits from the system, saved beside the state or drawn anew at each start. Sites that share one lose increments, adds and items without an error.
-- Of two writes at once the one with the greater time stays, and nothing tells of the other. `now` needs one unit on all sites and in all versions of your program: milliseconds win over seconds for good. A clock far ahead wins until the others pass it.
-- States are not signed. A hostile peer, or one flipped bit, can raise a count, empty your set, map or list, make coming edits of others vanish, or end yours for good, and it spreads. [Compare before you merge](docs/api.md#before-you-merge-what-somebody-sent).
+- Every site needs an id of its own: 64 random bits from the system, not the time. Sites that share one lose increments, adds and items without an error.
+- Of two writes at once the one with the greater time stays, and nothing tells of the other. `now` needs one unit on all sites and in all versions of your program: milliseconds win over seconds for good. A `Document` doesn't notice, unless you [change the schema number](docs/api.md#a-new-version-of-your-program) with the unit.
+- States are not signed, nor is the label of a `Document`: whoever can write a packet can give it yours. A hostile peer, or one flipped bit, can raise a count, empty your set, map or list, make coming edits of others vanish, or end yours for good, and it spreads. [Compare before you merge](docs/api.md#before-you-merge-what-somebody-sent).
 - A list keeps a mark for each removed item, and can grow by moves alone: three items took 330 KB after 10,000 moves, and so did the next change. Don't rebuild it from its items: [a late message can delete a new one](docs/api.md#starting-afresh).
 - A map keeps an entry for each key ever used.
 - Registers and sets have only their whole state to send. Counters and sets keep every site's id for ever.

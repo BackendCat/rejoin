@@ -4,10 +4,11 @@ Every call with its types and what the compiler has proved about it. For a stran
 
 ## Who calls what
 
-A state is a plain value: `GCounter`, `PnCounter`, `LwwRegister<T>`, `LwwMap<K, V>`, `OrSet<T>` or `List<T>`. [Document](#document) owns a replica and controls when you can edit or send. You can also work directly with a `Replica`, which pairs a state with
+A state is a plain value: `GCounter`, `PnCounter`, `LwwRegister<T>`, `LwwMap<K, V>`, `OrSet<T>` or `List<T>`. It has no method that edits: you edit
+through a [`Document`](#document), which keeps a file for it, or through a `Replica`, which pairs a state with
 the id of its site, so `OrSet::new().add(5)` finds no method `add`. `merge` also works on a bare state, through the trait `Merge`.
 
-| Type | Make | Edit (on a `Replica`) | Read |
+| Type | Make | Edit (on a `Replica`; on a `Document`, [the same names](#edit-a-document)) | Read |
 |---|---|---|---|
 | `GCounter` | `new()`, `from_counts(BTreeMap<u64, u64>) -> GCounter` | `increment(by: u64) -> Result<(), Overflow>`, `change() -> GCounter` | `value() -> u128`, `counts() -> &BTreeMap<u64, u64>` |
 | `PnCounter` | `new()`, `from_parts(added: GCounter, taken: GCounter) -> PnCounter` | `increment(by)`, `decrement(by)`, both `Result<(), Overflow>`, `change() -> PnCounter` | `value() -> i128`, `added() -> &GCounter`, `taken() -> &GCounter` |
@@ -36,73 +37,109 @@ None has `Debug` or `Display`: print what you read. The proof of `==` is `same_s
 
 ## Document
 
-Use `Document<S>` when you save a file on each device and can send a
-whole state after a change. The [settings example](../examples/settings/src/main.rt)
-uses a map. The same six states and the same rules for winning an edit
-apply. Keep using Replica for bare files or small messages.
+A `Document<S>` is one state with its file. It is for a program that keeps a file on each device and can send the whole state after a change. It
+takes nothing whose label is that of another document, and gives itself back only when you say that the file is saved. For small messages,
+or if you store and label the bytes yourself, use a `Replica`. Both hold the same six types, with the same edits and the same rules for which edit wins.
 
-Choose a `Scope { document, generation, schema }`. All three fields are
-u64s. Get them from your application. Never copy the expected scope out
-of incoming bytes. Give a rebuild a new generation. Use a different
-schema for different types, sort order or clock policy. Treat the
-[33-byte header](format.md#document) as a label. Authenticate peers and
-protect files separately.
+`Scope { document, generation, schema }` is the label: three `u64` that your program chooses.
+
+| Number | Give another one | If you forget it |
+|---|---|---|
+| `document` | to each document | two documents run into one |
+| `generation` | [when you rebuild](#starting-afresh) a document from its values | an old message deletes new items, or brings back removed ones |
+| `schema` | [when a type, its order or its bytes change, or the unit of `now`](#a-new-version-of-your-program) | values are read as something else, or the greater unit wins for good. Nothing tells you |
 
 ### Start and save
 
-1. Lock the file before reading it. Keep the lock as long as you own the
-   document. Allocate a fresh u64 writer id for every start. Stop if you
-   cannot get one. The file remembers only the last writer.
-2. For a **new site** use `Document::<S>::new(scope, fresh)`. It starts
-   empty. Never use it as a fallback for an unreadable file.
-3. For a **returning site** use
-   `Document::<S>::open(scope, fresh, &file, Recovery::Latest)` if you
-   know the file is current. For a backup, pass
-   `Recovery::Covering(&packet)` when you know the two together
-   [cover the last commit](guarantees.md#commit-and-recovery).
-   Otherwise stop. Opening returns `None` on bad bytes, wrong role or
-   scope, or reuse of the writer in the file.
-4. Both starts give a `Save<S>` on success. Split it into
-   `(bytes, pending)`. Replace the file durably with exactly those
-   bytes. Only then call `pending.saved()` to get the document.
-   This call is your word that the save succeeded. It does no IO.
-   Repeat this step after **every** successful edit and receive.
+1. Lock the file, before you read it and for as long as you have the document.
+2. Draw a new id for this start: 64 random bits from the system. Don't take the time: two devices that start in the same moment would share it, and lose edits without an error. If you count the ids
+   yourself, never go back.
+3. Start in one of three ways:
 
-After a failed save, drop the candidate. Reopen the latest file. The
-save may have reached disk. Work out whether a command took effect
-before issuing it again. A second `Remove(0)` removes the next line.
+   | You have | Call |
+   |---|---|
+   | nothing yet | `Document::<S>::new(scope, id) -> Save<S>` |
+   | the file of this device | `Document::<S>::open(scope, id, &file, recovery) -> Result<Save<S>, OpenError>` |
+   | a bare state, such as [a file of 0.3](#from-a-file-of-03) | `Document::adopt(scope, id, state) -> Save<S>` |
+
+   `recovery` is `Recovery::Latest`, or [`Recovery::OldCopy(&packet)`](#an-old-copy-of-the-file) if the file could be older than what this device saved last.
+4. A `Save<S>` is a pair, `(bytes, pending)`. Replace the file with the bytes, so that it survives a loss of power, and call `pending.saved()`. That gives the document. Do so at the start, and after each edit and each packet.
+
+`saved()` is your word. The library does no IO, so it can't notice if you call it without having saved. If the save fails, drop `pending`, and open the file again. It can hold the state from before or the new
+one, so look before you make the edit again: a second `remove(0)` removes the next item.
+
+### If it is refused
+
+`open` and `receive` change nothing then, and say why:
+
+| `Refused` | What it is | What to do |
+|---|---|---|
+| `Scope(found)` | a good file or packet of another document, generation or schema, namely `found` | keep the file. A greater generation or schema in a packet tells that the others have gone on: update, and take over the new document |
+| `Kind` | a packet in place of a file, a file in place of a packet, a bare state, or nothing at all | look which bytes you gave. A device that still runs 0.3 sends such packets |
+| `Damaged` | cut short, changed, or of another type under the same label | a packet: have it sent again. A file: take the backup, [as an old copy](#an-old-copy-of-the-file) |
+
+`open` gives an `OpenError`: `File(why)`, `Repair(why)` if the file is good and the packet isn't, or `UsedWriter` if the id is that of the last writer in the file. Then draw another one.
+Never answer an error of `open` with `new`: the next save would replace the file by an empty one.
 
 ### Read, send and receive
 
-- `doc.view() -> &S` lends the saved state. After a merge, look up a
-  selected list item again by id. Its index can change.
-- `doc.packet() -> Vec<u8>` gives a whole state for another device.
-  Send it again after a crash. Keep a source until the peer has saved
-  the join. A clock cannot tell you that.
-- `doc.receive(&packet) -> Result<Save<S>, Document<S>>` consumes
-  the document. On refusal you get the same document back. On success
-  save before acknowledging, even when no key reads differently.
-  A removal can precede the write. Packets, files and bare 0.3 states
-  each have their own role. Upgrade both ends together.
+- `view() -> &S` lends the saved state. After a merge, look up a selected list item by its id, since its index can have changed.
+- `packet() -> Vec<u8>` is the whole state, for other devices. Send it after a save, and again after each start: a crash can come between saving and sending.
+- `receive(&packet) -> Result<Save<S>, (Document<S>, Refused)>` merges. Save also if nothing changed that you can see, and only then tell the sender that you have it: a removal can arrive before the write that it
+  removes. If the packet is refused, you get the document back.
+- `peek(&packet) -> Result<S, Refused>` reads the state in a packet and merges nothing, so that you can [compare first](#before-you-merge-what-somebody-sent), or list with `changed_by` what will change.
 
 ### Edit a document
 
-Each edit takes ownership. On success you get `Ok((bytes, pending))`.
-On overflow you get `Err(doc)` with the old state. List edits give
-`Err((doc, reason))` with the same `EditError` as Replica.
+The edits are those of a `Replica`, by the same names and arguments. Each uses the document up, and gives a `Save<S>` in place of the change:
 
-| State | Call |
-|---|---|
-| GCounter | `doc.increment(by: u64)` |
-| PnCounter | `doc.adjust(Adjustment::Add(by))` or `Adjustment::Subtract(by)`, with a u64 |
-| LwwRegister | `doc.write(value: T, now: u64)` |
-| LwwMap | `doc.update(key: K, value: Option<V>, now: u64)`, with None to remove |
-| OrSet | `doc.membership(value: T, present: bool)`, true to add and false to remove |
-| List | `doc.edit(op)` with `ListEdit::Insert(index, value)`, `Set(index, value)`, `Move(from, to)` or `Remove(index)`. Indices are usize |
+| Type | Edit | If it is refused |
+|---|---|---|
+| `GCounter` | `increment(by)` | `Err(doc)` |
+| `PnCounter` | `increment(by)`, `decrement(by)` | `Err(doc)` |
+| `LwwRegister<T>` | `write(value, now)` | `Err(doc)` |
+| `LwwMap<K, V>` | `set(key, value, now)`, `remove(key, now)` | `Err(doc)` |
+| `OrSet<T>` | `add(value)`, `remove(&value)` | `Err(doc)`. `remove` can't fail, and gives the `Save` itself |
+| `List<T>` | `insert(index, value)`, `set(index, value)`, `move_to(from, to)`, `remove(index)` | `Err((doc, reason))`, with an `EditError` |
 
-An edit that failed can drop its arguments. Keep your own copy of
-anything you may need again. As with Replica, writing a default can
-replace a choice on another site.
+`doc` is the document as it was. The value that you gave is dropped, so clone it before if you need it again. To keep a document in a struct, let the struct's methods take `self` and give it back, as `Device` in
+[`examples/settings`](../examples/settings/src/main.rt) does: an edit can't move the document out of a `&mut self`.
+
+### An old copy of the file
+
+A file that comes from a backup, a disk image, a synced folder or another device can be older than what this device saved last, and it can't tell. Open it with `Recovery::OldCopy(&packet)` and a whole packet of
+another device. Take in the packets of the others too, before the first edit.
+
+- If the others had received all that this device saved, everything is back.
+- If not, what this device saved after its last send is gone, and no merge brings it back. Nothing else is lost. You can seldom know which it was, so say it to the person who uses the program.
+- If nobody can be reached yet, show the file, and wait with edits. A write to a register, a map or a list could get an earlier time than one that the file has forgotten, and lose to it.
+
+With `Recovery::Latest` in place of it you get no error. The document then lacks edits until the others send them again.
+
+### From a file of 0.3
+
+`open` refuses a bare state with `Kind`. Take it over once, with a new id, and save the result:
+
+```rust
+let pair = Document::adopt(scope, id, Settings::from_bytes(&old_file)?);
+```
+
+Devices can go over one after the other. Until the last one has, an updated one and an old one refuse each other's messages. Nothing is lost by that: each keeps its edits, and sends them once both are updated.
+Send whole packets then. 0.3 can't read the new file, so keep a copy of the old one until you are sure of the update. Don't go back to it after an edit.
+
+Give `adopt` the state that the device saved last, never a change or a message: those lack removals.
+
+### A new version of your program
+
+If a type, its order, its bytes or the unit of `now` changes, take a new schema number, and [start afresh](#starting-afresh): one device opens the old file with the old scope and type, and writes the values into a
+`Document::new` with the new schema and the next generation. The others start with `new` in the new scope, and receive its packet. `one_device_rebuilds_for_a_new_schema` in
+[`src/tests/document.rt`](../src/tests/document.rt) does it. Don't let each device convert its own file: a list would then hold each item twice.
+
+### What the label can't do
+
+- It is no signature. Whoever can write a packet can write any label, also yours, over a state of another document. A Document takes it. So take packets only over a channel that shows who sent them.
+- It says nothing about what your program means. Two versions that count `now` in seconds and in milliseconds under one schema number merge without an error, and the milliseconds win for good.
+- It names the last writer, and nothing checks that nobody else has that id.
 
 ## Maps
 
@@ -229,8 +266,7 @@ put there, that way gets longer with every edit. The rows with a change of 33 KB
 
 ## Saving and loading a state
 
-This section covers bare states and Replica. For a [Document](#start-and-save),
-keep the whole file returned with the pending handle.
+This section is about bare states and `Replica`. A [Document](#document) gives you the bytes of its file and of its packets, with their label.
 
 `Stored` is a trait. With `use rejoin::Stored`, every type here has `to_bytes(&self) -> Vec<u8>` and `from_bytes(&[u8]) -> Option<Self>`. [`format.md`](format.md) has the bytes.
 
@@ -254,11 +290,8 @@ A change and a whole state have the same type and go through the same two calls,
 - If `from_bytes` gives `None` for a message, nothing of it was taken. Tell the sender, or at least don't say that it arrived, so that it is sent again.
 - No part of the bytes says which site wrote them, though its id can be in them many times. Nor do they list who wrote: an id can be missing there though its site has written. Keep the id beside the file, and never choose a new one by
   looking at which are absent.
-- Follow the [commit and recovery rule](guarantees.md#commit-and-recovery). Replay enough genuine messages to cover the last
-  commit before resuming from an older checkpoint. If you cannot establish this, retire that writer and report the gap.
-  A new id prevents reuse of numbers. It cannot recover lost receipts.
-- The [settings example](../examples/settings/src/main.rt) writes, syncs and renames a file. Check what makes replacement
-  durable on your system, including the directory entry. A valid file can still be stale.
+- After a restart, go on only from the last file. From an older one, see [below](#after-a-restart-or-a-restore). [The exact rule](verification.md#commit-and-recovery).
+- The [settings example](../examples/settings/src/main.rt) writes, syncs and renames a file, and syncs the folder.
 
 <!-- example: examples/restore/src/lib.rt 60-65 -->
 ```rattle
@@ -284,9 +317,7 @@ pub fn written_and_read<S: Stored>(state: &S) -> Option<S>
 
 ### After a restart or a restore
 
-For [Document](#start-and-save), always open under a fresh id.
-With Replica, you may claim the previous id after a restart if you
-have exclusive use of it and the last file this site saved.
+A [Document](#an-old-copy-of-the-file) gets a new id at each start. With a `Replica`, you may go on under the old id if nobody else uses it and the file is the last one that this site saved.
 
 `from_bytes` can't check that, since an old copy is a good state too. So your program, or the person who uses it, has to assume an old copy in these cases:
 
@@ -299,10 +330,8 @@ Under the old id, a counter that others know as 15 and that went back to 10 woul
 1. Claim a new id. If you keep ids, save it beside the state.
 2. Before the first edit, merge a whole state of another site, or of several if they have heard different things. That brings back all that this site had sent and they had merged. A write to a
    register or a map, and a `set` or `move_to` in a list, needs this step also under a new id: made to the old state, it can get an earlier time than a write that the state has forgotten, and lose to it.
-   A new id prevents collisions on increments, adds and inserts. Keeping
-   all the old work also requires [coverage](guarantees.md#commit-and-recovery).
-3. Stop if the missing work cannot be recovered. Tell the user what is missing.
-   If the only copy of an unsent edit was on a lost disk, no merge can recover it.
+   A new id keeps increments, adds and inserts apart from the old ones.
+3. What only the lost file had is gone, and no merge brings it back. Say it to the person who uses the program.
 
 An id that lies beside the state is restored and copied with it. So a program can also draw a new id at each start, and keep none. You still need steps 2 and 3 for an old file. A new id costs this much.
 
@@ -312,7 +341,7 @@ An id that lies beside the state is restored and copied with it. So a program ca
 | `GCounter`, `OrSet` | 16 bytes for ever for each id that edited, and twice that for a `PnCounter` that went up and down. `change()` of a counter has only the counts of the new id, so send the whole state once after a start |
 | `List` | no bytes. But what you put into one gap before and after a start counts as put there by two sites, so items of a third can land between |
 
-[`examples/settings`](../examples/settings/src/main.rt) does so, since it has a map. `Device::laptop` with `Recovery::Covering` shows step 2. It also locks its file: a program that is started twice would write over
+[`examples/settings`](../examples/settings/src/main.rt) does so, and `Device::laptop` with `Recovery::OldCopy` shows step 2. It also locks its file: a program that is started twice would write over
 what it saved itself.
 
 ## Starting afresh
@@ -324,14 +353,14 @@ deletes the new first item. If it takes a new id, an old insert brings back an i
 
 So keep the state as it is while such a message can arrive. If it gets too large, start a new document:
 
-1. Put a mark of your own, such as four letters, and a number in front of every file and message: the *generation* of the document. Merge only what has the same generation as your state. What has no mark is of the oldest one. A number alone can't be told from the first byte of a state, which is a small number too.
+1. With a [Document](#document), raise `generation` in its scope: it then refuses what belongs to the old one. Without, put a mark of your own, such as four letters, and a number in front of every file and message: the *generation* of the document. Merge only what has the same generation as your state. What has no mark is of the oldest one. A number alone can't be told from the first byte of a state, which is a small number too.
 2. Let all sites stop editing and exchange what they have. Edits of a site that you can't reach now can't be merged later: somebody has to make them again by hand.
 3. One site makes the new state from the values, and saves it with the next generation. The others take over this state. If each made its own, every item of a list would be there twice.
 4. Forget the ids of items that you kept elsewhere, such as the selected one. An old id can be that of another item now.
 
 ## Before you merge what somebody sent
 
-A state can speak for every site, also for yours, and a merge has no way back. So take states only from sites that you trust, or from a channel that signs them. What a
+A state can speak for every site, also for yours, and a merge has no way back. With a Document, `peek` gives you the state of a packet to compare. So take states only from sites that you trust, or from a channel that signs them. What a
 wrong one can do, and what to look at first:
 
 | Type | What a wrong state can do | Compare before the merge |
