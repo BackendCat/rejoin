@@ -30,6 +30,9 @@ with tempfile.TemporaryDirectory() as folder:
                      ("add", "title", "line"), ("add", "title", "two", "words", "tag"),
                      ("repair", "file", "extra")]:
             run(*args, ok=False)
+        for name in ("note", "note.new", "note.damaged", "lock"):
+            run("send", root / name, ok=False)
+        run("receive", root / "absent", ok=False)
 
     bad_arguments()
     assert not list(root.iterdir())

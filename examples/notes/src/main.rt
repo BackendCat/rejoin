@@ -244,11 +244,10 @@ fn run(args: &[String]) -> Result<(), Trouble> {
             Device::open(folder, Recovery::Latest, false)?.add(title, line, tag)?.print();
         }
         ("send", Some(packet), None, _) => {
-            let device = Device::open(folder, Recovery::Latest, false)?;
             // These names belong to the store even while the files are absent.
             let path = std::path::Path::new(packet);
             if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
-                if matches!(name.to_str(), Some("note.new") | Some("note.damaged")) {
+                if matches!(name.to_str(), Some("note") | Some("lock") | Some("note.new") | Some("note.damaged")) {
                     let dir = if parent.as_os_str().is_empty() { fs::metadata(".")? } else { parent.metadata()? };
                     let store = fs::metadata(folder)?;
                     if dir.dev() == store.dev() && dir.ino() == store.ino() {
@@ -256,6 +255,7 @@ fn run(args: &[String]) -> Result<(), Trouble> {
                     }
                 }
             }
+            let device = Device::open(folder, Recovery::Latest, false)?;
             // Compare the open file under the store lock. Another name may reach the same file.
             // Exclusive creation also refuses a dangling link to a reserved name.
             let mut out = OpenOptions::new().write(true).create_new(!fs::exists(packet)?).mode(0o600).open(packet)?;
@@ -275,7 +275,8 @@ fn run(args: &[String]) -> Result<(), Trouble> {
             out.write_all(&device.note.packet())?;
         }
         ("receive", Some(packet), None, _) => {
-            Device::open(folder, Recovery::Latest, false)?.receive(&fs::read(packet)?)?.print();
+            let bytes = fs::read(packet)?;
+            Device::open(folder, Recovery::Latest, false)?.receive(&bytes)?.print();
         }
         _ => return Err(Trouble::Usage),
     }
