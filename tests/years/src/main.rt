@@ -32,11 +32,10 @@ fn hex(bytes: &[u8]) -> String {
 
 fn unhex(text: &str) -> Vec<u8> {
     let digit = |at: u8| (at as char).to_digit(16).unwrap() as u8;
+    assert!(text.len() % 2 == 0);
     let mut bytes = Vec::with_capacity(text.len() / 2);
     for pair in text.as_bytes().chunks(2) {
-        if pair.len() == 2 {
-            bytes.push(digit(pair[0]) * 16 + digit(pair[1]));
-        }
+        bytes.push(digit(pair[0]) * 16 + digit(pair[1]));
     }
     bytes
 }

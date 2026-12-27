@@ -15,14 +15,32 @@ use std::vec::Vec;
 
 use crate::{Document, GCounter, List, LwwMap, LwwRegister, OrSet, PnCounter, Recovery, Replica, Scope, Stored};
 
-fn from_hex(text: &str) -> Vec<u8> {
+fn decode_hex(text: &str) -> Option<Vec<u8>> {
     let digits = text.as_bytes();
+    if digits.len() % 2 != 0 {
+        return None;
+    }
+    let digit = |byte: u8| {
+        if byte >= b'0' && byte <= b'9' { Some(byte - b'0') }
+        else if byte >= b'a' && byte <= b'f' { Some(byte - b'a' + 10) }
+        else { None }
+    };
     let mut bytes = Vec::new();
     for at in 0..digits.len() / 2 {
-        let digit = |byte: u8| if byte >= b'a' { byte - b'a' + 10 } else { byte - b'0' };
-        bytes.push(digit(digits[2 * at]) * 16 + digit(digits[2 * at + 1]));
+        bytes.push(digit(digits[2 * at])? * 16 + digit(digits[2 * at + 1])?);
     }
-    bytes
+    Some(bytes)
+}
+
+fn from_hex(text: &str) -> Vec<u8> {
+    decode_hex(text).unwrap()
+}
+
+#[test]
+fn a_saved_sample_needs_two_hex_digits_per_byte() {
+    assert!(from_hex("0aff") == [10, 255]);
+    assert!(decode_hex("0af").is_none());
+    assert!(decode_hex("0:").is_none());
 }
 
 /// The state, which this version still saves as the same bytes.
