@@ -30,8 +30,8 @@ fn share_a_set() -> Result<bool, Overflow>
 }
 
 /// A repeated delivery counts nothing twice.
-fn share_a_counter() -> Result<u128, Overflow>
-    ensures { result ≡ Ok 12 }
+fn share_a_counter() -> Result<(u128, u128), Overflow>
+    ensures { result ≡ Ok (12, 12) }
 {
     let mut one = Replica::claim(1, GCounter::new());
     let mut other = Replica::claim(2, GCounter::new());
@@ -39,14 +39,15 @@ fn share_a_counter() -> Result<u128, Overflow>
     other.increment(7)?;
     one.merge(other.state());
     one.merge(other.state());
-    Ok(one.state().value())
+    other.merge(one.state());
+    Ok((one.state().value(), other.state().value()))
 }
 
 /// Always ends and never panics. `main` writes, and a write may block, so it can't promise to end.
 fn all_is_as_expected() -> bool
     ensures { result ≡ true }
 {
-    share_a_set() == Ok(true) && share_a_counter() == Ok(12)
+    share_a_set() == Ok(true) && share_a_counter() == Ok((12, 12))
 }
 
 const REPORT: [u8; 62] = *b"the sites agree: the set holds 7 and 8, and the counter is 12\n";
