@@ -12,6 +12,7 @@ import subprocess
 import sys
 from collections import Counter
 from contextlib import ExitStack, contextmanager
+from itertools import combinations
 
 LAST_TIME = 2**64 - 1
 KINDS = ["count", "register", "map", "set", "list", "note"]
@@ -44,7 +45,7 @@ class Model:
 
     def __init__(self, kind):
         self.parts = PARTS.get(kind, [kind])
-        self.edits, self.orders = [], {}
+        self.edits, self.orders = [], set()
 
     def of(self, part, seen):
         return [self.edits[at] for at in sorted(seen) if self.edits[at]["part"] == part]
@@ -114,10 +115,9 @@ class Model:
             f"the list has {shown}, not {items}"
         # Which of two items goes first depends on the last place of each and on nothing else, whoever looks and whatever came between.
         places = [items[item][1] for item, _ in shown]
-        for at, one in enumerate(places):
-            for other in places[at + 1:]:
-                assert self.orders.setdefault((one, other), True), "two items changed their order though nobody moved them"
-                assert self.orders.setdefault((other, one), False) is False, "two items changed their order though nobody moved them"
+        for one, other in combinations(places, 2):
+            self.orders.add((one, other))
+            assert (other, one) not in self.orders, "two items changed their order though nobody moved them"
 
 
 class Device:
