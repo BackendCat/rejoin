@@ -36,6 +36,11 @@ done
 failed=0
 for patch; do
   copy
+  markers=$(awk '/^Refused:/ { if (!/^Refused: [^[:space:]]/) exit 1; print substr($0,10); seen=1 }
+                 END { if (!seen) exit 1 }' "$patch") || {
+    echo "$patch: missing or invalid Refused: diagnostic" >&2
+    exit 1
+  }
   patch --quiet -d "$work" -p1 < "$patch"
   if passes "$(basename "$(dirname "$patch")")"; then
     echo "accepted: $patch" >&2
@@ -44,7 +49,7 @@ for patch; do
   fi
   while read -r text; do
     grep -qF -- "$text" "$log" || { echo "$patch: refused, but not with: $text" >&2; failed=1; }
-  done < <(sed -n 's/^Refused: //p' "$patch")
+  done <<< "$markers"
 done
 [ "$failed" = 0 ] && echo "every patch is refused where it says"
 exit "$failed"
