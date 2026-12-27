@@ -71,7 +71,7 @@ class Model:
         gone = {edit["item"] for edit in edits if edit["does"] == "cut"}
         found = {}
         for edit in edits:
-            if edit["item"] in gone or edit["does"] == "cut":
+            if edit["item"] in gone:
                 continue
             value, place = found.get(edit["item"], (None, None))
             rank = (edit["time"], edit["writer"])
