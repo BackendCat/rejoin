@@ -128,3 +128,13 @@ with tempfile.TemporaryDirectory() as folder:
     (peer / "note").write_bytes(raw)
     assert b"last" not in run("repair", device=peer, error=b"note.damaged. Edits may be missing")
     assert (peer / "note.damaged").read_bytes() == raw
+
+    displays = set()
+    for i, (line, tag) in enumerate([("x\n+ y", "z"), ("x", "y\n+ z"), (r"x\n+ y", "z")]):
+        folder = root / str(i)
+        folder.mkdir()
+        shown = run("add", "T\r\n# T", line, tag, device=folder)
+        assert shown == run("show", device=folder)
+        assert shown.startswith(b"# T\\r\\n# T\n") and len(shown.splitlines()) == 3
+        displays.add(shown)
+    assert len(displays) == 3

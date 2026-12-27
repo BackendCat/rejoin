@@ -170,15 +170,30 @@ impl Device {
     fn print(&self) {
         let (title, (lines, tags)) = self.note.view();
         if let Some(title) = title.value() {
-            println!("# {title}");
+            println!("# {}", field(title));
         }
         for line in lines.items() {
-            println!("- {}", line.value);
+            println!("- {}", field(line.value));
         }
         for tag in tags.values() {
-            println!("+ {tag}");
+            println!("+ {}", field(tag));
         }
     }
+}
+
+// Keep each field on one line and distinguish a literal backslash.
+#[unconfined]
+fn field(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 // On Cut, complete frames precede a short header or body. In a header,
