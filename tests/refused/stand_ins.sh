@@ -35,6 +35,9 @@ refuses 'abbrev pub greatest' "$cmp" 's/^mod _ {A : Type 0} where/mod _ {A B : T
 refuses 'from native.Bool use leb' "$cmp" 's/^from native.Bool use ltb/from native.Bool use leb/'
 refuses 'ours' "$cmp" '/^pub data Ordering/i ours : ℕ\nours = 0\n'
 refuses 'nothing to compare' "$cmp" '/^pub data/,$d'
+tree=std/specs/Collections/BTree.antt
+refuses 'abbrev pub lookup' "$tree" '/^mod _ {K V /s/where$/where /; s/^  lookup query .* = .*/  lookup query (first ∷ rest) = none/'
+refuses 'unfinished module header' "$tree" '/^mod _ {K V /s/where$/wher/'
 refuses 'pub ours' "$linked" '$a \\npub ours : ℕ\nours = 0'
 
 [ "$failed" = 0 ] && echo "every changed stand-in is refused"
