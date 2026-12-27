@@ -217,7 +217,8 @@ class Life:
         """An edit in words for the program, and as the model has it. None if there is nothing to edit."""
         add = lambda **edit: self.model.add(part=part, writer=device.writer, **edit)
         if part == "count":
-            by = [a % 9, a % 9, 2**63, LAST_TIME][min(b % 40, 3) if b % 40 > 1 and b % 5 == 0 else 0]
+            draw = b % 40
+            by = 2**63 if draw == 2 else LAST_TIME if draw and draw % 5 == 0 else a % 9
             by = by if does % 3 else -by
             mine = [edit["by"] for edit in self.model.of("count", seen) if edit["writer"] == device.writer and edit["does"] == ("more" if does % 3 else "less")]
             words = ["more" if does % 3 else "less", abs(by)]
@@ -237,7 +238,8 @@ class Life:
             entries = self.model.entries(seen)
             same = [at for at, other in entries.items() if other == value]
             if does % 2:
-                # Who adds a value again has replaced only its own older add, and an add says nothing of others.
+                # This log tracks membership. Keep all adds until a removal sees them,
+                # even though the set stores just the latest observed replacement.
                 return ["add", value], add(does="add", value=value, undoes=[])
             return ["remove", value], add(does="remove", undoes=same)
         # A list.

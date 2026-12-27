@@ -34,6 +34,27 @@ class Releases(unittest.TestCase):
             years.main()
 
 
+class GeneratedEdits(unittest.TestCase):
+    def test_large_counter_increments(self):
+        life = years.Life("count", {})
+        device = life.devices[0]
+        values = {life.edit_of("count", device, set(), "", 3, b, 1)[0][1] for b in range(40)}
+        self.assertEqual(values, {3, 2**63, years.LAST_TIME})
+
+    def test_repeated_add_and_concurrent_removal(self):
+        life = years.Life("set", {})
+        def edit(writer, seen, op):
+            device = life.devices[writer]
+            device.writer = writer
+            return life.edit_of("set", device, seen, "", 3, 0, op)[1]
+        first = edit(1, set(), 1)
+        again = edit(2, {first}, 1)
+        removed = edit(1, {first}, 0)
+        life.model.check_set({first, again, removed}, "s 3")
+        later = edit(1, {first, again, removed}, 0)
+        life.model.check_set({first, again, removed, later}, "s")
+
+
 class Display(unittest.TestCase):
     def test_unique_keys_in_order(self):
         model = Model("map")
