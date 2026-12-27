@@ -1,13 +1,11 @@
 """A recovered note must be either the old display or the entire new one."""
 from pathlib import Path
 import random
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-with patch.object(sys, "argv", ["crashes.py", "/unused", "0", "0"]):
-    import crashes
+import crashes
 
 
 class Recovery(unittest.TestCase):
@@ -47,7 +45,7 @@ class Recovery(unittest.TestCase):
         self.trial("", restart=(0, "", ""))
 
     def test_real_status(self):
-        with patch.object(crashes.subprocess, "run") as child:
+        with patch.object(crashes, "program", "/unused", create=True), patch.object(crashes.subprocess, "run") as child:
             child.return_value.returncode = 1
             self.assertEqual(crashes.run(0, True, "trial")[0], 1)
 

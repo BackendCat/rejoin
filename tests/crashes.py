@@ -7,7 +7,6 @@ one that was stopped, never by half.
 """
 import os, random, resource, shutil, signal, subprocess, sys, tempfile
 
-program, count, seed = os.path.abspath(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 starts = kills = kept = 0
 
 def run(limit, full, *args):
@@ -90,22 +89,24 @@ def step(folder, acked, tried, args, rng, root):
             assert recovered in (before, out), (args, cut, "partial save", recovered, before, out)
         raise AssertionError((args, "no successful cut", cut, err))
 
-for history in range(seed, seed + count):
-    rng = random.Random(history)
-    root = tempfile.mkdtemp(dir="/dev/shm")
-    have = {}
-    for name in "ab":
-        os.mkdir(f"{root}/{name}")
-        have[name] = step(f"{root}/{name}", set(), set(), [], rng, root)
-    for turn in range(3):
-        name = rng.choice("ab")
-        folder = f"{root}/{name}"
-        if rng.random() < .7 or not have["a"] | have["b"]:
-            line = f"{history}-{turn}" + "x" * rng.randrange(60)
-            have[name] = step(folder, have[name], {line}, ["add", f"title {turn}", line, "t" + line], rng, root)
-        else:
-            other = "b" if name == "a" else "a"
-            assert run(None, False, f"{root}/{other}", "send", root + "/packet")[0] == 0
-            have[name] = step(folder, have[name], have[other], ["receive", root + "/packet"], rng, root)
-    shutil.rmtree(root)
-print(f"histories {count} starts {starts} cuts {kills} cut saves that were whole all the same {kept}")
+if __name__ == "__main__":
+    program, count, seed = os.path.abspath(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+    for history in range(seed, seed + count):
+        rng = random.Random(history)
+        root = tempfile.mkdtemp(dir="/dev/shm")
+        have = {}
+        for name in "ab":
+            os.mkdir(f"{root}/{name}")
+            have[name] = step(f"{root}/{name}", set(), set(), [], rng, root)
+        for turn in range(3):
+            name = rng.choice("ab")
+            folder = f"{root}/{name}"
+            if rng.random() < .7 or not have["a"] | have["b"]:
+                line = f"{history}-{turn}" + "x" * rng.randrange(60)
+                have[name] = step(folder, have[name], {line}, ["add", f"title {turn}", line, "t" + line], rng, root)
+            else:
+                other = "b" if name == "a" else "a"
+                assert run(None, False, f"{root}/{other}", "send", root + "/packet")[0] == 0
+                have[name] = step(folder, have[name], have[other], ["receive", root + "/packet"], rng, root)
+        shutil.rmtree(root)
+    print(f"histories {count} starts {starts} cuts {kills} cut saves that were whole all the same {kept}")
