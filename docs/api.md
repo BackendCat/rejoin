@@ -13,13 +13,13 @@ bazel_dep(name = "rejoin")
 git_override(
     module_name = "rejoin",
     remote = "https://github.com/BackendCat/rejoin.git",
-    tag = "v1.0.0",
+    tag = "v1.0.1",
 )
 
 bazel_dep(name = "rattle")
 local_path_override(
     module_name = "rattle",
-    # the rattle/ folder in the checkout, such as rejoin-1.0.0/.cache/upstream/rattle
+    # the rattle/ folder in the checkout, such as rejoin-1.0.1/.cache/upstream/rattle
     path = "/path/to/rattle/rattle",
 )
 ```

@@ -170,7 +170,7 @@ With a journal, also:
 
 ## Using another release
 
-The [caller](first-use.md) pins v1.0.0. In 1.x the [public API, named proof imports and stored bytes](stable.md) stay compatible.
+The [caller](first-use.md) pins v1.0.1. In 1.x the [public API, named proof imports and stored bytes](stable.md) stay compatible.
 Rebuild your program and its proofs with the stated compiler. Keep the same scope and writer allocation when upgrading from 0.5.1. No conversion is needed.
 
 If you copied the 0.5 notes example, replace it. Older versions could overwrite the note on `send` or report a repair without a note.

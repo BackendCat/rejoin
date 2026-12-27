@@ -75,8 +75,8 @@ Start in an empty directory on x86-64-v3 Linux. You need Bash, Git, GCC, Python 
 
 ```sh
 command -v bazel >/dev/null &&
-  curl -fL https://github.com/BackendCat/rejoin/archive/refs/tags/v1.0.0.tar.gz | tar -xz &&
-  cd ./rejoin-1.0.0 && mkdir -p .cache/upstream &&
+  curl -fL https://github.com/BackendCat/rejoin/archive/refs/tags/v1.0.1.tar.gz | tar -xz &&
+  cd ./rejoin-1.0.1 && mkdir -p .cache/upstream &&
   curl -fL https://github.com/BackendCat/rattle-prebuilt/releases/download/rattle-3237c1496/rattle-3237c1496-linux-x86_64.tar.zst |
   tar --zstd -xC .cache/upstream &&
   bazel run //examples/hello

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 - Unreleased
+
+The guide explains insert behavior and the conditions behind the timings. The recovery tests check their inputs more closely.
+
 ## 1.0.0 - 2026-12-26
 
 The [1.x contract](docs/stable.md) keeps the public calls, types, error cases,

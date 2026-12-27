@@ -2,7 +2,7 @@
 
 module(
     name = "rejoin",
-    version = "1.0.0",
+    version = "1.0.1",
 )
 
 bazel_dep(name = "rattle")
