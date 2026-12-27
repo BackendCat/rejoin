@@ -47,6 +47,17 @@ with tempfile.TemporaryDirectory() as folder:
     assert stale.read_bytes() == b"old unfinished write"
     assert b"first" in run("show")
     assert note.stat().st_mode & 0o077 == 0
+    base = note.read_bytes()
+    header = (24).to_bytes(8, "little") * 2
+    for n in range(9, 16):
+        raw = base + header[:n-1] + bytes([header[n-1] ^ 1])
+        note.write_bytes(raw)
+        run("show", ok=False, error=b"damaged")
+        assert note.read_bytes() == raw and not copy.exists()
+    # A partial matching header and a partial body remain recoverable.
+    for tail in (bytes(15), header[:9], header[:15], header + bytes(23)):
+        note.write_bytes(base + tail)
+        assert b"first" in run("show", error=b"incomplete")
     sub = root / "other"
     sub.mkdir()
     for reserved in (stale, copy):
@@ -84,7 +95,7 @@ with tempfile.TemporaryDirectory() as folder:
     run("repair", packet, ok=False, limit=True)
     assert note.read_bytes() == damaged
     copy.rename(root / "short")
-    repaired = run("repair", packet)
+    repaired = run("repair", packet, error=b"note.damaged. Edits may be missing")
     assert sorted(row for row in repaired.splitlines() if row.startswith(b"- ")) == [b"- first", b"- remote", b"- second"]
     assert repaired == run("show")
     assert copy.read_bytes() == damaged
@@ -107,6 +118,13 @@ with tempfile.TemporaryDirectory() as folder:
     run("repair", ok=False)
     assert copy.read_bytes() == damaged and note.read_bytes() == before
     copy.rename(root / "previous")
-    assert b"second" in run("repair")
+    assert b"second" in run("repair", error=b"note.damaged. Edits may be missing")
     assert copy.read_bytes() == before
     print("read refusal, short copy, first repair, occupied name, retry passed")
+
+    run("add", "title", "last", "tag", device=peer)
+    raw = bytearray((peer / "note").read_bytes())
+    raw[-1] ^= 1
+    (peer / "note").write_bytes(raw)
+    assert b"last" not in run("repair", device=peer, error=b"note.damaged. Edits may be missing")
+    assert (peer / "note.damaged").read_bytes() == raw

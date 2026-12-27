@@ -241,15 +241,14 @@ And at the start of the program:
         let bytes = fs::read(&path)?;
         let (file, damaged) = match Journal::latest(&bytes) {
             Ok(file) => (file, false),
-            Err(Error::Cut(file)) => {
+            Err(Error::Cut(file)) if !contradictory_header(&bytes) => {
                 eprintln!("incomplete journal tail, using the preceding save");
                 (file, false)
             }
-            Err(Error::Damaged(file)) => {
-                if !repair { return Err(Trouble::Damaged) }
-                (file, true)
-            }
+            Err(Error::Damaged(file)) | Err(Error::Cut(file)) => (file, true),
         };
+        if damaged && !repair { return Err(Trouble::Damaged) }
+
         let save = match Document::<Note>::open(SCOPE, new_id()?, &file, recovery) {
             Ok(save) => save,
             Err(why) => return Err(Trouble::CannotOpen(why)),
@@ -259,6 +258,7 @@ And at the start of the program:
             copy.write_all(&bytes)?;
             copy.sync_all()?;
             File::open(folder)?.sync_all()?;
+            eprintln!("Saved the original as note.damaged. Edits may be missing. Merge other copies before editing.");
         }
         store.start(save)
 ```
