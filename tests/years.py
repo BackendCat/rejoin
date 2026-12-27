@@ -18,6 +18,11 @@ PARTS = {"note": ["map", "list", "count", "set"]}
 stats = Counter()
 
 
+def supports(version, minor):
+    """Documents arrived in 0.4, multipart notes and journals in 0.5."""
+    return version == "current" or tuple(map(int, version.split("."))) >= (0, minor)
+
+
 class Desk:
     """A program that holds the documents of one kind in memory. Slots are never used twice, so it serves many lives."""
 
@@ -145,7 +150,7 @@ class Life:
         """The program replaces the file, or appends to the journal, and may stop before, between or after. True if it goes on."""
         assert answer.startswith("ok "), answer
         file = answer[3:]
-        journals = device.version == "0.5.0" and (luck >> 8) % 2 if anew else device.disk[0] == "journal"
+        journals = supports(device.version, 5) and (luck >> 8) % 2 if anew else device.disk[0] == "journal"
         if journals:
             if anew or (luck >> 9) % 8 == 0:
                 form = "journal", self.ask(device, "start", file)
@@ -161,9 +166,9 @@ class Life:
             # Only a part of what was appended is there.
             length = len(form[1]) - len(device.disk[1])
             kept = (luck >> 12) % (length // 2) * 2
-            before = self.desks["0.5.0"].ask("latest", device.slot, device.disk[1])
+            before = self.ask(device, "latest", device.disk[1])
             device.disk = "journal", device.disk[1] + form[1][len(device.disk[1]):][:kept], device.disk[2]
-            after = self.desks["0.5.0"].ask("latest", device.slot, device.disk[1])
+            after = self.ask(device, "latest", device.disk[1])
             assert after.split()[1] == before.split()[1] and after.split()[0] == ("cut" if kept else "ok"), "a cut append is read wrongly"
             stats["cut inside"] += 1
         else:
@@ -178,14 +183,13 @@ class Life:
         self.model.check(device.seen, device.shown)
         return True
 
-    def start(self, device, luck, packet=None):
+    def start(self, device, luck, packet=None, final=False):
         """A program begins, with another id, and as whatever release is there."""
         if device.version:
             self.ask(device, "crash")
-        names = [name for name in self.desks if name != "0.3.0"]
-        device.version = names[luck % len(names)]
-        if device.disk and device.disk[0] == "journal":
-            device.version = "0.5.0"
+        minor = 5 if device.disk and device.disk[0] == "journal" else 4
+        names = [name for name in self.desks if supports(name, minor)]
+        device.version = names[0] if final else names[luck % len(names)]
         self.desks[device.version].slot += 1
         device.slot, device.writer = self.desks[device.version].slot, self.draw()
         luck >>= 3
@@ -329,7 +333,7 @@ class Life:
         elif name == "send":
             self.packets.append((self.ask(device, "packet"), device.seen))
             if device.disk[0] == "journal" and c % 4 == 0:
-                self.damage(device.disk[1], b, luck)
+                self.damage(self.desks[device.version], device.disk[1], b, luck)
         elif name == "copy":
             self.copies.append(device.disk)
         elif name == "restore" and self.copies:
@@ -365,14 +369,13 @@ class Life:
         stats["heard"] += 1
         self.save(device, answer, device.seen | theirs, luck)
 
-    def damage(self, journal, b, luck):
+    def damage(self, desk, journal, b, luck):
         """One byte goes bad. The journal has to say so, and to give what was saved last before that place."""
         ends, raw = [0], bytes.fromhex(journal)
         while ends[-1] < len(raw):
             ends.append(ends[-1] + 16 + int.from_bytes(raw[ends[-1]:][:8], "little"))
         at = b % len(raw)
         bad = raw[:at] + bytes([raw[at] ^ (luck % 255 + 1)]) + raw[at + 1:]
-        desk = self.desks["0.5.0"]
         good = max(end for end in ends if end <= at)
         before = desk.ask("latest", 0, raw[:good].hex()).split(" ")[1]
         state, file = desk.ask("latest", 0, bad.hex()).split(" ")
@@ -429,7 +432,7 @@ class Life:
             if device.disk and device.disk[1] == "-":
                 device.disk = None
             for _ in range(2):
-                self.start(device, calm)
+                self.start(device, calm, final=True)
         everything = frozenset().union(*(device.seen for device in self.devices))
         packets = [(self.ask(device, "packet"), device.seen) for device in self.devices]
         for device in self.devices:
@@ -485,7 +488,7 @@ def shortest(kind, programs, steps):
 
 def open_desks(programs, kind):
     if kind == "note":
-        programs = {"0.5.0": programs["0.5.0"]}
+        programs = {v: path for v, path in programs.items() if supports(v, 5)}
     return {version: Desk(program, kind) for version, program in programs.items()}
 
 
@@ -498,9 +501,18 @@ def close(desks):
 
 def main():
     first, lives = int(sys.argv[1]), int(sys.argv[2])
-    programs = {"0.5.0": sys.argv[3]} if "=" not in sys.argv[3] else {}
-    programs |= dict(word.split("=", 1) for word in sys.argv[3:] if "=" in word)
-    kinds = [kind for kind in KINDS if kind != "note" or "0.5.0" in programs]
+    programs = {}
+    for index, word in enumerate(sys.argv[3:]):
+        if index == 0 and "=" not in word:
+            version, path = "current", word
+        else:
+            version, path = word.split("=", 1)
+        if version in programs:
+            raise ValueError(f"duplicate release {version}")
+        programs[version] = path
+    if not any(supports(v, 4) for v in programs):
+        raise ValueError("need a program with Document support (0.4 or later)")
+    kinds = [kind for kind in KINDS if kind != "note" or any(supports(v, 5) for v in programs)]
     desks = {kind: open_desks(programs, kind) for kind in kinds}
     for seed in range(first, first + lives):
         kind = kinds[seed % len(kinds)]
