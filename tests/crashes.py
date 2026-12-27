@@ -21,7 +21,7 @@ def run(limit, full, *args):
         resource.setrlimit(resource.RLIMIT_CORE, (1, 1))  # With 0, a program that handles dumps would still be started.
         if limit is not None:
             resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
-    done = subprocess.run([program, *args], capture_output=True, text=True, preexec_fn=pre)
+    done = subprocess.run([program, *args], capture_output=True, text=True, preexec_fn=pre, timeout=10)
     return done.returncode, done.stdout, done.stderr
 
 def lines(out):
@@ -48,29 +48,40 @@ def step(folder, acked, tried, args, rng, root):
     if args:
         code, before, err = run(None, False, folder)
         assert code == 0, (args, err)
-    recovered = []
-    cut = 0
-    while True:
-        shutil.rmtree(trial, ignore_errors=True)
-        shutil.copytree(folder, trial)
-        code, out, err = run(cut, rng.random() < .5, trial, *args)
-        if code == 0:
-            break
-        kills += 1
-        if rng.random() < .2:  # The start that recovers is stopped as well.
-            run(rng.randrange(cut + 200), rng.random() < .5, trial)
-        recovered.append(check(trial, acked, tried, (args, cut, err)))
-        cut += 1
-    code, out, err = run(None, False, folder, *args)
-    assert code == 0, (args, err)
-    expected = acked | tried
-    assert lines(out) == expected and tags(out) == {"t" + it for it in expected}, (args, out)
-    assert len(out.splitlines()) == 2 * len(expected) + bool(expected), (args, out)
-    if args and args[0] == "add":
-        assert out.startswith("# " + args[1] + "\n"), (args, out)
-    for cut, shown in enumerate(recovered):
-        assert shown in (before, out), (args, cut, "partial save", shown, before, out)
-    return expected
+    # Keep a pristine copy. Run the unrestricted command first so a permanent
+    # error fails immediately and we can compare each cut as soon as it happens.
+    with tempfile.TemporaryDirectory(dir=root) as saved:
+        shutil.copytree(folder, saved, dirs_exist_ok=True)
+        code, out, err = run(None, False, folder, *args)
+        assert code == 0, (args, err)
+        expected = acked | tried
+        assert lines(out) == expected and tags(out) == {"t" + it for it in expected}, (args, out)
+        assert len(out.splitlines()) == 2 * len(expected) + bool(expected), (args, out)
+        if args and args[0] == "add":
+            assert out.startswith("# " + args[1] + "\n"), (args, out)
+
+        # Allow room for a staged replacement and differences in journal deltas.
+        size = os.path.getsize(folder + "/note")
+        if os.path.exists(saved + "/note"):
+            size += os.path.getsize(saved + "/note")
+        for cut in range(2 * size + 1):
+            if os.path.exists(trial):
+                shutil.rmtree(trial)
+            shutil.copytree(saved, trial)
+            code, shown, err = run(cut, rng.random() < .5, trial, *args)
+            if code == 0:
+                assert shown == out, (args, cut, "wrong acknowledgement", shown, out)
+                assert os.path.isfile(trial + "/note"), (args, cut, "missing journal")
+                status, reopened, error = run(None, False, trial)
+                assert status == 0 and reopened == out, (args, cut, "lost acknowledged save", reopened, out, error)
+                return expected
+            assert code in (1, -signal.SIGXFSZ), (args, cut, code, err)
+            kills += 1
+            if rng.random() < .2:  # The start that recovers is stopped as well.
+                run(rng.randrange(cut + 200), rng.random() < .5, trial)
+            recovered = check(trial, acked, tried, (args, cut, err))
+            assert recovered in (before, out), (args, cut, "partial save", recovered, before, out)
+        raise AssertionError((args, "no successful cut", cut, err))
 
 for history in range(seed, seed + count):
     rng = random.Random(history)
