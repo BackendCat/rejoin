@@ -148,9 +148,9 @@ impl<T: Element + Drop> List<T> {
         None
     }
 
-    /// The greatest number that this list has seen. Each edit but a removal takes the next one, so a list has at most one for each
-    /// edit. A number far above that is damage or malice, and at 2^64 - 1 all edits but removals fail for good: look at a list from
-    /// elsewhere before you merge it. Two lists with the same number can still differ by a removal.
+    /// The greatest number that this list has seen. Each insert, value change or move to a different index takes the next one.
+    /// At 2^64 - 1 only removals and moves to the same valid index work. Check a list from elsewhere before merging it.
+    /// Two lists with the same number can still differ by a removal.
     pub fn newest(&self) -> u64
         ensures { result ≡ self.now.clock }
     {

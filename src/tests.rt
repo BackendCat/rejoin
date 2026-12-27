@@ -190,6 +190,8 @@ fn the_newest_time_may_be_at_any_key() {
         }
         assert!(site.remove(newest, 300).is_ok());
         assert!(site.state().newest_time() == Some(300));
+        assert!(site.set(newest, 2, 0).is_ok());
+        assert!(site.state().newest_time() == Some(301));
     }
 }
 
@@ -545,6 +547,7 @@ fn a_full_clock_of_a_list_is_an_error_and_changes_nothing() {
     assert!(site.move_to(0, 1) == Err(EditError::Overflow));
     assert!(site.insert(3, 'x') == Err(EditError::OutOfRange));
     assert!(site.move_to(1, 1) == Ok(List::new()));
+    assert!(site.state().newest() == u64::MAX);
     assert!(site.state() == &full);
     assert!(site.remove(0).is_ok());
     assert!(values(site.state()) == "b");

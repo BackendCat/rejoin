@@ -51,8 +51,8 @@ impl<K: Element + Drop, V: Element + Drop> LwwMap<K, V> {
         &self.entries
     }
 
-    /// The greatest time of all writes. One that is far ahead of your clock came from a clock that is, and wins until
-    /// then: look at a state from elsewhere before you merge it.
+    /// The greatest time of all writes. Repeated writes can advance it past the clock. A time far ahead can hide
+    /// concurrent writes to that key. A successful write after the merge still wins over the writes it saw.
     pub fn newest_time(&self) -> Option<u64>
         ensures { result ≡ specs.lww_map.newest_time self.now }
     {
