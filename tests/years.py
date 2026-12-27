@@ -11,6 +11,7 @@ import random
 import subprocess
 import sys
 from collections import Counter
+from contextlib import ExitStack, contextmanager
 
 LAST_TIME = 2**64 - 1
 KINDS = ["count", "register", "map", "set", "list", "note"]
@@ -466,13 +467,11 @@ def play(kind, desks, steps):
 def shortest(kind, programs, steps):
     """Takes out steps as long as the life still ends badly."""
     def fails(some):
-        desks = open_desks(programs, kind)
         try:
-            play(kind, desks, some)
+            with ExitStack() as stack:
+                play(kind, open_desks(programs, kind, stack), some)
         except AssertionError as problem:
             return str(problem) or "failed"
-        finally:
-            close(desks)
         return None
 
     size = len(steps) // 2
@@ -488,17 +487,19 @@ def shortest(kind, programs, steps):
     return steps, fails(steps)
 
 
-def open_desks(programs, kind):
+@contextmanager
+def running(program, kind):
+    desk = Desk(program, kind)
+    with desk.process:
+        yield desk
+    if desk.process.returncode:
+        raise RuntimeError(f"{program} ({kind}) exited with {desk.process.returncode}")
+
+
+def open_desks(programs, kind, stack):
     if kind == "note":
         programs = {v: path for v, path in programs.items() if supports(v, 5)}
-    return {version: Desk(program, kind) for version, program in programs.items()}
-
-
-def close(desks):
-    for desk in desks.values():
-        desk.process.stdin.close()
-        desk.process.stdout.close()
-        desk.process.wait()
+    return {v: stack.enter_context(running(path, kind)) for v, path in programs.items()}
 
 
 def main():
@@ -515,17 +516,18 @@ def main():
     if not any(supports(v, 4) for v in programs):
         raise ValueError("need a program with Document support (0.4 or later)")
     kinds = [kind for kind in KINDS if kind != "note" or any(supports(v, 5) for v in programs)]
-    desks = {kind: open_desks(programs, kind) for kind in kinds}
-    for seed in range(first, first + lives):
-        kind = kinds[seed % len(kinds)]
-        steps = steps_of(seed)
-        try:
-            play(kind, desks[kind], steps)
-        except AssertionError as problem:
-            steps, last = shortest(kind, programs, steps)
-            print(f"seed {seed}, a {kind}: {problem}\nshortest: {last}", *steps, sep="\n  ")
-            return 1
-        stats[f"lives of a {kind}"] += 1
+    with ExitStack() as stack:
+        desks = {kind: open_desks(programs, kind, stack) for kind in kinds}
+        for seed in range(first, first + lives):
+            kind = kinds[seed % len(kinds)]
+            steps = steps_of(seed)
+            try:
+                play(kind, desks[kind], steps)
+            except AssertionError as problem:
+                steps, last = shortest(kind, programs, steps)
+                print(f"seed {seed}, a {kind}: {problem}\nshortest: {last}", *steps, sep="\n  ")
+                return 1
+            stats[f"lives of a {kind}"] += 1
     print(f"{lives} lives from seed {first}:", ", ".join(f"{count} {what}" for what, count in sorted(stats.items())))
     return 0
 

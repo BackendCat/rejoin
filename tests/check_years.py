@@ -11,6 +11,7 @@ class Releases(unittest.TestCase):
     def test_supplied_program_and_older_releases(self):
         args = ["years.py", "1", "0", "/now", "0.5.0=/old", "0.4.0=/single", "0.3.2=/bare"]
         with patch.object(sys, "argv", args), patch.object(years, "Desk") as desk:
+            desk.return_value.process.returncode = 0
             self.assertEqual(years.main(), 0)
         self.assertEqual([call.args[0] for call in desk.call_args_list if call.args[1] == "note"],
                          ["/now", "/old"])
@@ -27,6 +28,11 @@ class Releases(unittest.TestCase):
         life.finish()
         old.ask.assert_not_called()
         self.assertTrue(current.ask.called)
+
+    def test_failed_server_on_shutdown(self):
+        with patch.object(sys, "argv", ["years.py", "1", "0", "/usr/bin/false"]):
+            with self.assertRaisesRegex(RuntimeError, "exited with 1"):
+                years.main()
 
     def test_repeated_version_is_an_error(self):
         args = ["years.py", "1", "0", "/now", "0.5.0=/a", "0.5.0=/b"]
