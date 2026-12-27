@@ -23,6 +23,14 @@ with tempfile.TemporaryDirectory() as folder:
         assert (result.returncode == 0) == ok, (args, result)
         return result.stdout
 
+    def bad_arguments():
+        for args in [("shwo",), ("show", "extra"), ("send",), ("receive",),
+                     ("add", "title", "line"), ("add", "title", "two", "words", "tag"),
+                     ("repair", "file", "extra")]:
+            run(*args, ok=False)
+
+    bad_arguments()
+    assert not list(root.iterdir())
     run("repair", ok=False)
     assert not note.exists()
     run("add", "title", "first", "tag")
@@ -30,6 +38,11 @@ with tempfile.TemporaryDirectory() as folder:
     stale = root / "note.new"
     stale.write_bytes(b"old unfinished write")
     stale.chmod(0o644)
+    short = note.read_bytes() + b"\x01"
+    note.write_bytes(short)
+    bad_arguments()
+    assert note.read_bytes() == short
+    assert stale.read_bytes() == b"old unfinished write"
     assert b"first" in run("show")
     assert note.stat().st_mode & 0o077 == 0
     sub = root / "other"

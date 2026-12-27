@@ -198,11 +198,16 @@ fn run(args: &[String]) -> Result<(), Trouble> {
         }
         return Ok(());
     }
-    let device = Device::open(folder, Recovery::Latest, false)?;
+    if args.get(6).is_some() {
+        return Err(Trouble::Usage);
+    }
     match (word, args.get(3), args.get(4), args.get(5)) {
-        ("show", None, _, _) => device.print(),
-        ("add", Some(title), Some(line), Some(tag)) => device.add(title, line, tag)?.print(),
+        ("show", None, _, _) => Device::open(folder, Recovery::Latest, false)?.print(),
+        ("add", Some(title), Some(line), Some(tag)) => {
+            Device::open(folder, Recovery::Latest, false)?.add(title, line, tag)?.print();
+        }
         ("send", Some(packet), None, _) => {
+            let device = Device::open(folder, Recovery::Latest, false)?;
             // These names belong to the store even while the files are absent.
             let path = std::path::Path::new(packet);
             if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
@@ -232,7 +237,9 @@ fn run(args: &[String]) -> Result<(), Trouble> {
             }
             out.write_all(&device.note.packet())?;
         }
-        ("receive", Some(packet), None, _) => device.receive(&fs::read(packet)?)?.print(),
+        ("receive", Some(packet), None, _) => {
+            Device::open(folder, Recovery::Latest, false)?.receive(&fs::read(packet)?)?.print();
+        }
         _ => return Err(Trouble::Usage),
     }
     Ok(())
@@ -253,7 +260,7 @@ fn main() -> ExitCode {
         Err(Trouble::CannotOpen(why)) => eprintln!("this is no note that this version can open: {why:?}"),
         Err(Trouble::Packet(why)) => eprintln!("packet refused ({why:?}). Opening the note may have created or replaced its journal"),
         Err(Trouble::Edit) => eprintln!("edit refused. Opening the note may have created or replaced its journal"),
-        Err(Trouble::Usage) => eprintln!("notes FOLDER [add TITLE LINE TAG | send FILE | receive FILE | repair [FILE]]"),
+        Err(Trouble::Usage) => eprintln!("notes FOLDER [show | add TITLE LINE TAG | send FILE | receive FILE | repair [FILE]]"),
     }
     ExitCode::FAILURE
 }
