@@ -46,6 +46,12 @@ with tempfile.TemporaryDirectory() as folder:
     short = note.read_bytes() + b"\x01"
     note.write_bytes(short)
     bad_arguments()
+    packet = root / "packet"
+    for reserved in (note, stale):
+        packet.hardlink_to(reserved)
+        run("send", packet, ok=False)
+        assert packet.samefile(reserved)
+        packet.unlink()
     assert note.read_bytes() == short
     assert stale.read_bytes() == b"old unfinished write"
     assert b"first" in run("show")
@@ -73,9 +79,8 @@ with tempfile.TemporaryDirectory() as folder:
         assert not reserved.exists()
         run("send", sub / reserved.name)
         assert (sub / reserved.name).stat().st_size > 0
-    run("send", root / "packet")
-    assert (root / "packet").stat().st_mode & 0o077 == 0
-    packet = root / "packet"
+    run("send", packet)
+    assert packet.stat().st_mode & 0o077 == 0
     note.rename(root / "safe")
     run("repair", packet, ok=False)
     assert not note.exists()
