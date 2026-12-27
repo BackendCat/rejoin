@@ -3,12 +3,12 @@ Refused: map_as_bytes
 
 --- a/specs/Stored.antt
 +++ b/specs/Stored.antt
-@@ -56,7 +56,7 @@
+@@ -69,7 +69,7 @@
    map_fits cmp fits it = Ascends cmp it × Each fits it × (length it < 2 ^ 64)
- 
+
    abbrev pub map_bytes : (K × V → List ℕ) → List (K × V) → List ℕ
 -  map_bytes bytes it = little_endian 8 (length it) ++ all_bytes bytes it
 +  map_bytes bytes it = all_bytes bytes it
- 
- -- ---- The states. The number in front of each says which type it is, and which version of its format.
- 
+
+ -- A step and a place of a list, and `Seats` says which steps a place still has. A slot is an option of a write, and a removed item is none.
+ abbrev pub side_bytes : Side → List ℕ

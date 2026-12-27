@@ -3,8 +3,8 @@ Refused: `known.in-Some-get.field-0.now` (expected)
 
 --- a/src/list.rt
 +++ b/src/list.rt
-@@ -376,7 +376,7 @@
-     ours.len();
+@@ -389,7 +389,7 @@
+     let mut took = Vec::new();
      for (key, value) in theirs.iter() {
          if let Some(own) = ours.get(key)
 -            && own.cmp(value) != Ordering::Less

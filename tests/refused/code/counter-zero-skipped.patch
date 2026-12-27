@@ -4,9 +4,9 @@ Refused: goal loop-site-preserved
 
 --- a/src/counts.rt
 +++ b/src/counts.rt
-@@ -22,6 +22,9 @@
-     // Only a call says that a map's keys ascend, and `others` may be empty.
-     counts.len();
+@@ -29,6 +29,9 @@
+     // `others` may be empty, and then the loop calls nothing on `counts`.
+     keys_ascend(counts);
      for (site, count) in others.iter() {
 +        if *count == 0 {
 +            continue;

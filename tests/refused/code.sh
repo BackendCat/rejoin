@@ -42,7 +42,7 @@ for patch; do
     echo "$patch: missing or invalid Refused: diagnostic" >&2
     exit 1
   }
-  patch --quiet -d "$work" -p1 < "$patch"
+  patch --forward --fuzz=0 --quiet -d "$work" -p1 < "$patch"
   if passes "$(basename "$(dirname "$patch")")"; then
     echo "accepted: $patch" >&2
     failed=1
