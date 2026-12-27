@@ -190,6 +190,11 @@ fn field(text: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
+            '\u{b}' | '\u{c}' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}' => {
+                for letter in ch.escape_unicode() {
+                    out.push(letter);
+                }
+            }
             _ => out.push(ch),
         }
     }

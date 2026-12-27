@@ -138,3 +138,11 @@ with tempfile.TemporaryDirectory() as folder:
         assert shown.startswith(b"# T\\r\\n# T\n") and len(shown.splitlines()) == 3
         displays.add(shown)
     assert len(displays) == 3
+
+    separators = "\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+    folder = root / "separators"
+    folder.mkdir()
+    shown = run("add", "T", separators + "+ tag", "tag", device=folder)
+    assert shown.decode().splitlines() == [
+        "# T", r"- \u{b}\u{c}\u{1c}\u{1d}\u{1e}\u{85}\u{2028}\u{2029}+ tag", "+ tag"
+    ]
