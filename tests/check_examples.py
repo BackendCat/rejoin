@@ -36,6 +36,16 @@ class Examples(unittest.TestCase):
                 required.discard(page.relative_to(ROOT).as_posix())
         self.assertFalse(required, f"missing examples in {required}")
 
+    def test_restore_examples_include_both_functions(self):
+        blocks = re.findall(
+            r"<!-- example: examples/restore/src/lib\.rt .*? -->\n```rattle\n(.*?)\n```",
+            (ROOT / "docs/api.md").read_text(), re.DOTALL,
+        )
+        for name in ("written_and_read", "save_and_load"):
+            with self.subTest(name=name):
+                self.assertTrue(any(f"pub fn {name}<" in block and block.endswith("\n}")
+                                    for block in blocks))
+
     def test_every_occurrence(self):
         from unittest.mock import Mock
         page = Mock()

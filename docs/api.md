@@ -468,14 +468,14 @@ A change and a whole state have the same type and go through the same two calls,
 - After a restart, go on only from the last file. From an older one, see [below](#after-a-restart-or-a-restore). [The exact rule](verification.md#commit-and-recovery).
 - The [settings example](../examples/settings/src/main.rt) writes, syncs and renames a file, and syncs the folder.
 
-<!-- example: examples/restore/src/lib.rt 60-65 -->
+<!-- example: examples/restore/src/lib.rt 63-68 -->
 ```rattle
-    one == other
-}
-
 /// What was written reads back as the same state, for every type.
 pub fn written_and_read<S: Stored>(state: &S) -> Option<S>
     ensures { result ≡ Some state.now }
+{
+    S::from_bytes(&state.to_bytes())
+}
 ```
 
 - What `from_bytes` accepts is a valid state, and the input is exactly its bytes. For anything else it returns `None`. With the types of this crate it always
@@ -558,12 +558,12 @@ For a format of your own, send what the getters give you, and rebuild with the `
 | `LwwRegister<T>` | `Option<Written<T>>` with `Written { time: u64, site: u64, value: T }` |
 | `OrSet<T>` | `BTreeSet<Entry<T>>` with `Entry { value: T, dot: Dot }` and `Dot { site: u64, count: u64 }`, and the context map |
 
-<!-- example: examples/restore/src/lib.rt 19-22 -->
+<!-- example: examples/restore/src/lib.rt 22-25 -->
 ```rattle
-    OrSet::from_parts(entries, context)
-}
-
 /// The parts of a set go out as they are read, and come back through `from_parts`.
+pub fn save_and_load<T: Element + Drop>(set: &OrSet<T>) -> Option<OrSet<T>> {
+    OrSet::from_parts(set.entries().clone(), set.context().clone())
+}
 ```
 
 A state that you read from a peer or a disk may be wrong. `from_counts`, `from_parts` of a counter and `from_written` accept any parts. `OrSet::from_parts`
