@@ -9,18 +9,14 @@ cd "$(dirname "$0")/../.."
 
 build=${RATTLE_BUILD:-bazel build --noshow_progress}
 test_command=${RATTLE_TEST:-bazel test}
-work=tests/refused/work
+mkdir -p tests/refused/work
+work=$(mktemp -d tests/refused/work/run_XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
 log=$(mktemp)
-
-# What a test leaves here would be a package of this workspace.
-clear_work() {
-  mkdir -p tests/refused/work
-  find tests/refused/work -mindepth 1 -delete
-}
-trap clear_work EXIT
+trap 'rm -rf -- "$work"; rm -f -- "$log"' EXIT
 
 copy() {
-  clear_work
+  find "$work" -mindepth 1 -delete
   cp -r src specs proofs BUILD.bazel "$work"
 }
 
