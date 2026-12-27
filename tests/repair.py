@@ -17,8 +17,8 @@ with tempfile.TemporaryDirectory() as folder:
     note = root / "note"
     copy = root / "note.damaged"
 
-    def run(*args, ok=True, limit=False, error=None):
-        result = subprocess.run([program, root, *args], capture_output=True, timeout=10,
+    def run(*args, ok=True, limit=False, error=None, device=root):
+        result = subprocess.run([program, device, *args], capture_output=True, timeout=10,
                                 preexec_fn=small_disk if limit else None, umask=0o022)
         assert (result.returncode == 0) == ok, (args, result)
         if error:
@@ -68,6 +68,11 @@ with tempfile.TemporaryDirectory() as folder:
     assert b"first" in run("receive", packet)
     run("repair", packet, "extra", ok=False)
     run("add", "title", "second", "tag")
+    peer = root / "peer"
+    peer.mkdir()
+    run("receive", packet, device=peer)
+    run("add", "title", "remote", "tag", device=peer)
+    run("send", packet, device=peer)
     damaged = note.read_bytes() + bytes(16)
     note.write_bytes(damaged)
     run("show", ok=False)
@@ -79,7 +84,9 @@ with tempfile.TemporaryDirectory() as folder:
     run("repair", packet, ok=False, limit=True)
     assert note.read_bytes() == damaged
     copy.rename(root / "short")
-    assert b"first" in run("repair", packet)
+    repaired = run("repair", packet)
+    assert sorted(row for row in repaired.splitlines() if row.startswith(b"- ")) == [b"- first", b"- remote", b"- second"]
+    assert repaired == run("show")
     assert copy.read_bytes() == damaged
     assert copy.stat().st_mode & 0o077 == 0
     run("send", note, ok=False)
