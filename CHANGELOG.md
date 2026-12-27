@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.1 - Unreleased
+## 1.0.1 - 2026-12-27
 
 The guide explains insert behavior and the conditions behind the timings. The recovery tests check their inputs more closely.
 
