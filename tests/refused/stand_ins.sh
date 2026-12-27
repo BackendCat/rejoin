@@ -1,6 +1,7 @@
 #!/bin/bash
 # Changes a stand-in in a copy, and passes only if the comparison with upstream refuses it for what was changed.
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/../.."
 
 cmp=core/specs/Traits/Cmp.antt

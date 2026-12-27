@@ -12,6 +12,7 @@
 #   LOG_DIR       where each step's full output goes (default: a new temporary folder, kept only if a step fails)
 # Without RATTLE_BUILD the proved steps need `bazel` and a compiler at .cache/upstream/rattle/build/rattle.
 set -uo pipefail
+unset CDPATH
 cd "$(dirname "$0")/.."
 
 upstream=.cache/upstream

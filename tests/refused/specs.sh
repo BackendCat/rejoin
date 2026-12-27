@@ -2,6 +2,7 @@
 # Applies each patch of `specs/` to a copy, and passes only if the check refuses the declarations that the patch names.
 # A refusal for another reason, such as a text that does not parse, fails here.
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/../.."
 
 suite=$(mktemp -d)

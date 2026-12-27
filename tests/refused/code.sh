@@ -5,6 +5,7 @@
 # code.sh [PATCH...]: only these patches.
 # RATTLE_BUILD and RATTLE_TEST are the commands for a label, and MODULE goes before the label if another workspace builds it.
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/../.."
 
 build=${RATTLE_BUILD:-bazel build --noshow_progress}

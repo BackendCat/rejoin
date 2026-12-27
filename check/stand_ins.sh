@@ -1,6 +1,7 @@
 #!/bin/bash
 # Checks that what stands in for upstream's files under `check/src/` still says what upstream says.
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/src"
 
 upstream=../../.cache/upstream/rattle/library
