@@ -378,6 +378,9 @@ fn a_refusal_says_what_to_do_next() {
     // The file is good. Only the program is older or newer, or took another document's folder.
     assert!(why(SIGNED, 2, &file) == Some(OpenError::File(Refused::Scope(NOTES))));
     assert!(why(NEXT, 2, &file) == Some(OpenError::File(Refused::Scope(NOTES))));
+    // A complete foreign header says nothing about the missing body.
+    assert!(why(SIGNED, 2, &file[..33]) == Some(OpenError::File(Refused::Scope(NOTES))));
+    assert!(why(NOTES, 2, &file[..33]) == Some(OpenError::File(Refused::Damaged)));
     // Another id will do.
     assert!(why(NOTES, 1, &file) == Some(OpenError::UsedWriter));
     // It never was a file: a packet, a bare state of 0.3, nothing.

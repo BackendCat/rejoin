@@ -180,10 +180,10 @@ fn share_settings(folder: &str) -> Result<(), Trouble> {
 fn advice(why: OpenError) -> &'static str {
     match why {
         OpenError::File(Refused::Damaged) => "the file is damaged: take the backup",
-        OpenError::File(Refused::Scope(_)) => "the file is good, but of another document, or of another version of this program",
+        OpenError::File(Refused::Scope(_)) => "the header names another document or version. The contents were not checked",
         OpenError::File(Refused::Kind) => "this is no file of a document",
         OpenError::UsedWriter => "this id was used before: start again",
-        OpenError::Repair(_) => "the file is good, but the packet that should repair it is not",
+        OpenError::Repair(_) => "the file opened. Check the repair packet and its document and version",
     }
 }
 
