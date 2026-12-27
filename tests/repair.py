@@ -1,4 +1,5 @@
 """Protect both journals on repair. Run with the path to examples/notes/notes."""
+import fcntl
 from pathlib import Path
 import resource
 import subprocess
@@ -57,6 +58,15 @@ with tempfile.TemporaryDirectory() as folder:
     assert b"first" in run("show")
     assert note.stat().st_mode & 0o077 == 0
     base = note.read_bytes()
+    # A busy lock must not erase a journal linked under the lock name.
+    lock = root / "lock"
+    lock.unlink()
+    lock.hardlink_to(note)
+    with lock.open("rb") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        run("show", ok=False)
+        assert note.read_bytes() == base, (len(base), note.stat().st_size)
+    lock.unlink()
     header = (24).to_bytes(8, "little") * 2
     for n in range(9, 16):
         raw = base + header[:n-1] + bytes([header[n-1] ^ 1])

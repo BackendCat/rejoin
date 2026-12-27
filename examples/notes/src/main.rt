@@ -69,7 +69,7 @@ struct Device {
 impl Store {
     #[unconfined]
     fn lock(folder: &str) -> io::Result<Store> {
-        let lock = File::create(format!("{folder}/lock"))?;
+        let lock = OpenOptions::new().write(true).create(true).open(format!("{folder}/lock"))?;
         lock.try_lock()?;
         Ok(Store { folder: String::from(folder), lock })
     }
