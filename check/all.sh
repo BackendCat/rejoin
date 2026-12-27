@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs every check of the repository in order and prints a summary. A step whose tool is absent is skipped.
+# Runs the eight local checks in order and prints a summary. A step whose tool is absent is skipped.
 # Exit status: 0 if every step passed, 1 if one failed, 2 if none failed but some were skipped.
 #
 # Environment, all optional:
@@ -35,22 +35,6 @@ absent() {
   local need
   for need; do
     command -v "${need%% *}" > /dev/null || [ -e "$need" ] || { echo "${need%% *} is missing"; return; }
-  done
-}
-
-# A code block of a document that follows `<!-- example: PATH FIRST-LAST -->` is those lines of PATH.
-examples_match() { # examples_match DOCUMENT..
-  local document path range block
-  for document; do
-    grep -q '^<!-- example: ' "$document" || { echo "$document has no example"; return 1; }
-    while read -r path range; do
-      block=$(awk -v marker="<!-- example: $path $range -->" '
-        $0 == marker { found = 1; next }
-        found && /^```/ { if (inside) exit; inside = 1; next }
-        found && inside { print }' "$document")
-      [ -n "$block" ] && [ "$block" = "$(sed -n "${range/-/,}p" "$path")" ] \
-        || { echo "an example in $document is not lines $range of $path"; return 1; }
-    done < <(sed -n 's/^<!-- example: \(.*\) -->$/\1/p' "$document")
   done
 }
 
@@ -103,7 +87,7 @@ antt_skip=$(absent "$upstream" "$ANTT_CHECK")
 proved_skip=$(absent "$RATTLE_BUILD" "$compiler")
 tests_skip=$(absent "$test_command" "$compiler")
 
-step "examples in the README and docs/ are lines of built files" "" examples_match README.md docs/api.md docs/format.md docs/verification.md
+step "documented examples and the Python checkers" "$(absent python3)" python3 -B -m unittest discover -s tests -p 'check_*.py'
 step "AnTT check of the specs, and the stand-ins against upstream" "$antt_skip" check/check.sh --no-cache
 step "self-test: changed stand-ins are refused" "$(absent "$upstream")" tests/refused/stand_ins.sh
 step "self-test: broken specs are refused" "$antt_skip" tests/refused/specs.sh
