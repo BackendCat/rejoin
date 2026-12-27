@@ -7,11 +7,13 @@ cmp=core/specs/Traits/Cmp.antt
 linked=std/specs/Lemmas/Ordered.antt
 changed_greatest='s/^  greatest cmp x y = .*/  greatest cmp x y = cond (is_lt (some (cmp x y))) y x/'
 
+suite=$(mktemp -d)
+trap 'rm -rf -- "$suite"' EXIT
 failed=0
 
 # refuses MESSAGE FILE SED-SCRIPT
 refuses() {
-  work=$(mktemp -d)
+  work=$(mktemp -d "$suite/run_XXXXXXXX")
   mkdir "$work/.cache"
   ln -s "$(realpath .cache/upstream)" "$work/.cache/upstream"
   cp -r check "$work"

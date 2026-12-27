@@ -8,6 +8,24 @@ import unittest
 
 
 class Refusals(unittest.TestCase):
+    def test_remove_scratch_on_early_exit(self):
+        drivers = Path(__file__).parent / "refused"
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            suite = root / "tests/refused"
+            suite.mkdir(parents=True)
+            (root / "tmp").mkdir()
+            (root / ".cache/upstream").mkdir(parents=True)
+            for name in ["stand_ins.sh", "specs.sh"]:
+                driver = suite / name
+                shutil.copy(drivers / name, driver)
+                # An incomplete checkout must fail, even before the checker starts.
+                result = subprocess.run([driver], capture_output=True, timeout=10,
+                                        env=dict(os.environ, TMPDIR=str(root / "tmp")))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"check", result.stderr)
+                self.assertFalse(list((root / "tmp").iterdir()))
+
     def test_clean_only_this_run(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

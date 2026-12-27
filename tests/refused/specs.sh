@@ -4,9 +4,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+suite=$(mktemp -d)
+trap 'rm -rf -- "$suite"' EXIT
 failed=0
 for patch in tests/refused/specs/*.patch; do
-  work=$(mktemp -d)
+  work=$(mktemp -d "$suite/run_XXXXXXXX")
   mkdir "$work/.cache"
   ln -s "$(realpath .cache/upstream)" "$work/.cache/upstream"
   cp -r specs check antt-project.json "$work"

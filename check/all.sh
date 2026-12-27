@@ -22,8 +22,8 @@ export RATTLE_BUILD=${RATTLE_BUILD:-bazel build --noshow_progress}
 export MODULE=${MODULE:-}
 test_command=${RATTLE_TEST:-bazel test}
 run_command=${RATTLE_RUN:-bazel run --noshow_progress}
-log_dir=${LOG_DIR:-$(mktemp -d)}
-mkdir -p "$log_dir"
+log_dir=${LOG_DIR:-$(mktemp -d)} || exit 1
+mkdir -p "$log_dir" || exit 1
 
 names=()
 verdicts=()
@@ -40,7 +40,8 @@ absent() {
 
 # Each example that prints gives its `expected.txt`. The one that writes files refuses a folder that is there already.
 examples_print() (
-  work=$(mktemp -d)
+  work=$(mktemp -d) || exit 1
+  trap 'rm -rf -- "$work"' EXIT
   for name in hello shopping sites settings; do
     $run_command "$MODULE//examples/$name:$name" -- "$work/files" > "$work/$name.txt" \
       || { echo "$name failed"; exit 1; }
@@ -111,6 +112,9 @@ elif [ "$skipped" = 0 ] || [ "${ALLOW_SKIPS:-}" = 1 ]; then
   status=0
 else
   status=2
+fi
+if [ "$failed" = 0 ] && [ -z "${LOG_DIR:-}" ]; then
+  rm -rf -- "$log_dir" || exit 1
 fi
 echo "$skipped of ${#names[@]} steps skipped, exit status $status"
 exit "$status"
