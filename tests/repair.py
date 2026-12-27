@@ -17,10 +17,12 @@ with tempfile.TemporaryDirectory() as folder:
     note = root / "note"
     copy = root / "note.damaged"
 
-    def run(*args, ok=True, limit=False):
+    def run(*args, ok=True, limit=False, error=None):
         result = subprocess.run([program, root, *args], capture_output=True, timeout=10,
                                 preexec_fn=small_disk if limit else None, umask=0o022)
         assert (result.returncode == 0) == ok, (args, result)
+        if error:
+            assert error in result.stderr, (args, result)
         return result.stdout
 
     def bad_arguments():
@@ -70,10 +72,14 @@ with tempfile.TemporaryDirectory() as folder:
     note.write_bytes(damaged)
     run("show", ok=False)
     assert note.read_bytes() == damaged and not copy.exists()
-    run("repair", ok=False, limit=True)
+    broken = root / "broken"
+    broken.write_bytes(packet.read_bytes()[:9])
+    run("repair", broken, ok=False, error=b"repair packet refused")
+    assert note.read_bytes() == damaged and not copy.exists()
+    run("repair", packet, ok=False, limit=True)
     assert note.read_bytes() == damaged
     copy.rename(root / "short")
-    assert b"first" in run("repair")
+    assert b"first" in run("repair", packet)
     assert copy.read_bytes() == damaged
     assert copy.stat().st_mode & 0o077 == 0
     run("send", note, ok=False)

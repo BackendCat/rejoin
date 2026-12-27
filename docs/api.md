@@ -239,28 +239,28 @@ And at the start of the program:
 <!-- example: examples/notes/src/main.rt 125-147 -->
 ```rust
         let bytes = fs::read(&path)?;
-        let file = match Journal::latest(&bytes) {
-            Ok(file) => file,
+        let (file, damaged) = match Journal::latest(&bytes) {
+            Ok(file) => (file, false),
             Err(Error::Cut(file)) => {
                 eprintln!("incomplete journal tail, using the preceding save");
-                file
+                (file, false)
             }
             Err(Error::Damaged(file)) => {
-                if !repair {
-                    return Err(Trouble::Damaged);
-                }
-                let mut copy = OpenOptions::new().write(true).create_new(true).mode(0o600)
-                    .open(format!("{folder}/note.damaged"))?;
-                copy.write_all(&bytes)?;
-                copy.sync_all()?;
-                File::open(folder)?.sync_all()?;
-                file
+                if !repair { return Err(Trouble::Damaged) }
+                (file, true)
             }
         };
-        match Document::<Note>::open(SCOPE, new_id()?, &file, recovery) {
-            Ok(save) => store.start(save),
-            Err(why) => Err(Trouble::CannotOpen(why)),
+        let save = match Document::<Note>::open(SCOPE, new_id()?, &file, recovery) {
+            Ok(save) => save,
+            Err(why) => return Err(Trouble::CannotOpen(why)),
+        };
+        if damaged {
+            let mut copy = OpenOptions::new().write(true).create_new(true).mode(0o600).open(format!("{folder}/note.damaged"))?;
+            copy.write_all(&bytes)?;
+            copy.sync_all()?;
+            File::open(folder)?.sync_all()?;
         }
+        store.start(save)
 ```
 
 - **Begin a new journal at each start.** There is no call that goes on with one from the disk. After a failed `sync`, Linux can show bytes that never reached the disk, and what you append behind them is lost with them.

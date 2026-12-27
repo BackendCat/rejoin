@@ -123,28 +123,28 @@ impl Device {
             return store.start(Document::adopt(SCOPE, new_id()?, empty));
         }
         let bytes = fs::read(&path)?;
-        let file = match Journal::latest(&bytes) {
-            Ok(file) => file,
+        let (file, damaged) = match Journal::latest(&bytes) {
+            Ok(file) => (file, false),
             Err(Error::Cut(file)) => {
                 eprintln!("incomplete journal tail, using the preceding save");
-                file
+                (file, false)
             }
             Err(Error::Damaged(file)) => {
-                if !repair {
-                    return Err(Trouble::Damaged);
-                }
-                let mut copy = OpenOptions::new().write(true).create_new(true).mode(0o600)
-                    .open(format!("{folder}/note.damaged"))?;
-                copy.write_all(&bytes)?;
-                copy.sync_all()?;
-                File::open(folder)?.sync_all()?;
-                file
+                if !repair { return Err(Trouble::Damaged) }
+                (file, true)
             }
         };
-        match Document::<Note>::open(SCOPE, new_id()?, &file, recovery) {
-            Ok(save) => store.start(save),
-            Err(why) => Err(Trouble::CannotOpen(why)),
+        let save = match Document::<Note>::open(SCOPE, new_id()?, &file, recovery) {
+            Ok(save) => save,
+            Err(why) => return Err(Trouble::CannotOpen(why)),
+        };
+        if damaged {
+            let mut copy = OpenOptions::new().write(true).create_new(true).mode(0o600).open(format!("{folder}/note.damaged"))?;
+            copy.write_all(&bytes)?;
+            copy.sync_all()?;
+            File::open(folder)?.sync_all()?;
         }
+        store.start(save)
     }
 
     /// Three edits and one save: a crash leaves all of them or none.
@@ -257,6 +257,7 @@ fn main() -> ExitCode {
         Err(Trouble::StoreFile) => eprintln!("send to a separate packet file outside the note folder"),
         Err(Trouble::Missing) => eprintln!("no note to repair. Use receive FILE to start from a packet"),
         Err(Trouble::Damaged) => eprintln!("the note is damaged: repair it, with a packet of another device if there is one"),
+        Err(Trouble::CannotOpen(OpenError::Repair(why))) => eprintln!("repair packet refused ({why:?}). The note is unchanged"),
         Err(Trouble::CannotOpen(why)) => eprintln!("this is no note that this version can open: {why:?}"),
         Err(Trouble::Packet(why)) => eprintln!("packet refused ({why:?}). Opening the note may have created or replaced its journal"),
         Err(Trouble::Edit) => eprintln!("edit refused. Opening the note may have created or replaced its journal"),
