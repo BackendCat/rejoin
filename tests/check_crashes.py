@@ -11,11 +11,13 @@ with patch.object(sys, "argv", ["crashes.py", "/unused", "0", "0"]):
 
 
 class Recovery(unittest.TestCase):
-    def trial(self, recovered, acknowledge_only=False, fail=False):
+    def trial(self, recovered, acknowledge_only=False, fail=False, restart=None):
         after = "# title 1\n- A\n- B\n+ tA\n+ tB\n"
 
         def run(limit, full, folder, *args):
             note = Path(folder) / "note"
+            if restart and not args and limit is not None:
+                return restart
             if limit == 0:
                 note.write_text(recovered)
                 return 1, "", "cut"
@@ -32,11 +34,17 @@ class Recovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, patch.object(crashes, "run", run):
             folder = Path(root) / "a"
             folder.mkdir()
-            crashes.step(str(folder), set(), {"A", "B"}, ["receive", "packet"], random.Random(9), root)
+            crashes.step(str(folder), set(), {"A", "B"}, ["receive", "packet"], random.Random(4 if restart else 9), root)
 
     def test_success_without_writing(self):
         with self.assertRaises(AssertionError):
             self.trial("", acknowledge_only=True)
+
+    def test_interrupted_reopen(self):
+        for reply in [(-6, "", "panic"), (0, "wrong", "")]:
+            with self.subTest(reply=reply), self.assertRaises(AssertionError):
+                self.trial("", restart=reply)
+        self.trial("", restart=(0, "", ""))
 
     def test_real_status(self):
         with patch.object(crashes.subprocess, "run") as child:

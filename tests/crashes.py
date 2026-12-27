@@ -77,9 +77,16 @@ def step(folder, acked, tried, args, rng, root):
                 return expected
             assert code in (1, -signal.SIGXFSZ), (args, cut, code, err)
             kills += 1
+            displayed = None
             if rng.random() < .2:  # The start that recovers is stopped as well.
-                run(rng.randrange(cut + 200), rng.random() < .5, trial)
+                limit = rng.randrange(cut + 200)
+                status, display, error = run(limit, rng.random() < .5, trial)
+                assert status in (0, 1, -signal.SIGXFSZ), (args, cut, "restart", limit, status, error)
+                if status == 0:
+                    displayed = display
             recovered = check(trial, acked, tried, (args, cut, err))
+            if displayed is not None:
+                assert displayed == recovered, (args, cut, "restart changed", displayed, recovered)
             assert recovered in (before, out), (args, cut, "partial save", recovered, before, out)
         raise AssertionError((args, "no successful cut", cut, err))
 
